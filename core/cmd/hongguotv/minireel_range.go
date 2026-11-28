@@ -66,6 +66,18 @@ func resolveMiniReelMediaRangeQualityMode(ctx context.Context, seriesID, vid, qu
 	if err != nil {
 		return nil, err
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	// Foreground playback can reuse an already downloaded episode without
+	// resolving its source again. Speculative Range requests stay independent,
+	// and an unfinished full download must never delay Range preparation.
+	if allowStandardFallback {
+		fullToken := miniReelCacheTokenWithCodecAndContentType(seriesID, vid, quality, fallback, "full", codecMode, contentType)
+		if result, ok := completedMiniReelMedia(fullToken, vid); ok {
+			return result, nil
+		}
+	}
 	token := miniReelCacheTokenWithCodecAndContentType(seriesID, vid, quality, fallback, "range", codecMode, contentType)
 	result, err := resolveMiniReelMediaWithTokenMode(ctx, token, seriesID, vid, quality, fallback, codecMode, prepareMiniReelRangeMedia, contentType)
 	if err == nil {

@@ -120,6 +120,22 @@ test('a fully prefetched target and decoded preview share one pre-source paint b
   }
 });
 
+test('an unfinished full predownload immediately falls through to foreground Range without a handoff timer',async()=>{
+  const f=fixture({engine:'mpv',native:true});f.gate.resolve();
+  const pending=await readyFullEpisode(f,{pending:true});
+  vm.runInContext(slice('waitForPlaybackPrefetch','recoverPlaybackAfterError'),f.c);
+  f.video.src='/media/old.mp4';f.c.playFeedItem(0,2,0);
+  await settlePlayback(f);
+  assert.equal(f.video.src,'/media/next.mp4');
+  assert.equal(f.resolverURLs.length,1);
+  assert.equal(new URL(f.resolverURLs[0],'http://localhost').searchParams.get('mode'),'range');
+  assert.equal(f.timers.some(timer=>timer.delay===1200),false);
+  assert.equal(f.c.activePlayback.timing.prepared_before_switch,false);
+  pending.gate.resolve({path:'/late-complete.mp4',mode:'full'});await tick();
+  assert.equal(f.video.src,'/media/next.mp4','late completion cannot replace the foreground source');
+  assert.equal(f.resolverURLs.length,1);
+});
+
 test('missing or late previews, incomplete downloads and webOS retain the separate source-reset paint',async()=>{
   for(const kind of ['missing','late','pending','webos']) {
     const f=fixture({engine:'mpv',native:true,webos:kind==='webos'});f.gate.resolve();

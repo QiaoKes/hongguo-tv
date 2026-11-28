@@ -9,7 +9,7 @@ const end = source.indexOf('\n  function recoverPlaybackAfterError(', start);
 const waitForPlaybackPrefetch = source.slice(start, end).trim();
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
-function fixture(prefetchMode) {
+function fixture(prefetchMode, ready = false) {
   let timerCallback;
   let cancelled = 0;
   let resolveSource;
@@ -28,6 +28,7 @@ function fixture(prefetchMode) {
   vm.runInContext(waitForPlaybackPrefetch + '\nthis.waitForPlaybackPrefetch = waitForPlaybackPrefetch;', context);
   const handoff = {
     prefetchMode,
+    timing: {ready_at: ready ? 100 : 0},
     promise: new Promise(resolve => { resolveSource = resolve; }),
     cancel() { cancelled++; }
   };
@@ -35,17 +36,18 @@ function fixture(prefetchMode) {
     context,
     handoff,
     get cancelCount() { return cancelled; },
+    get timerArmed() { return !!timerCallback; },
     fetchCalls,
     resolveSource,
     fireTimeout() { timerCallback(); }
   };
 }
 
-test('full-file handoff timeout cancels the unfinished speculative download', async () => {
+test('an unfinished full-file handoff yields immediately without arming the 1.2s wait', async () => {
   const f = fixture('full');
   const result = f.context.waitForPlaybackPrefetch(f.handoff, 7, null);
-  f.fireTimeout();
   assert.equal(await result, null);
+  assert.equal(f.timerArmed, false);
   assert.equal(f.cancelCount, 1);
   f.resolveSource({path: '/late.mp4'});
   await tick();
@@ -61,7 +63,7 @@ test('Range handoff timeout leaves the shared preparation alive for the foregrou
 });
 
 test('a completed handoff wins before the timeout and does not cancel', async () => {
-  const f = fixture('full');
+  const f = fixture('full', true);
   const result = f.context.waitForPlaybackPrefetch(f.handoff, 7, null);
   f.resolveSource({path: '/prepared.mp4'});
   assert.deepEqual(await result, {path: '/prepared.mp4'});
@@ -72,7 +74,7 @@ test('a completed handoff wins before the timeout and does not cancel', async ()
 });
 
 test('a full-file cache entry removed by LRU is rejected before the player adopts it', async () => {
-  const f = fixture('full');
+  const f = fixture('full', true);
   f.context.fetch = () => Promise.resolve({ok: false, status: 404});
   const result = f.context.waitForPlaybackPrefetch(f.handoff, 7, null);
   f.resolveSource({path: '/evicted.mp4'});
@@ -86,4 +88,29 @@ test('Range handoffs do not add a media HEAD request', async () => {
   f.resolveSource({path: '/range.mp4'});
   assert.deepEqual(await result, {path: '/range.mp4'});
   assert.equal(f.fetchCalls.length, 0);
+});
+
+
+test('stale or aborted completed handoffs cannot attach a source after HEAD validation', async () => {
+  for (const changed of ['generation', 'abort']) {
+    const f = fixture('full', true);
+    const controller = new AbortController();
+    let finishHead;
+    f.context.fetch = () => new Promise(resolve => { finishHead = resolve; });
+    const result = f.context.waitForPlaybackPrefetch(f.handoff, 7, controller.signal);
+    f.resolveSource({path: '/prepared.mp4'});await tick();
+    if (changed === 'generation') f.context.feedGeneration++;
+    else controller.abort();
+    finishHead({ok: true});
+    assert.equal(await result, null, changed);
+  }
+});
+
+test('a timed-out Range handoff cannot overwrite foreground playback with its late result', async () => {
+  const f = fixture('range');
+  const result = f.context.waitForPlaybackPrefetch(f.handoff, 7, null);
+  f.fireTimeout();assert.equal(await result,null);
+  f.resolveSource({path:'/late-range.mp4'});await tick();
+  assert.equal(f.cancelCount,0);
+  assert.equal(f.fetchCalls.length,0);
 });

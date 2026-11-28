@@ -484,6 +484,30 @@ acquire:
 	if job.Err != nil {
 		return nil, job.Err
 	}
+	return miniReelMediaResult(token, vid, job), nil
+}
+
+// completedMiniReelMedia only looks up a usable complete file. It neither
+// creates a job nor joins an unfinished download; callers can immediately use
+// their normal preparation path on a miss.
+func completedMiniReelMedia(token, vid string) (map[string]any, bool) {
+	miniReelState.Lock()
+	defer miniReelState.Unlock()
+	miniReelCleanupLocked()
+	job := miniReelState.jobs[token]
+	if job == nil || !isMiniReelReady(job.Ready) || job.Err != nil || job.Range != nil ||
+		job.Path == "" || (job.Mode != "" && job.Mode != "full") || time.Since(job.Accessed) > miniReelTTL {
+		return nil, false
+	}
+	if _, err := os.Stat(job.Path); err != nil {
+		return nil, false
+	}
+	job.Accessed = time.Now()
+	return miniReelMediaResult(token, vid, job), true
+}
+
+// The caller holds miniReelState's lock and has observed job.Ready closed.
+func miniReelMediaResult(token, vid string, job *miniReelMediaJob) map[string]any {
 	return map[string]any{
 		"path":         "/minireel-proxy/media/" + token + ".mp4",
 		"quality":      job.Quality,
@@ -494,7 +518,7 @@ acquire:
 		"content_type": job.ContentType,
 		"vid":          vid,
 		"mode":         firstNonEmpty(job.Mode, "full"),
-	}, nil
+	}
 }
 
 func prepareMiniReelMedia(ctx context.Context, job *miniReelMediaJob, token, seriesID, vid, quality string, fallback bool) {
@@ -813,8 +837,8 @@ func miniReelQualityToken(seriesID, vid, quality string, fallback bool) string {
 	return miniReelCacheToken(seriesID, vid, quality, fallback, "full")
 }
 
-// Keep every media preparation namespace explicit. In particular, a Range
-// preparation must never adopt a complete-file entry, and AUTO requests with
+// Keep every media preparation namespace explicit. A foreground Range request
+// may reuse a completed full file, but preparations and AUTO requests with
 // different fallback policy must not share an in-flight selection.
 func miniReelCacheToken(seriesID, vid, quality string, fallback bool, mode string) string {
 	return miniReelCacheTokenWithCodec(seriesID, vid, quality, fallback, mode, "default")

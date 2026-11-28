@@ -2359,6 +2359,12 @@
       event.preventDefault(); event.stopPropagation(); return;
     }
     var current = event.remoteNavigation ? remoteFocusTarget() || document.activeElement : document.activeElement;
+    // Android can deliver confirm to the WebView after DOM focus fell back
+    // to the document. Recover the validated page/modal target for that press.
+    if (key === 'Enter' && typeof androidShell !== 'undefined' && androidShell &&
+        (!current || current === document.body || current === document.documentElement)) {
+      current = remoteFocusTarget() || current;
+    }
     if (typeof desktopShell !== 'undefined' && desktopShell && window.HongguoDesktopUI.editing(current)) {
       if (event.isComposing || event.keyCode === 229) return;
       if (current.id === 'search-input') {
@@ -2402,9 +2408,11 @@
     if (current && current.id === 'search-input' && ['ArrowLeft', 'ArrowRight', 'Backspace', 'Delete'].indexOf(key) >= 0) return;
 
     if (key === 'Enter') {
-      if (event.repeat) { event.preventDefault(); return; }
+      if (event.repeat) { event.preventDefault(); event.stopPropagation(); return; }
       if (zoneOf(current) === 'feed' && shell.classList.contains('is-controls-hidden')) {
-        revealControls(); goFocus(firstVisible('.playback-buttons .control-button'));
+        // Confirm on the video always toggles playback in the same press.
+        // Moving focus to the toolbar here used to consume the first press.
+        toggleVideo(); revealControls();
         event.preventDefault(); event.stopPropagation(); return;
       }
       if (current && current.id === 'control-progress') {
@@ -5200,6 +5208,12 @@
   }
   function waitForPlaybackPrefetch(handoff, generation, signal) {
     if (!handoff || !handoff.promise) return Promise.resolve(null);
+    // Only complete files can be played from the full-download cache. Do not
+    // pause navigation for a download that we would discard after the budget.
+    if (handoff.prefetchMode === 'full' && !(handoff.timing && handoff.timing.ready_at > 0)) {
+      handoff.cancel();
+      return Promise.resolve(null);
+    }
     var settled = false;
     return new Promise(function (resolve) {
       function finish(data) {
@@ -5212,11 +5226,9 @@
       var timer = setTimeout(function () {
         if (settled) return;
         settled = true;
-        // Range preparation is shared with the foreground resolver. A full
-        // episode download is intentionally cancelled at the handoff budget:
-        // it must never keep competing with the source that is about to play.
-        if (handoff.prefetchMode === 'full') handoff.cancel();
-        else if (generation === feedGeneration && !(signal && signal.aborted)) playbackDebug('[Preload] handoff timeout, use foreground resolver');
+        // Range preparation is shared with the foreground resolver. Completed
+        // files also keep a bounded local HEAD check before normal resolution.
+        if (generation === feedGeneration && !(signal && signal.aborted)) playbackDebug('[Preload] handoff timeout, use foreground resolver');
         resolve(null);
       }, 1200);
       handoff.promise.then(function (data) {
@@ -6072,9 +6084,9 @@
             activePlayback.timing.handoff_wait_ms = Math.max(0, Date.now() - activePlayback.timing.handoff_started_at);
             return prepared;
           }
-          // Revalidate the prepared cache entry; the core reuses the same file
-          // and retries a failed or timed-out speculative job through the
-          // normal resolver. The 1.2s handoff budget keeps navigation responsive.
+          // The core reuses a completed file or joins pending Range work.
+          // An unfinished full download yields immediately to foreground
+          // Range resolution instead of delaying navigation by 1.2 seconds.
           activePlayback.timing.foreground_resolve_started_at = Date.now();
           var params = { series_id: item.series_id, vid: vid, quality: playbackPreferences.quality, fallback: '1', mode: playbackMode };
           if (typeof playbackContentType === 'function') params.content_type = playbackContentType(item);

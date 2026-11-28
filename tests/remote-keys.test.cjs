@@ -242,3 +242,57 @@ test('single-player feed seeks horizontally only in cinema or hidden-controls mo
   c.handleKey({keyCode:37,preventDefault(){},stopPropagation(){}});
   assert.deepEqual(JSON.parse(JSON.stringify(Array.from(c.played))),[['seek',-10,false]]);
 });
+
+
+test('confirm on a hidden-control video pauses in the same press and does not move focus to the toolbar',async()=>{
+  for (const delivery of ['dom','native','android-lost-dom']) {
+    const c=keyboard();
+    vm.runInContext(`
+      var feedback=[],revealed=0;
+      var video={src:'/media/current.mp4',paused:false,pause:function(){this.paused=true}};
+      var feed=current;feed.id='hero-feed-focus';
+      document.getElementById=function(id){return id==='hero-video'?video:feed};
+      pageMode=function(){return 'player'};isPlaybackPage=function(){return true};
+      zoneOf=function(element){return element===feed?'feed':'controls'};
+      shellState['is-controls-hidden']=true;
+      revealControls=function(){revealed++;shellState['is-controls-hidden']=false};
+      playbackLongPauseRecoveryEligible=function(){return false};
+      playMedia=function(target){target.paused=false;return Promise.resolve()};
+      showPlaybackFeedback=function(kind){feedback.push(kind)};
+    `+source.slice(source.indexOf('  function toggleVideo('),source.indexOf('  function activatePage(')),c);
+    // The visible feed's normal click is the same handler installed in app.js.
+    c.current.click=c.toggleVideo;
+    if(delivery==='android-lost-dom'){c.androidShell=true;c.document.activeElement=c.document.body;}
+    let prevented=0,stopped=0;
+    const event={keyCode:13,preventDefault(){prevented++},stopPropagation(){stopped++}};
+    if(delivery!=='native')c.handleKey(event);else assert.equal(c.remoteKey(23,false),true);
+    assert.equal(c.video.paused,true,delivery);
+    assert.deepEqual(Array.from(c.focused),[],delivery);
+    assert.deepEqual(Array.from(c.feedback),['pause'],delivery);
+    c.handleKey({...event,repeat:true});
+    assert.equal(c.video.paused,true,'a held confirm must not resume playback');
+    c.handleKey(event);await Promise.resolve();
+    assert.equal(c.video.paused,false,'the next distinct press resumes without refocusing');
+    assert.deepEqual(Array.from(c.feedback),['pause','play']);
+    if(delivery!=='native'){assert.equal(prevented,3);assert.equal(stopped,3);}
+  }
+});
+
+test('confirm on toolbar actions and modal controls still activates their button while playback controls are hidden',()=>{
+  for(const kind of ['toolbar','detail','options','confirm','discussion']) {
+    const c=keyboard();
+    vm.runInContext(`
+      var toggles=0;function toggleVideo(){toggles++};
+      shellState['is-controls-hidden']=true;
+      zoneOf=function(){return '${kind==='toolbar'?'controls':kind}'};
+      detailModalOpen=${kind==='detail'};playerOptionsOpen=${kind==='options'};
+      confirmOpen=${kind==='confirm'};discussionOpen=${kind==='discussion'};
+    `,c);
+    assert.equal(c.remoteKey(23,false),true);
+    assert.equal(c.clicks,1,kind);
+    c.androidShell=true;c.document.activeElement=c.document.body;
+    c.handleKey({keyCode:13,preventDefault(){},stopPropagation(){}});
+    assert.equal(c.clicks,2,kind+': lost DOM focus must recover the modal/button target');
+    assert.equal(c.toggles,0,kind);
+  }
+});

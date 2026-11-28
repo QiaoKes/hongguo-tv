@@ -120,6 +120,8 @@ public class MainActivity extends Activity {
         webView.setBackgroundColor(Color.TRANSPARENT);
         webView.setFocusable(true);
         webView.setFocusableInTouchMode(true);
+        // The page draws its own focus indicators; keep DOM focus accessible.
+        webView.setDefaultFocusHighlightEnabled(false);
         WebSettings settings = webView.getSettings();
         settings.setUserAgentString(settings.getUserAgentString() + " HongguoTV-Android");
         settings.setJavaScriptEnabled(true);

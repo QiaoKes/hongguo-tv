@@ -36,3 +36,9 @@
 这里只验证了原生换源机制及代码回归。完整 MPV APK 的自然连播、快速上下集、补帧和超分观感仍需最终构建后验收。
 
 原始日志、探针源码和 APK 定向反编译证据保存在本机 `cleanyourtv/backup/playback-check-20261129-episode-transition/`。应用诊断的 `last_stop_fence_ms`、`load_to_file_loaded_ms`、`load_to_output_ready_ms` 以及前端 `playbackTiming` 可用于后续端到端对照。
+
+## 0.2.187 跟进
+
+完整 APK 实机反馈仍有可见加载，本轮补上两项可由代码和回归验证的多余等待：未完成的 full 预下载不再让前台先等 1.2 秒再取消，改为立即让出资源；前台 Range 解析可直接采用同键的有效完整文件缓存，覆盖回看上一集时前端没有下一集预取任务可接管的情况。未完成、失败、过期或缺失的文件不复用，后台 Range 准备保持独立。
+
+复核发现原位切集在 PLAYBACK_RESTART 接管时先清除 inPlaceReplacement，现有 50ms 起播进度探针会正常启动；不能把该标记认定为额外 500ms 等待的原因，因此本轮没有修改它或放宽首帧、时钟及 Surface 安全边界。上述改动仍是单客户端换源，网络未缓存和解码器初始化的间隔需用新 APK 继续实机确认，未宣称零等待。
