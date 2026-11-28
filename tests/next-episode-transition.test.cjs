@@ -696,6 +696,31 @@ test('healthy MPV full-file transitions preserve the old binding until the targe
   }
 });
 
+test('MPV recommendation switches retain a healthy binding without borrowing the previous drama artwork',async()=>{
+  for(const mode of ['range','full'])for(const eligibility of ['healthy','fenced','account','generation','initial']) {
+    const source=deferred(),f=fixture({engine:'mpv',native:true,inPlace:eligibility!=='fenced',sourceGate:source});
+    f.gate.resolve();f.c.rangePlaybackEnabled=()=>mode==='range';f.video.src='/media/old.mp4';
+    f.c.feedItems.push({series_id:'9002',title:'another drama',episode_count:1,vid_list:['444']});
+    if(eligibility==='account')f.c.accountEpoch++;
+    if(eligibility==='generation')f.c.feedGeneration++;
+    if(eligibility==='initial')f.c.activePlayback=null;
+    f.c.playFeedItem(1,1,0);await settlePlayback(f);
+    const retain=eligibility==='healthy';
+    assert.equal(f.video.src,retain?'/media/old.mp4':undefined,mode+': '+eligibility);
+    assert.equal(f.calls.filter(x=>x==='load').length,retain?0:1);
+    assert.equal(f.hero.classList.contains('is-episode-transition'),false);
+    assert.equal(f.hero.classList.contains('is-native-mpv-episode-transition'),false);
+    assert.equal(f.hero.classList.contains('is-range-transition'),false);
+    assert.equal(f.canvas.classList.contains('is-visible'),false);
+    assert.equal(f.calls.includes('capture'),false);
+    source.resolve();await settlePlayback(f);
+    assert.equal(f.video.src,'/media/next.mp4');
+    assert.equal(f.calls.filter(x=>x==='load').length,retain?1:2);
+    assert.equal(f.video.muted,true);
+    assert.equal(f.c.activePlayback.presentation.rendered,false);
+  }
+});
+
 test('MPV fenced switches suppress the drama poster without claiming an in-place transition',async()=>{
   const f=fixture({engine:'mpv',native:true,inPlace:false});f.gate.resolve();
   f.c.playFeedItem(0,2,0);await settlePlayback(f);
@@ -1126,4 +1151,164 @@ test('creator albums use per-upload IDs and type 1001 for first play, manual swi
     }
     assert.equal(details,4,'even a first-episode preview must load the complete album directory');
   }
+});
+
+async function prepareNextRecommendation(f,{entry=null,pending=false,mode='full'}={}) {
+  const {create}=require('../core/cmd/hongguotv/ui/recommendation-prefetch.js');
+  const next={series_id:'9002',title:'next recommendation',episode_count:3,vid_list:['444','555','666']};
+  f.c.feedItems.push(next);f.c.androidShell=true;f.c.pageMode=()=> 'recommend';f.c.recommendationAutoplayPending=false;
+  f.c.feedPager={generation:7,error:'',load:()=>Promise.resolve(),hasMore:()=>false};
+  f.c.recommendationChannel=()=> '16';f.c.playbackCodecMode=()=> 'auto';f.c.effectiveEpisodePrefetchMode=()=>mode;
+  if(entry)f.c.libraryData.entries.push({drama:next,...entry});
+  vm.runInContext(slice('playbackContentType','recommendationPrefetchContext').split('  // webOS can leave')[0]+
+    slice('libraryEntry','libraryTime')+slice('resumeEpisode','clockText')+slice('progressFingerprint','lastAutoRecommendationSeries')+
+    slice('recommendationPrefetchContext','maybePrefetchNextEpisode'),f.c);
+  const gate=deferred(),prepares=[];
+  f.c.recommendationPrefetch=create({lookup:(...args)=>f.c.lookupRecommendationPrefetch(...args),prepare:async(target,signal)=>{
+    prepares.push({target,signal});if(pending)await gate.promise;return {path:'/media/recommendation.mp4',quality:'720P',mode};
+  }});
+  const context=f.c.recommendationPrefetchContext(1,1);
+  f.c.recommendationPrefetch.maybe({...context,active:true,started:true,paused:false,ended:false,duration:120,position:40,stable_seconds:2});
+  await tick();
+  return {next,gate,prepares};
+}
+
+test('ready recommendation adopts its real handoff and HEAD check before old history fsync finishes',async()=>{
+  const f=fixture({engine:'mpv',native:true});
+  const prepared=await prepareNextRecommendation(f,{entry:{last_played_at:1,episode:2,position:21,completed:false}});
+  const heads=[],baseFetch=f.c.fetch;
+  f.c.fetch=(url,options)=>options&&options.method==='HEAD'?(heads.push(url),Promise.resolve({ok:true})):baseFetch(url,options);
+  vm.runInContext(slice('waitForPlaybackPrefetch','recoverPlaybackAfterError'),f.c);
+  f.video.src='/media/old.mp4';f.c.playFeedItem(1);
+  await settlePlayback(f);
+  assert.deepEqual(heads,['/media/recommendation.mp4']);assert.equal(f.video.src,'/media/recommendation.mp4');
+  assert.equal(f.resolverURLs.length,0,'prepared recommendation has no second foreground source request');
+  assert.equal(f.c.activePlayback.episode,2);assert.equal(f.c.activePlayback.position,21);
+  assert.equal(f.c.activePlayback.vid,'555');assert.equal(f.c.activePlayback.timing.automatic_next,false);
+  assert.equal(f.writes.length,1,'old history write is still pending');
+  f.c.activePlayback.started=true;f.video.currentTime=30;f.c.saveProgress(true);await tick();
+  assert.equal(f.writes.length,1,'new history save stays queued behind old history');
+  f.gate.resolve();await f.c.libraryQueue;
+  assert.deepEqual(f.writes.map(w=>[w.drama.series_id,w.episode]),[['9001',1],['9002',2]]);
+  assert.equal(prepared.prepares.length,1);
+});
+test('an unfinished full recommendation falls immediately to foreground Range while old history remains pending',async()=>{
+  const f=fixture({engine:'mpv',native:true});const prepared=await prepareNextRecommendation(f,{pending:true});
+  vm.runInContext(slice('waitForPlaybackPrefetch','recoverPlaybackAfterError'),f.c);
+  f.video.src='/media/old.mp4';f.c.playFeedItem(1);await settlePlayback(f);
+  assert.equal(prepared.prepares[0].signal.aborted,true);assert.equal(f.video.src,'/media/next.mp4');
+  assert.equal(f.resolverURLs.length,1);assert.equal(f.timers.some(t=>t.delay===1200),false);
+  assert.equal(new URL(f.resolverURLs[0],'http://local').searchParams.get('mode'),'range');
+  prepared.gate.resolve();await tick();assert.equal(f.video.src,'/media/next.mp4');
+  f.gate.resolve();await f.c.libraryQueue;
+});
+test('a changed recommendation history resumes the actual episode instead of stale prepared content',async()=>{
+  const f=fixture({engine:'mpv',native:true});await prepareNextRecommendation(f,{entry:{last_played_at:1,episode:1,position:10}});
+  const entry=f.c.libraryData.entries[0];entry.last_played_at=2;entry.episode=3;entry.position=19;
+  f.c.playFeedItem(1);await settlePlayback(f);
+  assert.equal(f.video.src,'/media/next.mp4');assert.equal(f.c.activePlayback.episode,3);assert.equal(f.c.activePlayback.position,19);
+  assert.equal(new URL(f.resolverURLs[0],'http://local').searchParams.get('vid'),'666');
+  f.gate.resolve();await f.c.libraryQueue;
+});
+test('unloaded history, stale owner/generation and checkpoint recovery retain the recommendation library gate',async()=>{
+  for(const kind of ['unloaded','owner','generation','checkpoint','recovery','forced']){
+    const f=fixture({engine:'mpv',native:true});await prepareNextRecommendation(f);
+    let checkpoint=null,recovery=null,forced;
+    if(kind==='unloaded')f.c.libraryLoaded=false;
+    if(kind==='owner')f.c.activePlayback.owner=1;
+    if(kind==='generation')f.c.activePlayback.generation=0;
+    if(kind==='checkpoint'){checkpoint={ready:Promise.resolve()};f.c.recommendationResume=()=>null;}
+    if(kind==='recovery')recovery={recoveryAttempts:1};
+    if(kind==='forced')forced=2;
+    f.c.playFeedItem(1,forced,undefined,null,checkpoint,recovery);await settlePlayback(f);
+    assert.equal(f.video.src,undefined,kind);assert.equal(f.resolverURLs.length,0,kind);
+    f.c.feedGeneration++;f.gate.resolve();await f.c.libraryQueue;
+  }
+});
+
+test('rapid MPV A to pending B to C preserves the healthy binding and ignores the late B detail',async()=>{
+  const f=fixture({engine:'mpv',native:true}),detail=deferred();f.gate.resolve();
+  const b={series_id:'9002',title:'B',vid_list:[]},c={series_id:'9003',title:'C',episode_count:2,vid_list:['777','888']};
+  f.c.feedItems.push(b,c);f.c.getDetail=item=>item.series_id==='9002'?detail.promise:Promise.resolve(item);
+  f.video.src='/media/old.mp4';let removes=0;f.video.removeAttribute=function(name){removes++;delete this[name];};
+  f.c.playFeedItem(1);await settlePlayback(f);
+  assert.equal(f.c.activePlayback,null);assert.equal(f.video.src,'/media/old.mp4');
+  assert.equal(f.calls.includes('load'),false);assert.equal(removes,0);
+  f.c.playFeedItem(2);await settlePlayback(f);
+  assert.equal(f.video.src,'/media/next.mp4');assert.equal(removes,0,'pending navigation must not stop the healthy A binding');
+  assert.equal(f.calls.filter(call=>call==='load').length,1,'only C attaches a new source');
+  assert.equal(f.c.activePlayback.item.series_id,'9003');
+  detail.resolve({...b,episode_count:2,vid_list:['444','555']});await settlePlayback(f);
+  assert.equal(f.c.activePlayback.item.series_id,'9003');assert.equal(f.resolverURLs.length,1);
+  assert.equal(new URL(f.resolverURLs[0],'http://local').searchParams.get('series_id'),'9003');
+});
+test('pending MPV navigation cannot preserve a binding across owner, generation, cancelled request or lost native eligibility',async()=>{
+  for(const kind of ['owner','generation','cancelled','capability']){
+    const f=fixture({engine:'mpv',native:true}),detail=deferred();f.gate.resolve();
+    const b={series_id:'9002',title:'B',vid_list:[]},c={series_id:'9003',title:'C',vid_list:['777']};
+    f.c.feedItems.push(b,c);f.c.getDetail=item=>item.series_id==='9002'?detail.promise:Promise.resolve(item);
+    f.video.src='/media/old.mp4';f.c.playFeedItem(1);await settlePlayback(f);
+    if(kind==='owner')f.c.playbackRequest.owner=1;
+    if(kind==='generation')f.c.playbackRequest.generation=0;
+    if(kind==='cancelled')f.c.playbackInfoRequest.abort();
+    if(kind==='capability')f.c.mpvInPlaceReplaceAvailable=()=>false;
+    let removes=0;f.video.removeAttribute=function(name){removes++;delete this[name];};
+    f.c.playFeedItem(2);await settlePlayback(f);assert.equal(removes,1,kind);
+    detail.resolve({...b,vid_list:['444']});await tick();
+  }
+});
+
+test('A to B bypasses A fsync but returning to A waits only its necessary progress and resumes the new position',async()=>{
+  const f=fixture({engine:'mpv',native:true}),aWrite=deferred(),bWrite=deferred();
+  await prepareNextRecommendation(f);
+  const a=f.c.feedItems[0],b=f.c.feedItems[1];
+  f.c.libraryData.entries=[{drama:a,last_played_at:1,episode:1,position:30,completed:false}];
+  let persisted=[...f.c.libraryData.entries];const posted=[];
+  f.c.fetch=async(_,options)=>{
+    const change=JSON.parse(options.body);posted.push(change);
+    await (change.drama.series_id==='9001'?aWrite:bWrite).promise;
+    persisted=persisted.filter(entry=>entry.drama.series_id!==change.drama.series_id);
+    persisted.push({...change,last_played_at:2});
+    return {ok:true,json:async()=>({ok:true,data:{owner_id:'123',entries:[...persisted]}})};
+  };
+  f.video.currentTime=40;f.video.src='/media/A.mp4';f.c.playFeedItem(1);await settlePlayback(f);
+  assert.equal(f.video.src,'/media/recommendation.mp4');assert.equal(f.c.activePlayback.item.series_id,b.series_id);
+  assert.equal(posted.length,1);assert.equal(posted[0].position,40);
+  f.c.activePlayback.started=true;f.video.currentTime=7;f.c.playFeedItem(0);await settlePlayback(f);
+  assert.equal(f.c.activePlayback,null,'A cannot resume the stale stored 30 second position');assert.equal(posted.length,1);
+  aWrite.resolve();await settlePlayback(f);
+  assert.equal(f.c.activePlayback.item.series_id,a.series_id);assert.equal(f.c.activePlayback.position,40);
+  assert.equal(posted.length,2,'B progress write started but is deliberately still pending');
+  assert.ok(f.c.pendingHistoryOperation(b.series_id));assert.equal(f.c.pendingHistoryOperation(a.series_id),null);
+  bWrite.resolve();await f.c.libraryQueue;
+});
+
+test('a rapid pending chain never grants MPV retention to an initial or foreign-owner binding',async()=>{
+  for(const kind of ['initial','owner','generation','unrendered']){
+    const f=fixture({engine:'mpv',native:true});f.gate.resolve();
+    f.c.feedItems.push({series_id:'9002',title:'B',vid_list:['444']},{series_id:'9003',title:'C',vid_list:['777']});
+    f.video.src='/media/unowned.mp4';
+    if(kind==='initial')f.c.activePlayback=null;
+    if(kind==='owner')f.c.activePlayback.owner=1;
+    if(kind==='generation')f.c.activePlayback.generation=0;
+    if(kind==='unrendered')f.c.activePlayback.started=false;
+    let removes=0;f.video.removeAttribute=function(name){removes++;delete this[name];};
+    f.c.playFeedItem(1);assert.equal(f.c.playbackRequest.retain_mpv_binding,false,kind);
+    f.c.playFeedItem(2);assert.equal(f.c.playbackRequest.retain_mpv_binding,false,kind);
+    await settlePlayback(f);assert.equal(removes,1,kind+' requires a fresh binding');
+  }
+});
+
+test('a pending MPV session retains inherited binding after B details arrive but before B media preparation finishes',async()=>{
+  const f=fixture({engine:'mpv',native:true}),bSource=deferred();f.gate.resolve();
+  f.c.feedItems.push({series_id:'9002',title:'B',vid_list:['444']},{series_id:'9003',title:'C',vid_list:['777']});
+  f.c.fetchData=async url=>{f.resolverURLs.push(url);if(new URL(url,'http://local').searchParams.get('series_id')==='9002')await bSource.promise;
+    return {path:url.includes('9002')?'/media/B.mp4':'/media/C.mp4',quality:'720P'};};
+  f.video.src='/media/A.mp4';let removes=0;f.video.removeAttribute=function(name){removes++;delete this[name];};
+  f.c.playFeedItem(1);await settlePlayback(f);
+  assert.equal(f.c.activePlayback.item.series_id,'9002');assert.equal(f.c.activePlayback.started,false);
+  assert.equal(f.video.src,'/media/A.mp4');assert.equal(removes,0);
+  f.c.playFeedItem(2);await settlePlayback(f);
+  assert.equal(f.video.src,'/media/C.mp4');assert.equal(removes,0);assert.equal(f.calls.filter(call=>call==='load').length,1);
+  bSource.resolve();await settlePlayback(f);assert.equal(f.video.src,'/media/C.mp4');assert.equal(f.c.activePlayback.item.series_id,'9003');
 });

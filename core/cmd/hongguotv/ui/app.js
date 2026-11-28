@@ -509,14 +509,24 @@
       // complete-file resolver, while range preparation must stay on the
       // bounded Range path and never silently download the whole episode.
       var params = HongguoEpisodePrefetch.prepareParams(target);
-      return fetchData('/api/v1/play/info?' + new URLSearchParams(params), signal ? { signal: signal } : {}).then(function (data) {
-        if (window.HongguoWebOS && window.HongguoWebOSAudio && typeof window.HongguoWebOSAudio.warm === 'function' && data && data.path) {
-          try { window.HongguoWebOSAudio.warm(data.path, signal); } catch (ignored) {}
-        }
-        return data;
-      });
+      function prepareMedia(target, signal) {
+        return fetchData('/api/v1/play/info?' + new URLSearchParams(params), signal ? { signal: signal } : {}).then(function (data) {
+          if (window.HongguoWebOS && window.HongguoWebOSAudio && typeof window.HongguoWebOSAudio.warm === 'function' && data && data.path) {
+            try { window.HongguoWebOSAudio.warm(data.path, signal); } catch (ignored) {}
+          }
+          return data;
+        });
+      }
+      return typeof recommendationPrefetch !== 'undefined' && recommendationPrefetch && androidShell && playbackEngineName() === 'mpv' ?
+        recommendationPrefetch.prepareEpisode(target, signal, prepareMedia) : prepareMedia(target, signal);
     }
   });
+  var recommendationPrefetch = typeof HongguoRecommendationPrefetch !== 'undefined' ? HongguoRecommendationPrefetch.create({
+    lookup: lookupRecommendationPrefetch,
+    prepare: function (target, signal) {
+      return fetchData('/api/v1/play/info?' + new URLSearchParams(HongguoEpisodePrefetch.prepareParams(target)), { signal: signal });
+    }
+  }) : null;
   var applicationInBackground = false;
   var playbackPreferences = { speed: 1, volume: 100, quality: '', danmaku: false, danmaku_region: 'current', danmaku_size: 100, prefetch_mode: 'full', portrait_background: 'black' };
   var episodePrefetchSettings = null;
@@ -3299,7 +3309,7 @@
   }
   function switchQuality(value) {
     if (qualityPrevious || !activePlayback) return;
-    episodePrefetch.cancel();
+    episodePrefetch.cancel(); if (typeof recommendationPrefetch !== 'undefined' && recommendationPrefetch) recommendationPrefetch.cancel();
     if (value === playbackQuality || value === playbackPreferences.quality) {
       playbackPreferences.quality = value; savePlaybackPreferences(); updatePlaybackControls(); closePlayerOptions(); return;
     }
@@ -3582,7 +3592,10 @@
     if (portraitBackdrop) portraitBackdrop.reset();
     resetEndRecommendations();
     clearLastPlaybackFrame();
-    episodePrefetch.cancel();
+    if (typeof recommendationPrefetch !== 'undefined' && recommendationPrefetch && androidShell && playbackEngineName() === 'mpv') {
+      episodePrefetch.cancelPending();
+      recommendationPrefetch.cancelPending();
+    } else episodePrefetch.cancel();
     cancelPlaybackPreparation();
     cancelQualitySwitch();
     cancelSeasonSwitch();
@@ -3609,7 +3622,7 @@
   function resetPlayerUI() {
     cancelPendingAutoCinema();
     resetEndRecommendations();
-    episodePrefetch.cancel(); cancelPlaybackPreparation();
+    episodePrefetch.cancel(); if (typeof recommendationPrefetch !== 'undefined' && recommendationPrefetch) recommendationPrefetch.cancel(); cancelPlaybackPreparation();
     if (document.getElementById('hero-video').paused) releasePlaybackAudio();
     clearRangeTransitionHint();
     clearLastPlaybackFrame();
@@ -3809,6 +3822,16 @@
     change.owner_id = libraryData.owner_id || '';
     var ownerEpoch = accountEpoch;
     var ready = libraryReady;
+    var progressSeries = change.drama && change.drama.series_id || change.series_id;
+    var changesProgress = change.action === 'progress' || change.action === 'remove' || change.action === 'clear';
+    var pending, record;
+    if (changesProgress) {
+      var owners = changeLibrary.pendingProgress || (changeLibrary.pendingProgress = Object.create(null));
+      pending = owners[ownerEpoch] || (owners[ownerEpoch] = { sequence: 0, series: Object.create(null), all: null });
+      record = { sequence: ++pending.sequence, promise: null };
+      if (change.action === 'clear') pending.all = record;
+      else if (progressSeries) pending.series[progressSeries] = record;
+    }
     var operation = libraryQueue.catch(function () {}).then(function () { return ready; }).then(function () {
       if (ownerEpoch !== accountEpoch) return false;
       return fetch('/api/v1/library', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(change) })
@@ -3827,8 +3850,24 @@
           return true;
         });
     });
+    if (record) {
+      function releaseProgressWrite() {
+        if (pending.all === record) pending.all = null;
+        if (pending.series[progressSeries] === record) delete pending.series[progressSeries];
+        if (!pending.all && !Object.keys(pending.series).length) delete changeLibrary.pendingProgress[ownerEpoch];
+      }
+      operation = operation.then(function (value) { releaseProgressWrite(); return value; }, function (error) { releaseProgressWrite(); throw error; });
+      record.promise = operation;
+    }
     libraryQueue = operation;
     return operation.catch(function (error) { if (ownerEpoch === accountEpoch) showNotice(uiText(change.action === 'like' ? 'ui.likeFailed' : 'ui.localRecordFailed', change.action === 'like' ? '点赞未完成：{error}' : '本机记录未保存：{error}', { error: localizedError(error, 'common.operationFailed', '操作未完成，请重试。') })); return false; });
+  }
+  function pendingHistoryOperation(seriesID) {
+    var pending = changeLibrary.pendingProgress && changeLibrary.pendingProgress[accountEpoch];
+    if (!pending) return null;
+    var record = pending.series[seriesID];
+    if (pending.all && (!record || pending.all.sequence > record.sequence)) record = pending.all;
+    return record && record.promise || null;
   }
   function toggleSaved(item, kind, button) {
     if (!item || !item.series_id || !libraryLoaded || button.disabled) return;
@@ -4093,7 +4132,7 @@
       if (typeof notificationHidePopup === 'function') notificationHidePopup();
       recommendationSession = null;
       if (engagement) engagement.resetAccount();
-      episodePrefetch.cancel();
+      episodePrefetch.cancel(); if (typeof recommendationPrefetch !== 'undefined' && recommendationPrefetch) recommendationPrefetch.cancel();
       var interruptedPlayback = playbackInfoRequest || playbackPrefetchHandoff || activePlayback && document.getElementById('hero').classList.contains('is-preparing-video');
       cancelPlaybackPreparation();
       if (interruptedPlayback && pageMode() === 'player') { document.getElementById('hero-video').pause(); setPlayerStatus(uiText('ui.accountChangedRetry', '账号已切换，请重试播放'), true); }
@@ -5326,9 +5365,54 @@
       fallbackRangePlayback(playback);
     }, stallDelay);
   }
+  function recommendationPrefetchContext(index, generation) {
+    if (typeof recommendationPrefetch === 'undefined' || !recommendationPrefetch || !androidShell ||
+        playbackEngineName() !== 'mpv' || pageMode() !== 'recommend' || !libraryLoaded ||
+        typeof feedPager === 'undefined' || !feedItems[index] || !feedItems[index].series_id) return null;
+    var item = feedItems[index];
+    return { item: item, series_id: item.series_id, index: index, generation: generation, owner: accountEpoch,
+      list_generation: feedPager.generation, channel: recommendationChannel(), history: progressFingerprint(libraryEntry(item.series_id)),
+      quality: playbackPreferences.quality, mode: rangePlaybackEnabled() ? 'range' : '',
+      codec_mode: playbackCodecMode(), content_type: playbackContentType(item), prefetch_mode: effectiveEpisodePrefetchMode() };
+  }
+  function lookupRecommendationPrefetch(info, signal) {
+    return getDetail(info.item, signal).then(function (detail) {
+      if (!detail || detail.series_id !== info.series_id || signal.aborted ||
+          info.owner !== accountEpoch || info.generation !== feedGeneration ||
+          !feedItems[info.index] || feedItems[info.index].series_id !== info.series_id ||
+          feedPager.generation !== info.list_generation || recommendationChannel() !== info.channel) return null;
+      var entry = libraryEntry(info.series_id);
+      if (progressFingerprint(entry) !== info.history ||
+          typeof pendingHistoryOperation === 'function' && pendingHistoryOperation(info.series_id)) return null;
+      // Match playFeedItem's ordinary history resume, including a completed
+      // final episode when the recommendation omitted its episode count.
+      var resumeItem = info.item;
+      if (entry && entry.last_played_at && !(Number(resumeItem.episode_count) > 0)) {
+        resumeItem = Object.assign({}, info.item, detail);
+        if (!(Number(resumeItem.episode_count) > 0) && detail.vid_list) resumeItem.episode_count = detail.vid_list.length;
+      }
+      var episode = resumeEpisode(entry, resumeItem);
+      var position = entry && episode === entry.episode && !entry.completed ? entry.position || 0 : 0;
+      var vid = episode === 1 ? firstVid(detail) : detail.vid_list && detail.vid_list[episode - 1];
+      return vid ? Object.assign({}, info, { vid: vid, episode: episode, position: position }) : null;
+    });
+  }
+  function maybePrefetchRecommendation(video, playback) {
+    var context = recommendationPrefetchContext(feedIndex + 1, playback.generation);
+    if (!context || typeof pendingHistoryOperation === 'function' && pendingHistoryOperation(context.series_id)) return;
+    recommendationPrefetch.maybe(Object.assign(context, {
+      active: playback.generation === feedGeneration && !applicationInBackground && !applicationHidden() && !qualityPrevious,
+      started: playback.started, paused: video.paused, ended: video.ended,
+      duration: Number(video.duration), position: Number(video.currentTime),
+      stable_seconds: playback.stableSince ? Math.max(0, Date.now() - playback.stableSince) / 1000 : 0
+    }));
+  }
   function maybePrefetchNextEpisode(video) {
     var playback = activePlayback;
     if (!playback) return;
+    // Reserve the preparation lane for the next recommendation before the
+    // existing next-episode coordinator queues its lower-priority media.
+    if (typeof maybePrefetchRecommendation === 'function') maybePrefetchRecommendation(video, playback);
     var mode = typeof effectiveEpisodePrefetchMode === 'function' ? effectiveEpisodePrefetchMode() : 'range';
     episodePrefetch.maybe({ item: playback.item, series_id: playback.item.series_id, vid: playback.vid,
       episode: playback.episode, quality: playbackPreferences.quality, generation: playback.generation, owner: accountEpoch,
@@ -5361,8 +5445,15 @@
   }
   function cancelFullEpisodePrefetchForPlayback(playback) {
     var video = document.getElementById('hero-video');
-    if (!playback || !playback.started || playback.ended || playback.completed || video.ended ||
-        (typeof effectiveEpisodePrefetchMode === 'function' ? effectiveEpisodePrefetchMode() : 'range') !== 'full') return;
+    if (!playback || !playback.started || playback.ended || playback.completed || video.ended) return;
+    if (typeof recommendationPrefetch !== 'undefined' && recommendationPrefetch && androidShell && playbackEngineName() === 'mpv') {
+      // Cancel the queued episode first so releasing the high-priority task
+      // cannot start another download while playback is paused or buffering.
+      episodePrefetch.cancelPending();
+      recommendationPrefetch.cancelPending();
+      return;
+    }
+    if ((typeof effectiveEpisodePrefetchMode === 'function' ? effectiveEpisodePrefetchMode() : 'range') !== 'full') return;
     // Completed files are already local and harmless to keep for the upcoming
     // natural switch. Cancel only an in-flight speculative download.
     episodePrefetch.cancelPending('full');
@@ -5890,6 +5981,16 @@
     var switchStartedAt = Date.now();
     var sourceGeneration = feedGeneration;
     var nativeAtSwitch = nativePlaybackActive();
+    // Recommendation switches can reuse the same healthy native binding too.
+    // Keep this separate from same-drama artwork and frame identity.
+    var retainMpvBinding = !!(nativeAtSwitch && playbackEngineName() === 'mpv' &&
+      ((activePlayback && activePlayback.owner === accountEpoch && activePlayback.generation === sourceGeneration &&
+        (activePlayback.started || activePlayback.presentation && activePlayback.presentation.rendered)) ||
+       ((!activePlayback || activePlayback.owner === accountEpoch && activePlayback.generation === sourceGeneration) &&
+        playbackRequest && playbackRequest.retain_mpv_binding === true && playbackRequest.owner === accountEpoch &&
+        playbackRequest.generation === sourceGeneration && playbackInfoRequest && !playbackInfoRequest.signal.aborted &&
+        document.getElementById('hero').classList.contains('is-preparing-video'))) &&
+      mpvInPlaceReplaceAvailable() && document.getElementById('hero-video').getAttribute('src'));
     var sameSeries = !!((activePlayback && (activePlayback.started || activePlayback.presentation && activePlayback.presentation.rendered) &&
       activePlayback.owner === accountEpoch && activePlayback.item.series_id === item.series_id) || hasLastPlaybackFrame(item));
     // A second selection can arrive before the previous detail/source request
@@ -5910,6 +6011,16 @@
     var explicitEpisodeSwitch = !continuation && sameSeries && libraryLoaded &&
       typeof forcedEpisode === 'number' && isFinite(forcedEpisode) && forcedEpisode > 0 &&
       Math.floor(forcedEpisode) === forcedEpisode && forcedPosition === 0 && !resumeCheckpoint && !recovery;
+    var recommendationNavigation = forcedEpisode === undefined && forcedPosition === undefined && !resumeCheckpoint && !recovery &&
+      typeof recommendationPrefetchContext === 'function' ? recommendationPrefetchContext(index, sourceGeneration) : null;
+    var targetHistoryWrite = recommendationNavigation && typeof pendingHistoryOperation === 'function' ? pendingHistoryOperation(item.series_id) : null;
+    var recommendationTarget = targetHistoryWrite ? null : recommendationNavigation;
+    if (typeof recommendationPrefetch !== 'undefined' && recommendationPrefetch) recommendationPrefetch.keepForNavigation(recommendationTarget);
+    // Only the target drama's pending progress can change its resume position.
+    // An unrelated old-drama fsync remains ordered without delaying playback.
+    var independentRecommendation = !!(recommendationNavigation && activePlayback &&
+      activePlayback.owner === accountEpoch && activePlayback.generation === sourceGeneration &&
+      activePlayback.item.series_id !== item.series_id);
     var hintStartedAt = continuation && canContinuePlayback(continuation) && prefetchedEpisodeHint && prefetchedEpisodeHint.generation === feedGeneration &&
       prefetchedEpisodeHint.series_id === item.series_id && prefetchedEpisodeHint.episode === forcedEpisode &&
       prefetchedEpisodeHint.owner === accountEpoch ? prefetchedEpisodeHint.started_at : switchStartedAt;
@@ -5926,7 +6037,7 @@
     activePlayback = null;
     if (typeof syncNativePlaybackPageState === 'function') syncNativePlaybackPageState();
     playbackRequest = { index: index, episode: forcedEpisode, position: forcedPosition,
-      series_id: item.series_id, owner: accountEpoch };
+      series_id: item.series_id, owner: accountEpoch, retain_mpv_binding: retainMpvBinding };
     playbackQuality = '';
     playbackQualities = [];
     feedIndex = index;
@@ -5984,7 +6095,7 @@
     }
     // Keep the cover painted during native source reset. CSS visibility alone
     // did not prevent a grey hardware-video flash on the user's Android 6 TV.
-    if (!keepRangeFrame) video.classList.remove('has-source');
+    if (!keepRangeFrame && !retainMpvBinding) video.classList.remove('has-source');
     // A decoded target preview can cover both pause and source replacement in
     // the same paint. Other transitions still paint the reset cover separately.
     var sourceResetCover = keepRangeFrame ? prefetchedEpisodeResetCover(generation) : null;
@@ -5995,7 +6106,7 @@
       if (!painted) return false;
       if (sourceResetCover && prefetchedEpisodeResetCover(generation) === sourceResetCover) paintedSourceResetCover = sourceResetCover;
       video.pause();
-      if (keepRangeFrame) {
+      if (keepRangeFrame || retainMpvBinding) {
         updatePlaybackControls();
         return true;
       }
@@ -6004,7 +6115,8 @@
       updatePlaybackControls();
       return true;
     });
-    var waitForLibrary = fastContinuation || explicitEpisodeSwitch ? Promise.resolve() : Promise.resolve(libraryReady).then(function () { return libraryQueue.catch(function () {}); });
+    var waitForLibrary = fastContinuation || explicitEpisodeSwitch || independentRecommendation && !targetHistoryWrite ? Promise.resolve() :
+      Promise.resolve(libraryReady).then(function () { return (independentRecommendation && targetHistoryWrite || libraryQueue).catch(function () {}); });
     if (resumeCheckpoint) waitForLibrary = Promise.all([waitForLibrary, resumeCheckpoint.ready]);
     Promise.all([waitForLibrary, coveredReset]).then(function (ready) {
       if (!ready[1] || generation !== feedGeneration || request.signal.aborted) return null;
@@ -6058,7 +6170,10 @@
         setPlayerStatus(episodeLoadingText(episode));
         var target = { series_id: item.series_id, vid: vid, episode: episode, quality: playbackPreferences.quality, owner: accountEpoch, mode: playbackMode,
           codec_mode: typeof playbackCodecMode === 'function' ? playbackCodecMode() : 'default', content_type: typeof playbackContentType === 'function' ? playbackContentType(item) : '', prefetch_mode: prefetchMode };
-        var handoff = episodePrefetch.consume(target);
+        var recommendationHandoff = recommendationTarget && recommendationPrefetch.consume(Object.assign({}, recommendationTarget, target, {
+          position: position, history: progressFingerprint(libraryEntry(item.series_id))
+        }));
+        var handoff = recommendationHandoff || episodePrefetch.consume(target);
         playbackPrefetchHandoff = handoff;
         activePlayback.timing.handoff_started_at = Date.now();
         return waitForPlaybackPrefetch(handoff, generation, request.signal).then(function (prepared) {
@@ -7863,7 +7978,7 @@
   function loadCatalog(title) {
     resetEndRecommendations();
     recommendationSession = null;
-    episodePrefetch.cancel(); cancelPlaybackPreparation();
+    episodePrefetch.cancel(); if (typeof recommendationPrefetch !== 'undefined' && recommendationPrefetch) recommendationPrefetch.cancel(); cancelPlaybackPreparation();
     saveProgress(true); activePlayback = null; ++feedGeneration;
     if (typeof syncNativePlaybackPageState === 'function') syncNativePlaybackPageState();
     document.getElementById('hero-video').pause();
@@ -10050,7 +10165,7 @@
         var previous = playbackPreferences.prefetch_mode;
         playbackPreferences.prefetch_mode = value;
         if (!savePlaybackPreferences()) { playbackPreferences.prefetch_mode = previous; return false; }
-        episodePrefetch.cancel();
+        episodePrefetch.cancel(); if (typeof recommendationPrefetch !== 'undefined' && recommendationPrefetch) recommendationPrefetch.cancel();
         if (playbackPrefetchHandoff && playbackPrefetchHandoff.prefetchMode === 'full' && value !== 'full') {
           playbackPrefetchHandoff.cancel();
           playbackPrefetchHandoff = null;

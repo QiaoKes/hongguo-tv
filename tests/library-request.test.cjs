@@ -20,7 +20,7 @@ function fixture(owner = '') {
       return {ok: true, status: 200, json: async () => ({ok: true, data: {owner_id: owner, entries: []}})};
     }};
   vm.createContext(c);
-  vm.runInContext(fn('basicDrama') + '\n' + fn('changeLibrary') + '\n' + fn('saveProgress') + '\n' + fn('restoreWatchingReturn'), c);
+  vm.runInContext(fn('basicDrama') + '\n' + fn('changeLibrary') + '\n' + fn('pendingHistoryOperation') + '\n' + fn('saveProgress') + '\n' + fn('restoreWatchingReturn'), c);
   return {c, requests, notices};
 }
 
@@ -120,4 +120,36 @@ test('server validation failures stay visible and later progress writes can reco
   assert.match(notices[0], /本机记录未保存.*drama.tags/);
   assert.equal(await c.saveProgress(true, false), true);
   assert.equal(calls, 2, 'one failed write must not poison the record queue');
+});
+
+const deferredProgress = () => {let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve};};
+const progressTick=()=>new Promise(r=>setImmediate(r));
+test('pending progress tracks each target latest operation without waiting for later unrelated writes',async()=>{
+  const {c}=fixture('owner'),first=deferredProgress(),last=deferredProgress(),other=deferredProgress();let n=0;
+  c.fetch=async()=>{await [first,last,other][n++].promise;return {ok:true,json:async()=>({ok:true,data:{owner_id:'owner',entries:[]}})};};
+  const a=c.changeLibrary({action:'progress',drama:{series_id:'A'}});
+  const a2=c.changeLibrary({action:'progress',drama:{series_id:'A'}}),target=c.pendingHistoryOperation('A');
+  const b=c.changeLibrary({action:'progress',drama:{series_id:'B'}});
+  assert.equal(target===c.pendingHistoryOperation('A'),true);assert.notEqual(target,c.libraryQueue);
+  assert.equal(c.pendingHistoryOperation('C'),null);first.resolve();await a;assert.equal(c.pendingHistoryOperation('A'),target);
+  last.resolve();await a2;assert.equal(c.pendingHistoryOperation('A'),null);assert.ok(c.pendingHistoryOperation('B'));
+  other.resolve();await b;assert.equal(c.pendingHistoryOperation('B'),null);
+});
+test('old account completion cannot release a new account pending progress record',async()=>{
+  const {c}=fixture('old'),old=deferredProgress(),fresh=deferredProgress();
+  c.fetch=async(_,options)=>{const owner=JSON.parse(options.body).owner_id;await (owner==='old'?old:fresh).promise;
+    return {ok:true,json:async()=>({ok:true,data:{owner_id:owner,entries:[]}})};};
+  const a=c.changeLibrary({action:'progress',drama:{series_id:'A'}});await progressTick();
+  c.accountEpoch=2;c.libraryData={owner_id:'new',entries:[]};assert.equal(c.pendingHistoryOperation('A'),null);
+  const b=c.changeLibrary({action:'progress',drama:{series_id:'A'}}),pending=c.pendingHistoryOperation('A');
+  old.resolve();await a;assert.equal(c.libraryData.owner_id,'new');assert.equal(c.pendingHistoryOperation('A'),pending);
+  fresh.resolve();await b;assert.equal(c.pendingHistoryOperation('A'),null);assert.equal(Object.keys(c.changeLibrary.pendingProgress).length,0);
+});
+test('history removal and clear retain conservative target waits, and failure releases the record',async()=>{
+  for(const change of [{action:'remove',kind:'history',series_id:'A'},{action:'clear',kind:'history'},{action:'progress',drama:{series_id:'A'}}]){
+    const {c}=fixture(),gate=deferredProgress();c.fetch=async()=>{await gate.promise;throw Error('disk failed');};
+    const operation=c.changeLibrary(change);assert.ok(c.pendingHistoryOperation('A'));
+    assert.equal(!!c.pendingHistoryOperation('B'),change.action==='clear');
+    gate.resolve();assert.equal(await operation,false);assert.equal(c.pendingHistoryOperation('A'),null);
+  }
 });
