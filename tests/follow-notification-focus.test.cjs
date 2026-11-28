@@ -6,7 +6,7 @@ const vm = require('node:vm');
 const source = fs.readFileSync(require.resolve('../core/cmd/hongguotv/ui/app.js'), 'utf8');
 const html = fs.readFileSync(require.resolve('../core/cmd/hongguotv/ui/index.html'), 'utf8');
 const appCss = fs.readFileSync(require.resolve('../core/cmd/hongguotv/ui/app.css'), 'utf8');
-const compatCss = fs.readFileSync(require.resolve('../core/cmd/hongguotv/ui/compat.css'), 'utf8');
+const compatCss = fs.readFileSync(require.resolve('../webos/app/compat.css'), 'utf8');
 function slice(from, to) {
   return source.slice(source.indexOf('  function ' + from + '('), source.indexOf('  function ' + to + '('));
 }

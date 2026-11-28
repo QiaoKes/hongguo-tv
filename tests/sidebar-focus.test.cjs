@@ -5,7 +5,7 @@ const vm = require('node:vm');
 
 const source = fs.readFileSync(require.resolve('../core/cmd/hongguotv/ui/app.js'), 'utf8');
 const appCss = fs.readFileSync(require.resolve('../core/cmd/hongguotv/ui/app.css'), 'utf8');
-const compatCss = fs.readFileSync(require.resolve('../core/cmd/hongguotv/ui/compat.css'), 'utf8');
+const compatCss = fs.readFileSync(require.resolve('../webos/app/compat.css'), 'utf8');
 const helper = source.match(/  function revealSidebarFocus\(element\) \{[\s\S]*?\n  \}/);
 assert.ok(helper, 'sidebar focus visibility helper exists');
 

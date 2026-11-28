@@ -13,14 +13,14 @@
 | Java | Temurin 17 |
 | Android compile SDK | 36 |
 | Android target SDK | 35 |
-| Android 最低版本 | API 23 |
+| Android 最低版本 | Android 14 / API 34 |
 | Build Tools | 35.0.0 |
 | NDK | 27.2.12479018 |
 | Gradle | 8.13 |
 | Android Gradle Plugin | 8.13.2 |
 | ABI | arm64-v8a、armeabi-v7a、x86_64 |
 
-Media3 1.11.1 的 AAR 要求 compileSdk 36，因此升级 AGP/Gradle 并提高 compileSdk；targetSdk 35 和 minSdk 23 保持不变。TV 项目把播放能力编进 Go 核心，不依赖 8787 或 57828 进程；CI 仍分别验证三个 ABI 的构建产物和 Android TV 播放运行态。
+Android 仅打包 MPV；Go 核心和 MPV JNI 桥均以 API 34 构建。核心不依赖外部播放服务。CI 验证三个 ABI 的库、签名、版本及 MPV 单元测试。
 
 ## 构建链路
 

@@ -57,7 +57,7 @@ def prepare(cache, compile_bridge=True):
         triples = {'arm64-v8a': 'aarch64-linux-android', 'armeabi-v7a': 'armv7a-linux-androideabi', 'x86_64': 'x86_64-linux-android'}
         for abi, triple in triples.items():
             destination = out / abi
-            subprocess.run([str(toolchain / (triple + '23-clang++')), '-std=c++17', '-O2', '-fPIC', '-shared',
+            subprocess.run([str(toolchain / (triple + '34-clang++')), '-std=c++17', '-O2', '-fPIC', '-shared',
                 '-static-libstdc++', '-Wl,--no-undefined', '-Wl,-z,max-page-size=16384',
                 '-I' + str(header.parent.parent), str(ROOT / 'android/mpv-jni/bridge.cpp'),
                 '-L' + str(destination), '-lmpv', '-o', str(destination / 'libhongguompv.so')], check=True)

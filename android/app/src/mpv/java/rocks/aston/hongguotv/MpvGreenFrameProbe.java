@@ -1,9 +1,7 @@
 package rocks.aston.hongguotv;
 
-import android.annotation.TargetApi;
 import android.graphics.Bitmap;
 import android.graphics.Rect;
-import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.PixelCopy;
@@ -24,11 +22,10 @@ final class MpvGreenFrameProbe {
     private Runnable copyTimeout;
     private int probes;
 
-    static boolean supported() { return Build.VERSION.SDK_INT >= 26; }
 
     void start(SurfaceView surface, Guard guard, Listener listener) {
         cancel();
-        if (!supported() || surface == null || guard == null || listener == null || !guard.valid()) return;
+        if (surface == null || guard == null || listener == null || !guard.valid()) return;
         final long token = ++generation;
         probes = 0;
         schedule(surface, guard, listener, token, MpvGreenFramePolicy.FIRST_PROBE_DELAY_MS);
@@ -45,14 +42,12 @@ final class MpvGreenFrameProbe {
         probes = 0;
     }
 
-    @TargetApi(26)
     private void schedule(SurfaceView surface, Guard guard, Listener listener, long token, long delay) {
         Runnable next = () -> request(surface, guard, listener, token);
         pending = next;
         main.postDelayed(next, delay);
     }
 
-    @TargetApi(26)
     private void request(SurfaceView surface, Guard guard, Listener listener, long token) {
         pending = null;
         if (token != generation || !guard.valid() || probes >= MpvGreenFramePolicy.MAX_PROBES) return;

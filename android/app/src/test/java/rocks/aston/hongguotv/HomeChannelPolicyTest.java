@@ -4,12 +4,6 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class HomeChannelPolicyTest {
-    @Test public void systemChannelsAreLimitedToAndroidEightAndNewer() {
-        assertFalse(HomeChannelPolicy.supported(23));
-        assertFalse(HomeChannelPolicy.supported(25));
-        assertTrue(HomeChannelPolicy.supported(26));
-        assertTrue(HomeChannelPolicy.supported(35));
-    }
 
     @Test public void channelProgramsRequireNumericSeriesIds() {
         assertTrue(HomeChannelPolicy.validSeriesId("7690163276214176792"));

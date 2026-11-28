@@ -11,7 +11,6 @@ import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.net.Uri;
-import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.provider.BaseColumns;
@@ -56,22 +55,17 @@ final class TvHomeChannelManager {
 
     TvHomeChannelManager(Context context) {
         this.context = context.getApplicationContext();
-        if (HomeChannelPolicy.supported(Build.VERSION.SDK_INT)) {
-            worker = new HandlerThread("hongguo-tv-home-channel");
-            worker.start();
-            handler = new Handler(worker.getLooper());
-        } else {
-            worker = null;
-            handler = null;
-        }
+        worker = new HandlerThread("hongguo-tv-home-channel");
+        worker.start();
+        handler = new Handler(worker.getLooper());
     }
 
     void ensureDefaultChannel(boolean requestBrowsable) {
-        if (handler != null) handler.post(() -> ensureDefaultChannel(context, requestBrowsable));
+        handler.post(() -> ensureDefaultChannel(context, requestBrowsable));
     }
 
     void syncRecommendations(String json) {
-        if (handler == null || json == null || json.length() > 65536) return;
+        if (json == null || json.length() > 65536) return;
         synchronized (this) {
             pendingJson = json;
             handler.removeCallbacks(syncTask);
@@ -102,7 +96,6 @@ final class TvHomeChannelManager {
     }
 
     private static void ensureDefaultChannel(Context context, boolean requestBrowsable) {
-        if (Build.VERSION.SDK_INT < 26) return;
         synchronized (PROVIDER_LOCK) {
             try {
                 long existing = findChannel(context);
@@ -155,7 +148,7 @@ final class TvHomeChannelManager {
     }
 
     static void removeProgram(Context context, Intent intent) {
-        if (Build.VERSION.SDK_INT < 26 || intent == null) return;
+        if (intent == null) return;
         long programId = intent.getLongExtra(TvContractCompat.EXTRA_PREVIEW_PROGRAM_ID, -1);
         if (programId <= 0) return;
         synchronized (PROVIDER_LOCK) {

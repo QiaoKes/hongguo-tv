@@ -51,6 +51,7 @@ app_stage="$stage/app"
 service_stage="$stage/service"
 mkdir -p "$app_stage" "$service_stage"
 cp -R "$repo_dir/core/cmd/hongguotv/ui/." "$app_stage/"
+cp "$repo_dir/webos/app/compat.js" "$repo_dir/webos/app/compat.css" "$app_stage/"
 cp "$repo_dir/webos/appinfo.json" "$app_stage/appinfo.json"
 cp "$repo_dir/webos/app/webos-adapter.js" "$app_stage/webos-adapter.js"
 for audio_asset in webos-audio-controller.js webos-audio-local.js webos-audio.js webos-audio-worker.js webos-wsola.js; do
@@ -86,7 +87,7 @@ sed -i.bak \
   -e 's#href="/#href="./#g' \
   "$index"
 rm -f "$index.bak"
-sed -i.bak 's#<script src="./compat.js"></script>#<script src="./webOSTVjs-1.2.13/webOSTV.js"></script><script src="./webos-update-manifest.js"></script><script src="./webos-updates.js"></script><script src="./webos-adapter.js"></script><script src="./compat.js"></script>#' "$index"
+sed -i.bak 's#<!-- platform-head -->#<script src="./webOSTVjs-1.2.13/webOSTV.js"></script><script src="./webos-update-manifest.js"></script><script src="./webos-updates.js"></script><script src="./webos-adapter.js"></script><script src="./compat.js"></script><link rel="stylesheet" href="./compat.css">#' "$index"
 sed -i.bak 's#<script src="./app.js"></script>#<script src="./webos-audio-controller.js"></script><script src="./webos-audio-local.js"></script><script src="./webos-audio.js"></script><script src="./app.js"></script>#' "$index"
 rm -f "$index.bak"
 

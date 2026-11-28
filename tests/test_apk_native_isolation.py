@@ -16,20 +16,20 @@ class NativeLibraryIsolationTest(unittest.TestCase):
             names += ['assets/mpv-notices.txt']
         return names
 
-    def test_standard_has_only_core_and_mpv_keeps_its_own_libraries(self):
-        for variant in ('standard', 'mpv'):
+    def test_mpv_keeps_its_own_libraries(self):
+        for variant in ('mpv',):
             with self.subTest(variant=variant):
                 verify_apks.verify_native_libraries(self.names(variant), variant)
 
     def test_nextlib_cannot_return_in_any_abi_or_under_a_versioned_name(self):
         for library in ('libavcodec.so', 'libavcodec63.so', 'libmedia3ext.so', 'libffmpeg.so'):
             with self.subTest(library=library), self.assertRaises(AssertionError):
-                verify_apks.verify_native_libraries(self.names('standard') + ['lib/armeabi-v7a/' + library], 'standard')
+                verify_apks.verify_native_libraries(self.names('mpv') + ['lib/armeabi-v7a/' + library], 'mpv')
 
     def test_mpv_libraries_cannot_leak_into_standard_and_all_abis_remain_required(self):
         with self.assertRaises(AssertionError):
             verify_apks.verify_native_libraries(self.names('mpv'), 'standard')
         with self.assertRaises(AssertionError):
-            verify_apks.verify_native_libraries(self.names('standard')[1:], 'standard')
+            verify_apks.verify_native_libraries(self.names('mpv')[1:], 'mpv')
         with self.assertRaises(AssertionError):
-            verify_apks.verify_native_libraries(self.names('standard') + ['assets/media3-ffmpeg-notices.txt'], 'standard')
+            verify_apks.verify_native_libraries(self.names('mpv') + ['assets/media3-ffmpeg-notices.txt'], 'mpv')

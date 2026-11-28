@@ -8,18 +8,12 @@ import java.util.Locale;
 final class UpdatePolicy {
     static final String REPOSITORY = "aston314/hongguo-tv-releases";
     static String manifestUrl(String variant) {
-        return "https://raw.githubusercontent.com/" + REPOSITORY + "/main/" +
-                ("android5".equals(variant) ? "update-android5.json" : "mpv".equals(variant) ? "update-mpv.json" : "update.json");
+        return "https://raw.githubusercontent.com/" + REPOSITORY + "/main/update-mpv.json";
     }
-    static String edition(String variant) {
-        return "android5".equals(variant) ? "Android 5 兼容版" : "mpv".equals(variant) ? "MPV 版" : "标准版";
-    }
+    static String edition(String variant) { return "MPV 版"; }
     static void validateVariant(String variant, String declared, String packageName, int minSdk) {
-        boolean android5 = "android5".equals(variant);
-        if (!("standard".equals(variant) || "mpv".equals(variant) || android5)
-                || !(variant.equals(declared) || "standard".equals(variant) && declared.isEmpty())
-                || !("rocks.aston.hongguotv" + (android5 ? ".android5test" : "mpv".equals(variant) ? ".mpv" : "")).equals(packageName)
-                || (android5 ? minSdk != 21 : minSdk < 23))
+        if (!"mpv".equals(variant) || !"mpv".equals(declared)
+                || !"rocks.aston.hongguotv.mpv".equals(packageName) || minSdk < 34)
             throw new IllegalArgumentException("更新包与当前应用版本类型不匹配");
     }
     /** Ordered public mirrors. The GitHub URL remains the final fallback. */
@@ -47,9 +41,9 @@ final class UpdatePolicy {
                          String sha256, String download, String installedPackage, int installedCode, String installedName) {
         if (code < installedCode || code == installedCode && !installedName.equals(name))
             throw new IllegalArgumentException("更新信息尚未刷新或版本不一致，请稍后重试");
-        if (!installedPackage.equals(packageName) || code <= 0 || name == null
+        if (!"rocks.aston.hongguotv.mpv".equals(installedPackage) || !installedPackage.equals(packageName) || code <= 0 || name == null
                 || !name.matches("[0-9]+\\.[0-9]+\\.[0-9]+(?:[-+][A-Za-z0-9.-]+)?")
-                || ("rocks.aston.hongguotv.android5test".equals(installedPackage) ? minSdk != 21 : minSdk < 23)
+                || minSdk < 34
                 || bytes <= 0 || bytes > MAX_APK_BYTES
                 || sha256 == null || !sha256.matches("[a-fA-F0-9]{64}"))
             throw new IllegalArgumentException("版本信息不完整或不匹配");
@@ -60,7 +54,7 @@ final class UpdatePolicy {
                 || uri.getRawUserInfo() != null || uri.getPort() != -1
                 || uri.getRawQuery() != null || uri.getRawFragment() != null
                 || path == null || !path.equals(prefix + "hongguo-tv-" +
-                    (installedPackage.endsWith(".android5test") ? "android5-" : installedPackage.endsWith(".mpv") ? "mpv-" : "") + name + ".apk"))
+                    "mpv-" + name + ".apk"))
             throw new IllegalArgumentException("安装包地址不是红果短剧公开发行文件");
     }
 

@@ -7,8 +7,6 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInstaller;
 import android.net.Uri;
-import android.os.Build;
-import android.os.Parcelable;
 import androidx.core.content.FileProvider;
 import java.io.File;
 
@@ -40,11 +38,7 @@ public final class RecommendedAppInstallReceiver extends BroadcastReceiver {
     private boolean confirmation(Context context, Intent callback, String id) {
         Intent confirmation = null;
         try {
-            if (Build.VERSION.SDK_INT >= 33) confirmation = callback.getParcelableExtra(Intent.EXTRA_INTENT, Intent.class);
-            else {
-                Parcelable value = callback.getParcelableExtra(Intent.EXTRA_INTENT);
-                if (value instanceof Intent) confirmation = (Intent) value;
-            }
+            confirmation = callback.getParcelableExtra(Intent.EXTRA_INTENT, Intent.class);
         } catch (RuntimeException ignored) { }
         if (confirmation != null) {
             try { confirmation.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); context.startActivity(confirmation); return true; }

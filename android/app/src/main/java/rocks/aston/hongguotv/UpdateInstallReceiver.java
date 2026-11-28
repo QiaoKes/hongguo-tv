@@ -7,8 +7,6 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInstaller;
 import android.net.Uri;
-import android.os.Build;
-import android.os.Parcelable;
 
 public final class UpdateInstallReceiver extends BroadcastReceiver {
     static final String ACTION_STATUS = "rocks.aston.hongguotv.UPDATE_INSTALL_STATUS";
@@ -83,9 +81,7 @@ public final class UpdateInstallReceiver extends BroadcastReceiver {
 
     private Intent parcelableIntent(Intent statusIntent) {
         try {
-            if (Build.VERSION.SDK_INT >= 33) return statusIntent.getParcelableExtra(Intent.EXTRA_INTENT, Intent.class);
-            Parcelable value = statusIntent.getParcelableExtra(Intent.EXTRA_INTENT);
-            return value instanceof Intent ? (Intent) value : null;
+            return statusIntent.getParcelableExtra(Intent.EXTRA_INTENT, Intent.class);
         } catch (Exception ignored) {
             return null;
         }

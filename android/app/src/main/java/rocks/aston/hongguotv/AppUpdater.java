@@ -39,7 +39,6 @@ import org.json.JSONObject;
 
 /** Native update transport and installation. No repository credentials enter the APK. */
 final class AppUpdater {
-    private static final int SAVE_APK_PERMISSION = 20401;
     interface Host {
         boolean trusted();
         boolean foreground();
@@ -68,7 +67,6 @@ final class AppUpdater {
     private boolean installResultReceiverRegistered;
     private boolean savingApk;
     private volatile boolean saveCancelled;
-    private Manifest pendingSavePermission, pendingSaveResume;
     private final BroadcastReceiver installResultReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) { handleInstallResult(intent); }
     };
@@ -163,7 +161,7 @@ final class AppUpdater {
     }
 
     private void checkNow(boolean manual) {
-        if (destroyed || downloading || checking || savingApk || pendingSavePermission != null || pendingSaveResume != null || "installing".equals(state) || BuildConfig.DEBUG
+        if (destroyed || downloading || checking || savingApk || "installing".equals(state) || BuildConfig.DEBUG
                 || preferences.getBoolean("waiting_permission", false)
                 || preferences.getBoolean("waiting_installer", false)) return;
         checking = true; manualPrompt = manual; state = "checking"; message = "正在检查更新…"; publish();
@@ -276,7 +274,7 @@ final class AppUpdater {
     private void beginDownload(Manifest target) {
         // The confirmation is dismissed by Android after its click listener returns.
         activity.getWindow().getDecorView().post(() -> {
-            if (destroyed || downloading || savingApk || pendingSavePermission != null || pendingSaveResume != null) return;
+            if (destroyed || downloading || savingApk) return;
             if (dialog != null) { AlertDialog old = dialog; dialog = null; old.dismiss(); }
             downloading = true; downloaded = 0; state = "downloading"; message = "正在下载 " + target.name; publish();
             final int epoch = generation.incrementAndGet();
@@ -376,13 +374,14 @@ final class AppUpdater {
 
     private void verifyArchive(Manifest target, File file) throws Exception {
         PackageManager manager = activity.getPackageManager();
-        PackageInfo archive = manager.getPackageArchiveInfo(file.getPath(), PackageManager.GET_SIGNATURES);
-        PackageInfo installed = manager.getPackageInfo(activity.getPackageName(), PackageManager.GET_SIGNATURES);
+        PackageInfo archive = manager.getPackageArchiveInfo(file.getPath(), PackageManager.GET_SIGNING_CERTIFICATES);
+        PackageInfo installed = manager.getPackageInfo(activity.getPackageName(), PackageManager.GET_SIGNING_CERTIFICATES);
         if (archive == null || !UpdatePolicy.matchingArchive(installed.packageName, installed.versionCode,
                 archive.packageName, archive.versionCode, archive.versionName, target.code, target.name,
-                signerHashes(installed.signatures), signerHashes(archive.signatures)))
+                signerHashes(installed.signingInfo == null ? null : installed.signingInfo.getApkContentsSigners()),
+                signerHashes(archive.signingInfo == null ? null : archive.signingInfo.getApkContentsSigners())))
             throw new IOException("安装包的应用、版本或签名不匹配，已停止安装");
-        if (Build.VERSION.SDK_INT >= 24 && archive.applicationInfo.minSdkVersion > Build.VERSION.SDK_INT)
+        if (archive.applicationInfo.minSdkVersion > Build.VERSION.SDK_INT)
             throw new IOException("设备 Android 版本不满足安装要求");
     }
 
@@ -404,11 +403,11 @@ final class AppUpdater {
 
     private void launchInstaller(Manifest target) {
         if (!apk.isFile() || apk.length() != target.bytes || verifiedApkCode != target.code || destroyed
-                || savingApk || pendingSavePermission != null || pendingSaveResume != null) return;
-        boolean canRequestInstalls = Build.VERSION.SDK_INT < 26 || activity.getPackageManager().canRequestPackageInstalls();
+                || savingApk) return;
+        boolean canRequestInstalls = activity.getPackageManager().canRequestPackageInstalls();
         String failure = "";
         for (String route : UpdateInstallPolicy.routes(
-                UpdateInstallPolicy.canUsePackageInstallerSession(Build.VERSION.SDK_INT, canRequestInstalls))) {
+                canRequestInstalls)) {
             if (UpdateInstallPolicy.VIEW.equals(route)) {
                 try {
                     launchViewInstaller(target);
@@ -437,7 +436,7 @@ final class AppUpdater {
 
     private void launchSessionInstaller(Manifest target, String reason) {
         if (!apk.isFile() || apk.length() != target.bytes || verifiedApkCode != target.code || destroyed) return;
-        if (Build.VERSION.SDK_INT >= 26 && !activity.getPackageManager().canRequestPackageInstalls()) {
+        if (!activity.getPackageManager().canRequestPackageInstalls()) {
             showInstallPermission(target, "请先允许红果短剧安装更新，再使用备用安装流程。");
             return;
         }
@@ -460,10 +459,6 @@ final class AppUpdater {
 
     void resume() {
         if (destroyed) return;
-        if (pendingSaveResume != null) {
-            completeSavePermission();
-            return;
-        }
         int targetCode = preferences.getInt("install_target_code", 0);
         if (targetCode <= 0) { publish(); return; }
         if (BuildConfig.VERSION_CODE >= targetCode) {
@@ -481,7 +476,7 @@ final class AppUpdater {
         }
         if (preferences.getBoolean("waiting_permission", false)) {
             preferences.edit().putBoolean("waiting_permission", false).apply();
-            if (Build.VERSION.SDK_INT < 26 || activity.getPackageManager().canRequestPackageInstalls()) {
+            if (activity.getPackageManager().canRequestPackageInstalls()) {
                 launchInstaller(target);
             } else {
                 showInstallRecovery(target, "安装权限尚未开启。已验证的安装包仍保留，可继续授权或重试。");
@@ -494,7 +489,7 @@ final class AppUpdater {
             preferences.edit().putBoolean("waiting_installer", false).remove("install_status").remove("install_message").apply();
             String reason = status == Integer.MIN_VALUE || status == PackageInstaller.STATUS_PENDING_USER_ACTION
                     ? "系统安装尚未完成。安装包已保留，可再次打开安装界面。"
-                    : UpdateInstallStatus.message(status, detail, Build.VERSION.SDK_INT);
+                    : UpdateInstallStatus.message(status, detail);
             showInstallRecovery(target, reason);
             return;
         }
@@ -534,7 +529,7 @@ final class AppUpdater {
         message = "安装未完成，已保留验证过的安装包";
         publish();
         if (host.foreground() && !destroyed) showInstallRecovery(latest,
-                UpdateInstallStatus.message(status, detail, Build.VERSION.SDK_INT));
+                UpdateInstallStatus.message(status, detail));
     }
 
     private void showInstallPermission(Manifest target, String explanation) {
@@ -594,7 +589,7 @@ final class AppUpdater {
         hint.setTextSize(15);
         exportPanel.addView(hint);
         retry.setView(exportPanel);
-        if (Build.VERSION.SDK_INT >= 26 && !activity.getPackageManager().canRequestPackageInstalls()) {
+        if (!activity.getPackageManager().canRequestPackageInstalls()) {
             retry.setNeutralButton("去设置", (d, which) -> openInstallPermissionSettings(target));
         } else {
             retry.setNeutralButton("备用方式", (d, which) -> launchSessionInstaller(target, explanation));
@@ -603,20 +598,9 @@ final class AppUpdater {
     }
 
     private void saveApk(Manifest target) {
-        if (destroyed || savingApk || pendingSavePermission != null || !host.foreground() || !host.trusted()) return;
+        if (destroyed || savingApk || !host.foreground() || !host.trusted()) return;
         if (latest != target || verifiedApkCode != target.code || !apk.isFile() || apk.length() != target.bytes) {
             showFailure("已下载的安装包不可用，请重新检查更新。");
-            return;
-        }
-        if (!hasSavePermission()) {
-            pendingSavePermission = target;
-            try {
-                activity.requestPermissions(new String[]{android.Manifest.permission.READ_EXTERNAL_STORAGE,
-                        android.Manifest.permission.WRITE_EXTERNAL_STORAGE}, SAVE_APK_PERMISSION);
-            } catch (RuntimeException failure) {
-                pendingSavePermission = null;
-                showSaveResult("安装包未保存", "无法申请存储权限，请允许存储权限后重试。原安装包仍保留。");
-            }
             return;
         }
         savingApk = true; saveCancelled = false;
@@ -659,36 +643,6 @@ final class AppUpdater {
                 }
             });
         });
-    }
-
-    boolean onRequestPermissionsResult(int requestCode) {
-        if (requestCode != SAVE_APK_PERMISSION) return false;
-        Manifest target = pendingSavePermission;
-        pendingSavePermission = null;
-        if (destroyed || target == null) return true;
-        // Permission results may precede Activity.onResume on older Android.
-        pendingSaveResume = target;
-        if (host.foreground()) completeSavePermission();
-        return true;
-    }
-
-    private void completeSavePermission() {
-        Manifest target = pendingSaveResume;
-        pendingSaveResume = null;
-        if (target == null || destroyed) return;
-        if (hasSavePermission()) {
-            saveApk(target);
-        } else {
-            message = "未获得存储权限，安装包未保存"; publish();
-            showSaveResult("安装包未保存", "未获得存储权限，无法保存到下载目录。原安装包仍保留，您可以稍后重试。");
-        }
-    }
-
-    private boolean hasSavePermission() {
-        // Android 6 requires read access even for a write-only public storage operation.
-        return Build.VERSION.SDK_INT < 23 || Build.VERSION.SDK_INT >= 29
-                || ContextCompat.checkSelfPermission(activity, android.Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
-                && ContextCompat.checkSelfPermission(activity, android.Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
     }
 
     private void showSaveResult(String title, String text) {
@@ -741,8 +695,7 @@ final class AppUpdater {
         } catch (Exception packageFailure) {
             String combined = reason + "\n备用安装入口失败：" + friendly(packageFailure);
             clearInstallerAttempt();
-            if (UpdateInstallPolicy.canUsePackageInstallerSession(Build.VERSION.SDK_INT,
-                    Build.VERSION.SDK_INT < 26 || activity.getPackageManager().canRequestPackageInstalls())) {
+            if (activity.getPackageManager().canRequestPackageInstalls()) {
                 launchSessionInstaller(target, combined);
             } else {
                 showInstallPermission(target, "系统安装器无法启动。" + combined + "\n请允许红果短剧安装更新后重试。");
@@ -755,7 +708,7 @@ final class AppUpdater {
         PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
         params.setAppPackageName(activity.getPackageName());
         params.setSize(apk.length());
-        if (Build.VERSION.SDK_INT >= 31) params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED);
+        params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED);
         int sessionId = installer.createSession(params);
         boolean committed = false;
         PackageInstaller.Session session = null;
@@ -773,7 +726,7 @@ final class AppUpdater {
             callback.setData(Uri.parse("hongguo-update://session/" + sessionId));
             callback.putExtra(UpdateInstallReceiver.EXTRA_TARGET_CODE, target.code);
             int flags = PendingIntent.FLAG_UPDATE_CURRENT;
-            if (Build.VERSION.SDK_INT >= 31) flags |= PendingIntent.FLAG_MUTABLE;
+            flags |= PendingIntent.FLAG_MUTABLE;
             PendingIntent status = PendingIntent.getBroadcast(activity, sessionId, callback, flags);
             session.commit(status.getIntentSender());
             committed = true;

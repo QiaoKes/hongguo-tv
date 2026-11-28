@@ -4,7 +4,6 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.graphics.Rect;
-import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.util.Log;
@@ -45,7 +44,7 @@ public class MainActivity extends Activity {
     private String coreUrl;
     private WebView webView;
     private Bitmap defaultVideoPoster;
-    private NativePlayerAdapter playerBridge;
+    private MpvPlayerBridge playerBridge;
     private boolean backPending;
     private volatile boolean activityForeground;
     private volatile boolean playbackPageActive;
@@ -174,17 +173,6 @@ public class MainActivity extends Activity {
             }
 
             @Override
-            @SuppressWarnings("deprecation")
-            public void onReceivedError(WebView view, int code, String description, String failingUrl) {
-                if (destroyed || rendererGone || view != webView) return;
-                super.onReceivedError(view, code, description, failingUrl);
-                if (Build.VERSION.SDK_INT < 23 && failingUrl != null && failingUrl.equals(view.getUrl())) {
-                    pageLoadFailed = true;
-                    showStartupFailure();
-                }
-            }
-
-            @Override
             public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
                 if (destroyed || rendererGone || view != webView) return;
                 super.onReceivedError(view, request, error);
@@ -201,10 +189,6 @@ public class MainActivity extends Activity {
                     pageReady = true;
                     grantWebViewFocus(false);
                     appUpdater.start();
-                    if (BuildConfig.ANDROID5_COMPAT) {
-                        view.evaluateJavascript("!!(window.HongguoTV && typeof window.HongguoTV.remoteKey === 'function' && JSON.parse(window.HongguoTVDiagnostics.readDevice()).sdk >= 21 && document.activeElement && document.activeElement.getAttribute('data-focus') && JSON.parse(window.HongguoTVUpdates.getStatus()).variant === 'android5')",
-                                result -> android.util.Log.i("HongguoAndroid5", "ui_ready=" + result));
-                    }
                     homeChannelManager.ensureDefaultChannel(true);
                 }
                 view.evaluateJavascript("window.HongguoTV && window.HongguoTV." +
@@ -212,8 +196,7 @@ public class MainActivity extends Activity {
             }
 
             @Override
-            @android.annotation.TargetApi(26)
-            public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                    public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
                 return handleRenderProcessGone(view, detail.didCrash());
             }
         });
@@ -237,7 +220,7 @@ public class MainActivity extends Activity {
         FrameLayout nativeVideoLayer = new FrameLayout(this);
         content.addView(nativeVideoLayer, new FrameLayout.LayoutParams(-1, -1));
         content.addView(webView, new FrameLayout.LayoutParams(-1, -1));
-        playerBridge = PlayerFactory.create(webView, nativeVideoLayer);
+        playerBridge = new MpvPlayerBridge(webView, nativeVideoLayer);
         webView.addJavascriptInterface(playerBridge, "HongguoNativePlayer");
         startupPanel = new LinearLayout(this);
         startupPanel.setOrientation(LinearLayout.VERTICAL);
@@ -282,7 +265,7 @@ public class MainActivity extends Activity {
         setContentView(content);
         View decor = getWindow().getDecorView();
         decor.setOnSystemUiVisibilityChangeListener(visibility -> {
-            // Android 6 WebView/IME can clear these flags after the initial launch.
+            // Restore immersive mode after the input method closes.
             int hiddenBars = View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION;
             if ((visibility & hiddenBars) != hiddenBars) scheduleFullscreen();
         });
@@ -312,7 +295,7 @@ public class MainActivity extends Activity {
         if (exitDialog != null) { exitDialog.dismiss(); exitDialog = null; }
         InputMethodManager keyboard = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
         if (keyboard != null) keyboard.hideSoftInputFromWindow(getWindow().getDecorView().getWindowToken(), 0);
-        NativePlayerAdapter retiredPlayer = playerBridge;
+        MpvPlayerBridge retiredPlayer = playerBridge;
         playerBridge = null;
         if (retiredPlayer != null) {
             try { retiredPlayer.destroy(); }
@@ -425,22 +408,11 @@ public class MainActivity extends Activity {
 
     private void applyFullscreen() {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
-        View decor = getWindow().getDecorView();
-        if (Build.VERSION.SDK_INT >= 30) {
-            getWindow().setDecorFitsSystemWindows(false);
-            WindowInsetsController controller = decor.getWindowInsetsController();
-            if (controller != null) {
-                controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-                controller.hide(WindowInsets.Type.systemBars());
-            }
-        } else {
-            // API 19+ immersive mode also works on our minimum version, Android 6 (API 23).
-            decor.setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN |
-                    View.SYSTEM_UI_FLAG_HIDE_NAVIGATION |
-                    View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY |
-                    View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN |
-                    View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION |
-                    View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+        getWindow().setDecorFitsSystemWindows(false);
+        WindowInsetsController controller = getWindow().getDecorView().getWindowInsetsController();
+        if (controller != null) {
+            controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            controller.hide(WindowInsets.Type.systemBars());
         }
     }
 
@@ -490,8 +462,7 @@ public class MainActivity extends Activity {
     private void startCoreService() {
         CoreService.prepareStart();
         Intent intent = new Intent(this, CoreService.class);
-        if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent);
-        else startService(intent);
+        startForegroundService(intent);
     }
 
     @Override
@@ -564,7 +535,7 @@ public class MainActivity extends Activity {
             boolean pageFocus = webView != null && webView.hasFocus() ||
                     searchNavigationState.routeSearchKey(editing.isSearchEditing());
             if (event.getAction() == KeyEvent.ACTION_DOWN && pageReady && pageFocus &&
-                    InputKeyPolicy.routeVerticalKey(editing.isAccountEditing(), isKeyboardVisible())) {
+                    InputKeyPolicy.routeVerticalKey(editing.isAccountEditing())) {
                 routedVerticalKeys |= verticalBit;
                 webView.evaluateJavascript("window.HongguoTV && window.HongguoTV.remoteKey(" + event.getKeyCode() + "," + (event.getRepeatCount() > 0) + ")", null);
                 return true;
@@ -808,11 +779,6 @@ public class MainActivity extends Activity {
         recoverRendererIfAllowed();
     }
 
-    @Override
-    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (appUpdater != null) appUpdater.onRequestPermissionsResult(requestCode);
-    }
 
     @Override
     protected void onDestroy() {

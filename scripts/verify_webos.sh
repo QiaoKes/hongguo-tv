@@ -55,7 +55,7 @@ if (index.indexOf('id="sidebar-follows"') < 0 || index.indexOf('id="follow-sideb
 var sharedApp = read(path.join(root, 'core', 'cmd', 'hongguotv', 'ui', 'app.js'));
 if (sharedApp.indexOf("getElementById('follow-sidebar-badge')") < 0 || sharedApp.indexOf("getElementById('sidebar-follows')") < 0) fail('shared UI does not update the follow unread marker');
 var sharedCss = read(path.join(root, 'core', 'cmd', 'hongguotv', 'ui', 'app.css'));
-var compatCss = read(path.join(root, 'core', 'cmd', 'hongguotv', 'ui', 'compat.css'));
+var compatCss = read(path.join(root, 'webos', 'app', 'compat.css'));
 if (sharedCss.indexOf('.side-notification-dot') < 0 || sharedCss.indexOf('.app-shell.sidebar-icons .side-item > .side-notification-dot') < 0) fail('shared UI is missing the follow unread marker styles');
 if (compatCss.indexOf('.legacy-flex-gap .side-item > .side-notification-dot') < 0) fail('shared UI is missing the legacy flex fallback for the follow unread marker');
 var scripts = [];

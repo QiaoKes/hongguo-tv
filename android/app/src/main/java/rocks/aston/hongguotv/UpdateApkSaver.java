@@ -5,7 +5,6 @@ import android.content.ContentValues;
 import android.content.Context;
 import android.database.Cursor;
 import android.net.Uri;
-import android.os.Build;
 import android.os.Environment;
 import android.os.ParcelFileDescriptor;
 import android.provider.MediaStore;
@@ -22,18 +21,6 @@ final class UpdateApkSaver {
     }
 
     static SavedApk save(Context context, File apk, String name, long size, String sha, UpdateFiles.Monitor monitor) throws Exception {
-        if (Build.VERSION.SDK_INT >= 29) return saveMediaStore(context, apk, name, size, sha, monitor);
-        if (!Environment.MEDIA_MOUNTED.equals(Environment.getExternalStorageState()))
-            throw new IOException("设备存储不可写，请检查存储空间和权限");
-        try (FileInputStream input = new FileInputStream(apk)) {
-            File saved = UpdateFiles.saveVerified(input,
-                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), name, size, sha, monitor);
-            return new SavedApk(saved.getName(), saved.getAbsolutePath());
-        }
-    }
-
-    @android.annotation.TargetApi(29)
-    private static SavedApk saveMediaStore(Context context, File apk, String name, long size, String sha, UpdateFiles.Monitor monitor) throws Exception {
         ContentResolver resolver = context.getContentResolver();
         ContentValues values = new ContentValues();
         values.put(MediaStore.Downloads.DISPLAY_NAME, name);

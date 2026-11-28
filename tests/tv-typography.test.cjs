@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 
 const app = fs.readFileSync(require.resolve('../core/cmd/hongguotv/ui/app.js'), 'utf8');
-const compat = fs.readFileSync(require.resolve('../core/cmd/hongguotv/ui/compat.css'), 'utf8');
+const compat = fs.readFileSync(require.resolve('../webos/app/compat.css'), 'utf8');
 
 test('TV content retains the v0.2.137 scale independently of viewport width', () => {
   assert.match(app, /classList\.toggle\('tv-shell', androidShell \|\| webosShell\)/);

@@ -17,7 +17,7 @@ import android.content.SharedPreferences;
 import org.json.JSONObject;
 
 /** One libmpv client with explicit event fences between playback sessions. */
-public final class MpvPlayerBridge implements NativePlayerAdapter, SurfaceHolder.Callback {
+public final class MpvPlayerBridge implements SurfaceHolder.Callback {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final WebView web;
     private final PortraitBackdropCapture portraitBackdrop;
@@ -105,7 +105,7 @@ public final class MpvPlayerBridge implements NativePlayerAdapter, SurfaceHolder
     @JavascriptInterface public boolean isAvailable() { return true; }
     @JavascriptInterface public boolean canReplaceInPlace() { return inPlaceReplaceAvailable; }
     @JavascriptInterface public String engine() { return "mpv"; }
-    @JavascriptInterface public boolean portraitBackdropSupported() { return PortraitBackdropCapture.supported(); }
+    @JavascriptInterface public boolean portraitBackdropSupported() { return true; }
     @JavascriptInterface public void capturePortraitBackdrop(String id, String ticket) {
         if (!PortraitBackdropGeometry.validRequest(id, ticket)) return;
         handler.post(() -> {
@@ -135,7 +135,6 @@ public final class MpvPlayerBridge implements NativePlayerAdapter, SurfaceHolder
         });
     }
     @JavascriptInterface public String decoderMode() { return MpvDecodeMode.stored(preferences.getString("mpv_decode_mode", null)).id; }
-    @JavascriptInterface public boolean safeStart() { return false; }
     @JavascriptInterface public void setDecoderMode(String value) {
         MpvDecodeMode mode = MpvDecodeMode.requested(value);
         if (mode != null) {
@@ -1197,12 +1196,12 @@ public final class MpvPlayerBridge implements NativePlayerAdapter, SurfaceHolder
         inPlaceReplaceAvailable = target != null && !destroyed && !background
             && mayReplaceInPlace(target, MpvDecodeMode.stored(decoderMode()));
     }
-    @Override public void onPause() {
+    public void onPause() {
         background = true; inPlaceReplaceAvailable = false; greenFrameProbe.cancel(); Session s = session;
         cancelStartupProgress(s);
         if (s != null) { if (s.timeout != null) handler.removeCallbacks(s.timeout); guarded(s, () -> { if (s.player != null) s.player.setPropertyBoolean("pause", true); }); }
     }
-    @Override public void onResume() {
+    public void onResume() {
         background = false; Session s = session;
         refreshInPlaceReplaceAvailability();
         if (s != null) guarded(s, () -> {
@@ -1211,7 +1210,7 @@ public final class MpvPlayerBridge implements NativePlayerAdapter, SurfaceHolder
             if (s.outputReady) armGreenFrameProbe(s);
         });
     }
-    @Override public void destroy() {
+    public void destroy() {
         portraitBackdrop.close();
         destroyed = true; inPlaceReplaceAvailable = false; handler.removeCallbacksAndMessages(null);
         Session active = session; session = null; transition.clear(); generation++;

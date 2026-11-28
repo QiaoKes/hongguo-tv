@@ -26,8 +26,7 @@ final class DeviceDiagnostics {
             // Older set-top boxes may omit both TV UI mode and Leanback while
             // still exposing HDMI-CEC. This is only a capability signal;
             // WebView layout always uses the shared CSS media queries.
-            return Build.VERSION.SDK_INT >= 17
-                    && packageManager.hasSystemFeature(FEATURE_HDMI_CEC);
+            return packageManager.hasSystemFeature(FEATURE_HDMI_CEC);
         } catch (Exception ignored) {
             return false;
         }
@@ -43,18 +42,16 @@ final class DeviceDiagnostics {
             facts.put("model", Build.MODEL);
             facts.put("android_version", Build.VERSION.RELEASE);
             facts.put("sdk", Build.VERSION.SDK_INT);
-            if (Build.VERSION.SDK_INT >= 23) facts.put("process_bits", Process.is64Bit() ? 64 : 32);
+            facts.put("process_bits", Process.is64Bit() ? 64 : 32);
             // OS-supported ABIs are not the running process architecture.
             facts.put("supported_abis", android.text.TextUtils.join(", ", Build.SUPPORTED_ABIS));
-            if (Build.VERSION.SDK_INT >= 26) {
-                PackageInfo provider = WebView.getCurrentWebViewPackage();
-                if (provider != null) {
-                    facts.put("webview_package", provider.packageName);
-                    facts.put("webview_version", provider.versionName);
-                }
+            PackageInfo provider = WebView.getCurrentWebViewPackage();
+            if (provider != null) {
+                facts.put("webview_package", provider.packageName);
+                facts.put("webview_version", provider.versionName);
             }
         } catch (Exception ignored) {
-            // Android 6 still reports its actual Chromium version through UA.
+            // Include the actual Chromium version in diagnostics.
         }
         return facts.toString();
     }

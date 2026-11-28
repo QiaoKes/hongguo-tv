@@ -89,36 +89,33 @@ def parse_sums(text):
     return result
 
 def verify_bundle(directory):
-    manifests, binaries = {}, []
-    for channel, variant in [('update.json','standard'), ('update-mpv.json','mpv'), ('update-android5.json','android5')]:
-        path = directory / channel
-        if not path.exists():
-            if variant == 'standard': raise ValueError('Missing standard update manifest')
-            continue
-        manifest = json.loads(path.read_text()); version = manifest['version_name']
-        if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', version): raise ValueError('Invalid version')
-        if manifest.get('variant', 'standard') != variant or manifest['package_name'] != 'rocks.aston.hongguotv' + {'mpv': '.mpv', 'android5': '.android5test'}.get(variant, ''):
-            raise ValueError('Cross-edition update manifest')
-        if type(manifest['version_code']) != int or manifest['version_code'] <= 0 or (manifest['min_sdk'] != 21 if variant == 'android5' else manifest['min_sdk'] < 23):
-            raise ValueError('Invalid update version/SDK')
-        apk = directory / f'hongguo-tv-{"" if variant == "standard" else variant + "-"}{version}.apk'
-        if digest(apk) != manifest['sha256'] or apk.stat().st_size != manifest['size']:
-            raise ValueError('APK differs from update manifest')
-        base = f'https://github.com/{REPOSITORY}/releases/download/v{version}/'
-        if manifest['download_url'] != base + apk.name: raise ValueError('Invalid public download URL')
-        binaries.append(apk)
-        if variant == 'mpv':
-            # The private signed release may carry the LGPL source kit. The
-            # public download release intentionally omits it to keep the user
-            # download repository small; APK users do not need the kit.
-            if 'library_source' in manifest:
-                source = directory / f'hongguo-tv-mpv-library-source-{version}.zip'
-                info = manifest.get('library_source', {})
-                if info.get('name') != source.name or info.get('url') != base + source.name or info.get('size') != source.stat().st_size or info.get('sha256') != digest(source):
-                    raise ValueError('MPV corresponding library source differs')
-                verify_library_kit(source); binaries.append(source)
-        manifests[channel] = manifest
-    if len({m['version_name'] for m in manifests.values()}) != 1: raise ValueError('Edition versions differ')
+    channel = "update-mpv.json"
+    binaries = []
+    path = directory / channel
+    if not path.exists():
+        raise ValueError('Missing MPV update manifest')
+    manifest = json.loads(path.read_text()); version = manifest['version_name']
+    if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', version): raise ValueError('Invalid version')
+    if manifest.get('variant') != 'mpv' or manifest['package_name'] != 'rocks.aston.hongguotv.mpv':
+        raise ValueError('Cross-edition update manifest')
+    if type(manifest['version_code']) != int or manifest['version_code'] <= 0 or manifest['min_sdk'] < 34:
+        raise ValueError('Invalid update version/SDK')
+    apk = directory / f'hongguo-tv-mpv-{version}.apk'
+    if digest(apk) != manifest['sha256'] or apk.stat().st_size != manifest['size']:
+        raise ValueError('APK differs from update manifest')
+    base = f'https://github.com/{REPOSITORY}/releases/download/v{version}/'
+    if manifest['download_url'] != base + apk.name: raise ValueError('Invalid public download URL')
+    binaries.append(apk)
+    # The private signed release may carry the LGPL source kit. The
+    # public download release intentionally omits it to keep the user
+    # download repository small; APK users do not need the kit.
+    if 'library_source' in manifest:
+        source = directory / f'hongguo-tv-mpv-library-source-{version}.zip'
+        info = manifest.get('library_source', {})
+        if info.get('name') != source.name or info.get('url') != base + source.name or info.get('size') != source.stat().st_size or info.get('sha256') != digest(source):
+            raise ValueError('MPV corresponding library source differs')
+        verify_library_kit(source); binaries.append(source)
+    manifests = {channel: manifest}
     sums = directory / 'SHA256SUMS.txt'
     if parse_sums(sums.read_text()) != {p.name: digest(p) for p in binaries}: raise ValueError('Release checksums differ')
     return manifests, tuple(binaries + [sums] + [directory / channel for channel in manifests])
@@ -161,7 +158,7 @@ def publish(directory, notes):
     repo = api(f'repos/{REPOSITORY}')
     if repo['private'] or repo['default_branch'] != 'main':
         raise ValueError('Download repository must be public with a main branch')
-    version = manifests['update.json']['version_name']; tag = f'v{version}'
+    version = manifests['update-mpv.json']['version_name']; tag = f'v{version}'
     # Check every included channel for conflicting bytes before any mutation.
     for channel, manifest in manifests.items(): may_update(read_channel(channel)[1], manifest)
     release = release_by_tag(tag)
@@ -170,7 +167,7 @@ def publish(directory, notes):
         # Releases made before the public-source split may retain their old
         # source kit. Preserve those historical assets; new public releases do
         # not upload a source kit.
-        version = manifests['update.json']['version_name']
+        version = manifests['update-mpv.json']['version_name']
         legacy_source = f'hongguo-tv-mpv-library-source-{version}.zip'
         if any(a['name'] not in allowed and a['name'] != legacy_source for a in release['assets']):
             raise ValueError('Existing release has unexpected assets; preserving it')

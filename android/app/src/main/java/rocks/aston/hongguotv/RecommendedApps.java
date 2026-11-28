@@ -220,16 +220,17 @@ final class RecommendedApps {
     }
     @SuppressWarnings("deprecation")
     private int verifyArchive(Entry e, RecommendedAppManifest target, File file) throws Exception {
-        PackageInfo archive = activity.getPackageManager().getPackageArchiveInfo(file.getPath(), PackageManager.GET_SIGNATURES);
-        if (archive == null || archive.signatures == null) throw new IOException("archive");
-        String[] signers = new String[archive.signatures.length];
+        PackageInfo archive = activity.getPackageManager().getPackageArchiveInfo(file.getPath(), PackageManager.GET_SIGNING_CERTIFICATES);
+        if (archive == null || archive.signingInfo == null) throw new IOException("archive");
+        Signature[] certificates = archive.signingInfo.getApkContentsSigners();
+        String[] signers = new String[certificates.length];
         for (int i = 0; i < signers.length; i++) {
-            Signature signer = archive.signatures[i];
+            Signature signer = certificates[i];
             signers[i] = UpdatePolicy.hex(MessageDigest.getInstance("SHA-256").digest(signer.toByteArray()));
         }
         if (!RecommendedAppPolicy.matchingArchive(e.app, archive.packageName, archive.versionCode, archive.versionName,
                 target.code, target.version, signers)) throw new IOException("signature");
-        if (Build.VERSION.SDK_INT >= 24 && archive.applicationInfo.minSdkVersion > Build.VERSION.SDK_INT)
+        if (archive.applicationInfo.minSdkVersion > Build.VERSION.SDK_INT)
             throw new IOException("incompatible");
         return archive.versionCode;
     }
@@ -237,8 +238,8 @@ final class RecommendedApps {
         if (destroyed || !visible || !host.foreground() || !host.trusted() || !e.verified || !e.apk.isFile()) return;
         if (markInstalled(e)) { publish(); return; }
         e.error = "";
-        boolean canRequest = Build.VERSION.SDK_INT < 26 || activity.getPackageManager().canRequestPackageInstalls();
-        String[] routes = UpdateInstallPolicy.routes(UpdateInstallPolicy.canUsePackageInstallerSession(Build.VERSION.SDK_INT, canRequest));
+        boolean canRequest = activity.getPackageManager().canRequestPackageInstalls();
+        String[] routes = UpdateInstallPolicy.routes(canRequest);
         int start = UpdateInstallPolicy.INSTALL_PACKAGE.equals(e.nextRoute) ? 1 : UpdateInstallPolicy.SESSION.equals(e.nextRoute) ? 2 : 0;
         Uri uri = FileProvider.getUriForFile(activity, activity.getPackageName() + ".recommendedapps", e.apk);
         for (int i = start; i < routes.length; i++) {
@@ -255,12 +256,12 @@ final class RecommendedApps {
                 e.nextRoute = RecommendedAppPolicy.nextInstallRoute(route); e.state = "installing"; publish(); return;
             } catch (RuntimeException failed) { /* Try the other system installation entry point. */ }
         }
-        if (Build.VERSION.SDK_INT >= 26 && !activity.getPackageManager().canRequestPackageInstalls()) e.state = "permission";
+        if (!activity.getPackageManager().canRequestPackageInstalls()) e.state = "permission";
         else { e.state = "ready"; e.error = "installer"; }
         publish();
     }
     private void permission(Entry e) {
-        if (Build.VERSION.SDK_INT < 26 || activity.getPackageManager().canRequestPackageInstalls()) { install(e); return; }
+        if (activity.getPackageManager().canRequestPackageInstalls()) { install(e); return; }
         try {
             waitingPermission = e;
             activity.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + activity.getPackageName())));
@@ -283,7 +284,7 @@ final class RecommendedApps {
                 ensureValid(epoch);
                 PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
                 params.setAppPackageName(e.app.packageName); params.setSize(e.apk.length());
-                if (Build.VERSION.SDK_INT >= 31) params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED);
+                params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED);
                 sessionId = installer.createSession(params);
                 try (PackageInstaller.Session session = installer.openSession(sessionId)) {
                     try (InputStream input = new FileInputStream(e.apk); OutputStream output = session.openWrite("base.apk", 0, e.apk.length())) {
@@ -300,7 +301,7 @@ final class RecommendedApps {
                             .setData(Uri.parse("hongguo-recommended://session/" + sessionId))
                             .putExtra("app_id", e.app.id).putExtra("target_code", installCode);
                     int flags = PendingIntent.FLAG_UPDATE_CURRENT;
-                    if (Build.VERSION.SDK_INT >= 31) flags |= PendingIntent.FLAG_MUTABLE;
+                    flags |= PendingIntent.FLAG_MUTABLE;
                     PendingIntent status = PendingIntent.getBroadcast(activity, sessionId, callback, flags);
                     session.commit(status.getIntentSender()); committed = true;
                 }
@@ -319,14 +320,13 @@ final class RecommendedApps {
         preferences.edit().putBoolean("visible", visible && host.foreground()).apply();
         if (waitingInstaller != null) {
             Entry e = waitingInstaller; waitingInstaller = null;
-            if (!markInstalled(e)) e.state = Build.VERSION.SDK_INT >= 26
-                    && !activity.getPackageManager().canRequestPackageInstalls() ? "permission" : "ready";
+            if (!markInstalled(e)) e.state = !activity.getPackageManager().canRequestPackageInstalls() ? "permission" : "ready";
             if (!"installed".equals(e.state)) e.error = "incomplete";
             publish(); host.restoreFocus();
         }
         if (waitingPermission != null) {
             Entry e = waitingPermission; waitingPermission = null;
-            if (Build.VERSION.SDK_INT >= 26 && activity.getPackageManager().canRequestPackageInstalls()) {
+            if (activity.getPackageManager().canRequestPackageInstalls()) {
                 e.state = "ready"; publish(); install(e);
             }
             else { e.state = "permission"; publish(); }

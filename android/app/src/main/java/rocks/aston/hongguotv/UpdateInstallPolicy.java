@@ -19,7 +19,4 @@ final class UpdateInstallPolicy {
         return VIEW.equals(attemptedRoute) ? INSTALL_PACKAGE : VIEW;
     }
 
-    static boolean canUsePackageInstallerSession(int sdk, boolean canRequestInstalls) {
-        return sdk < 26 || canRequestInstalls;
-    }
 }

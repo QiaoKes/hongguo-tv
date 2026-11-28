@@ -2,7 +2,7 @@ const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
-const compat = fs.readFileSync(require.resolve('../core/cmd/hongguotv/ui/compat.js'), 'utf8');
+const compat = fs.readFileSync(require.resolve('../webos/app/compat.js'), 'utf8');
 function oldWebView(searchParams) {
   const context = vm.createContext({setTimeout, clearTimeout});
   vm.runInContext(`
@@ -150,18 +150,18 @@ test('compatibility bootstrap is idempotent and leaves existing APIs in place', 
   assert.equal(c.fetch,fetch);assert.equal(vm.runInContext('Object.assign',c),assign);
 });
 test('legacy playback utility group stays docked to the right of the controls', () => {
-  const css = fs.readFileSync(require.resolve('../core/cmd/hongguotv/ui/compat.css'), 'utf8');
+  const css = fs.readFileSync(require.resolve('../webos/app/compat.css'), 'utf8');
   assert.match(css, /\.legacy-flex-gap \.playback-buttons > \.playback-utility-group\s*\{\s*margin-left:\s*auto;/);
 });
 test('legacy WebViews retain library and follow tab spacing without flex gap', () => {
-  const css = fs.readFileSync(require.resolve('../core/cmd/hongguotv/ui/compat.css'), 'utf8');
+  const css = fs.readFileSync(require.resolve('../webos/app/compat.css'), 'utf8');
   assert.match(css, /\.legacy-flex-gap \.library-title-line > \* \+ \*,\s*\.legacy-flex-gap \.follow-title-line > \* \+ \*\s*\{\s*margin-left:\s*34px;/);
   assert.match(css, /\.legacy-flex-gap \.library-tabs > \* \+ \*,\s*\.legacy-flex-gap \.follow-tabs > \* \+ \*\s*\{\s*margin-left:\s*28px;/);
   assert.match(css, /@media \(max-width: 700px\)\s*\{\s*\.legacy-flex-gap \.library-title-line > \* \+ \*,\s*\.legacy-flex-gap \.follow-title-line > \* \+ \*\s*\{\s*margin-left:\s*0;\s*margin-top:\s*8px;/);
   assert.match(css, /\.legacy-flex-gap \.library-tabs > \* \+ \*,\s*\.legacy-flex-gap \.follow-tabs > \* \+ \*\s*\{\s*margin-left:\s*18px;/);
 });
 test('legacy WebViews preserve radar table columns and responsive heading spacing', () => {
-  const css = fs.readFileSync(require.resolve('../core/cmd/hongguotv/ui/compat.css'), 'utf8');
+  const css = fs.readFileSync(require.resolve('../webos/app/compat.css'), 'utf8');
   assert.match(css, /\.legacy-flex-gap \.radar-table-head > :nth-child\(n\+2\), \.legacy-flex-gap \.radar-row > :nth-child\(n\+2\) \{ margin-left: 13px; \}/);
   assert.match(css, /\.legacy-grid \.radar-official-table \.radar-table-head, \.legacy-grid \.radar-official-table \.radar-row \{ min-width: 902px; \}/);
   assert.match(css, /\.legacy-grid \.radar-growth-table \.radar-table-head, \.legacy-grid \.radar-growth-table \.radar-row \{ min-width: 931px; \}/);

@@ -2,7 +2,6 @@ package rocks.aston.hongguotv;
 
 import android.graphics.Bitmap;
 import android.graphics.Rect;
-import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.Looper;
@@ -24,12 +23,11 @@ final class PortraitBackdropCapture {
     private long lastRequest = -1000;
 
     PortraitBackdropCapture(WebView web) { this.web = web; }
-    static boolean supported() { return Build.VERSION.SDK_INT >= 26; }
 
     // Called on the main thread. Keep busy until both copy and encoding finish,
     // even when the caller's session has already been replaced or cancelled.
     void request(SurfaceView surface, String id, String ticket, double aspect, Guard guard) {
-        if (!supported() || destroyed || busy || !PortraitBackdropGeometry.validRequest(id, ticket) || !guard.valid()) return;
+        if (destroyed || busy || !PortraitBackdropGeometry.validRequest(id, ticket) || !guard.valid()) return;
         long now = SystemClock.uptimeMillis();
         if (now - lastRequest < 950 || surface == null || !surface.getHolder().getSurface().isValid()) return;
         int[] crop = PortraitBackdropGeometry.crop(surface.getHolder().getSurfaceFrame().width(), surface.getHolder().getSurfaceFrame().height(), aspect);
@@ -49,7 +47,6 @@ final class PortraitBackdropCapture {
 
     // This class/method is touched only after the API gate above. The Bitmap
     // remains alive until PixelCopy calls back; cancellation never recycles it.
-    @android.annotation.TargetApi(26)
     private void copy(SurfaceView surface, Rect rect, Bitmap bitmap, String id, String ticket, double aspect, Guard guard) {
         android.view.PixelCopy.request(surface, rect, bitmap, result -> {
             if (result != android.view.PixelCopy.SUCCESS || destroyed || !guard.valid()) {

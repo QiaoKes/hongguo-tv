@@ -18,21 +18,21 @@ pub = module('publish_public_release')
 gen = module('generate_update')
 replace = module('replace_mpv_library')
 
-class DualEditionTests(unittest.TestCase):
+class MpvReleaseTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory(); self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
-        self.notes = self.root / 'notes.md'; self.notes.write_text('双版本')
+        self.notes = self.root / 'notes.md'; self.notes.write_text('MPV')
 
     def bundle(self):
         manifests = {}
         binaries = []
         source = self.root / 'hongguo-tv-mpv-library-source-0.2.47.zip'
         source.write_bytes(b'source fixture')
-        for edition, code, channel in [('standard', 49, 'update.json'), ('mpv', 1, 'update-mpv.json')]:
+        for edition, code, channel in [('mpv', 1, 'update-mpv.json')]:
             apk = self.root / ('hongguo-tv-' + ('mpv-' if edition == 'mpv' else '') + '0.2.47.apk')
             with zipfile.ZipFile(apk, 'w') as archive: archive.writestr('AndroidManifest.xml', edition)
-            manifest = gen.generate(apk, '0.2.47', code, 23, self.notes, edition, source if edition == 'mpv' else None)
+            manifest = gen.generate(apk, '0.2.47', code, 34, self.notes, edition, source if edition == 'mpv' else None)
             manifests[channel] = manifest
             (self.root / channel).write_text(json.dumps(manifest))
             binaries.append(apk)
@@ -40,12 +40,12 @@ class DualEditionTests(unittest.TestCase):
         (self.root / 'SHA256SUMS.txt').write_text(''.join(pub.digest(p) + '  ' + p.name + '\n' for p in binaries))
         return manifests
 
-    def test_dual_bundle_only_allows_expected_files(self):
+    def test_mpv_bundle_only_allows_expected_files(self):
         self.bundle(); (self.root / 'private-account.go').write_text('private')
         with patch.object(pub, 'verify_library_kit'):
             manifests, files = pub.verify_bundle(self.root)
-        self.assertEqual(set(manifests), {'update.json', 'update-mpv.json'})
-        self.assertEqual(len(files), 6)
+        self.assertEqual(set(manifests), {'update-mpv.json'})
+        self.assertEqual(len(files), 4)
         self.assertNotIn('private-account.go', [p.name for p in files])
 
     def test_public_bundle_can_omit_the_private_mpv_source_kit(self):
@@ -54,11 +54,11 @@ class DualEditionTests(unittest.TestCase):
         source.unlink()
         values['update-mpv.json'].pop('library_source')
         (self.root / 'update-mpv.json').write_text(json.dumps(values['update-mpv.json']))
-        binaries = [self.root / 'hongguo-tv-0.2.47.apk', self.root / 'hongguo-tv-mpv-0.2.47.apk']
+        binaries = [self.root / 'hongguo-tv-mpv-0.2.47.apk']
         (self.root / 'SHA256SUMS.txt').write_text(''.join(pub.digest(p) + '  ' + p.name + '\n' for p in binaries))
         manifests, files = pub.verify_bundle(self.root)
-        self.assertEqual(set(manifests), {'update.json', 'update-mpv.json'})
-        self.assertEqual({p.name for p in files}, {'hongguo-tv-0.2.47.apk', 'hongguo-tv-mpv-0.2.47.apk', 'SHA256SUMS.txt', 'update.json', 'update-mpv.json'})
+        self.assertEqual(set(manifests), {'update-mpv.json'})
+        self.assertEqual({p.name for p in files}, {'hongguo-tv-mpv-0.2.47.apk', 'SHA256SUMS.txt', 'update-mpv.json'})
 
     def test_cross_edition_manifest_is_rejected(self):
         values = self.bundle(); values['update-mpv.json']['package_name'] = 'rocks.aston.hongguotv'
@@ -73,7 +73,7 @@ class DualEditionTests(unittest.TestCase):
         self.bundle(); path = self.root / 'SHA256SUMS.txt'; path.write_text(path.read_text() * 2)
         with patch.object(pub, 'verify_library_kit'), self.assertRaises(ValueError): pub.verify_bundle(self.root)
 
-    def test_both_channels_publish_and_rerun_is_idempotent(self):
+    def test_mpv_channel_publishes_and_rerun_is_idempotent(self):
         values = self.bundle(); channels = {}; release = {'id': 3, 'draft': True, 'assets': []}; mutations = []
         def read(channel):
             data = channels.get(channel)
@@ -91,7 +91,7 @@ class DualEditionTests(unittest.TestCase):
         with patch.object(pub, 'verify_library_kit'), patch.object(pub, 'read_channel', read), patch.object(pub, 'api', api), patch.object(pub, 'upload_asset', upload), patch.object(pub, 'gh', gh), patch.object(pub, 'release_by_tag', side_effect=lambda tag: release):
             pub.publish(self.root, self.notes)
             self.assertEqual(set(channels), set(values))
-            self.assertEqual(len(release['assets']), 6)
+            self.assertEqual(len(release['assets']), 4)
             count = len(mutations); pub.publish(self.root, self.notes)
             self.assertEqual(len(mutations), count)
 

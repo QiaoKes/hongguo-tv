@@ -18,12 +18,4 @@ public class UpdateInstallPolicyTest {
         assertEquals(UpdateInstallPolicy.VIEW, UpdateInstallPolicy.retryRoute(""));
     }
 
-    @Test public void packageInstallerSessionStillRequiresItsPermissionOnAndroidOreoAndNewer() {
-        assertTrue(UpdateInstallPolicy.canUsePackageInstallerSession(23, false));
-        assertTrue(UpdateInstallPolicy.canUsePackageInstallerSession(25, false));
-        assertFalse(UpdateInstallPolicy.canUsePackageInstallerSession(26, false));
-        assertFalse(UpdateInstallPolicy.canUsePackageInstallerSession(34, false));
-        assertTrue(UpdateInstallPolicy.canUsePackageInstallerSession(26, true));
-        assertTrue(UpdateInstallPolicy.canUsePackageInstallerSession(34, true));
-    }
 }

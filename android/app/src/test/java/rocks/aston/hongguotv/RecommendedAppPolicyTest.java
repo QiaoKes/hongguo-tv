@@ -60,8 +60,6 @@ public final class RecommendedAppPolicyTest {
         assertEquals("install_package", RecommendedAppPolicy.nextInstallRoute("view"));
         assertEquals("session", RecommendedAppPolicy.nextInstallRoute("install_package"));
         assertEquals("view", RecommendedAppPolicy.nextInstallRoute("session"));
-        assertTrue(UpdateInstallPolicy.canUsePackageInstallerSession(23, false));
-        assertFalse(UpdateInstallPolicy.canUsePackageInstallerSession(26, false));
     }
     @Test public void yunyingUsesItsOwnCertificateAndArchiveVersionCode() {
         RecommendedAppPolicy.App yunying = RecommendedAppPolicy.find("yunying");

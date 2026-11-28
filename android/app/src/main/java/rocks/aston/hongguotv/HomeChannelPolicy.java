@@ -5,9 +5,6 @@ final class HomeChannelPolicy {
 
     private HomeChannelPolicy() {}
 
-    static boolean supported(int sdkInt) {
-        return sdkInt >= 26;
-    }
 
     static boolean validSeriesId(String value) {
         if (value == null || value.length() == 0 || value.length() > 32) return false;
