@@ -12,6 +12,10 @@ Android 14+ 正式版包名 `rocks.aston.hongguotv.mpv`，只打包 MPV，版本
 
 Release APK workflow 用四项 ANDROID_KEYSTORE/KEY Secrets 恢复临时密钥，Gradle 明确配置 signingConfigs.release，运行 JVM 单元测试、assembleMpvRelease、lintMpvRelease 和 apksigner 验证。签名缺失或错误禁止交付；Runner 临时密钥最后删除。不在本机编译 APK。
 
+本仓库从 0.2.186 / versionCode 136 起使用自有固定正式签名，公开证书指纹保存在 `android/release-signing-cert.sha256`；流水线验证 APK 证书与该指纹一致，防止无意更换密钥破坏覆盖升级。私钥及口令的本地备份保存在维护者的 `~/.android/hongguo-tv-release-signing/`，不进入 Git，也不进入构建附件。后续版本递增 `mpvVersionCode`，保持包名和这把密钥。
+
+从 `main` 手动运行 Release APK 可获取签名 APK、源码包、校验和、证书指纹和构建身份，Actions 附件保留 90 天。手动构建不创建 tag，也不自动发布 Release；只有构建附件不代表应用内自动更新已上线。需要自行留存正式 APK 与签名备份。
+
 调试版包名 `rocks.aston.hongguotv.mpv.debug`，名称改为“红果短剧 TV 调试版”。此前 Actions debug 密钥未固定，不能保证不同 debug 构建之间覆盖安装。正式版与这些调试包分别安装，无须卸载旧包；Android 私有数据不能跨包名自动继承，正式版首次需要重新登录，账号收藏和历史可重新同步。不要通过卸载旧应用来处理签名冲突或界面问题。
 
 ## 防止新版壳连接旧界面

@@ -7,6 +7,19 @@ verify_apks = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(verify_apks)
 
 
+class ReleaseSigningTests(unittest.TestCase):
+    def test_release_certificate_must_match_the_pinned_key(self):
+        expected = 'a' * 64
+        signature = 'Signer #1 certificate SHA-256 digest: ' + expected
+        self.assertEqual(verify_apks.verify_signer(signature, expected), [expected])
+        for actual in ['', 'Signer #1 certificate SHA-256 digest: ' + 'b' * 64,
+                       signature + '\nSigner #2 certificate SHA-256 digest: ' + 'b' * 64]:
+            with self.assertRaises(AssertionError):
+                verify_apks.verify_signer(actual, expected)
+        with self.assertRaises(AssertionError):
+            verify_apks.verify_signer(signature, 'invalid fingerprint')
+
+
 class NativeLibraryIsolationTest(unittest.TestCase):
     def names(self, variant):
         names = [f'lib/{abi}/libhongguotv.so' for abi in ('arm64-v8a', 'armeabi-v7a', 'x86_64')]

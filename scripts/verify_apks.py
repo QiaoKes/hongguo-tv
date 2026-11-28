@@ -22,7 +22,15 @@ def verify_native_libraries(names, variant="mpv"):
     assert 'assets/mpv-notices.txt' in names
     assert 'assets/media3-ffmpeg-notices.txt' not in names
 
-def verify(apk, variant, version, code, debug=False):
+def verify_signer(signature, expected_cert=None):
+    signers = sorted(re.findall(r'Signer #\d+ certificate SHA-256 digest: ([0-9a-f]+)', signature))
+    assert signers, 'APK has no signing certificate'
+    if expected_cert is not None:
+        assert re.fullmatch(r'[0-9a-f]{64}', expected_cert), 'Invalid pinned release certificate'
+        assert signers == [expected_cert], 'APK signing certificate differs from the fixed release key'
+    return signers
+
+def verify(apk, variant, version, code, debug=False, expected_cert=None):
     tools = Path(os.environ['ANDROID_HOME']) / 'build-tools/35.0.0'
     badging = subprocess.check_output([str(tools / 'aapt'), 'dump', 'badging', str(apk)], text=True)
     suffix = '.mpv' if variant == 'mpv' else ''
@@ -34,8 +42,7 @@ def verify(apk, variant, version, code, debug=False):
     assert debug == ('application-debuggable' in badging)
     assert "application-label:'红果短剧'" in badging
     signature = subprocess.check_output([str(tools / 'apksigner'), 'verify', '--verbose', '--print-certs', str(apk)], text=True)
-    signer = re.findall(r'Signer #\d+ certificate SHA-256 digest: ([0-9a-f]+)', signature)
-    assert signer
+    signer = verify_signer(signature, expected_cert)
     with zipfile.ZipFile(apk) as archive:
         names = archive.namelist()
         verify_native_libraries(names, variant)
@@ -49,6 +56,7 @@ if __name__ == '__main__':
     parser.add_argument('--version', required=True)
     parser.add_argument('--mpv-code', type=int, required=True)
     parser.add_argument('--debug', action='store_true')
+    parser.add_argument('--expected-cert-sha256', help='Require the fixed release signing certificate')
     args = parser.parse_args()
-    results = [verify(args.mpv, 'mpv', args.version, args.mpv_code, args.debug)]
+    results = [verify(args.mpv, 'mpv', args.version, args.mpv_code, args.debug, args.expected_cert_sha256)]
     print(json.dumps(results, ensure_ascii=False, indent=2))
