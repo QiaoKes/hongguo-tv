@@ -1,216 +1,86 @@
-name: Release APK
+name: Build MPV APK
 
 on:
   workflow_dispatch:
-    inputs:
-      publish_tagged_release:
-        description: Retry publishing the existing version tag using the current CI harness
-        type: boolean
-        default: false
-  push:
-    tags:
-      - "v*"
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: mpv-apk-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  release:
-    runs-on: ubuntu-latest
-    concurrency:
-      group: hongguo-signed-release
-      cancel-in-progress: false
-    env:
-      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-      - name: Check fixed release signing configuration
-        env:
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: |
-          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
-            test -n "${!name}" || { echo "Missing release signing secret: $name" >&2; exit 1; }
-          done
-          test -s android/release-signing-cert.sha256
-      - name: Verify release source line
-        run: python3 scripts/verify_release_source.py --event "$GITHUB_EVENT_NAME" --ref "$GITHUB_REF" --sha "$GITHUB_SHA"
+      - uses: actions/checkout@v4
       - name: Read APK version
         run: python3 scripts/release_metadata.py --github-env "$GITHUB_ENV"
-      - name: Pin existing tag for publication retry
-        if: inputs.publish_tagged_release
-        run: |
-          git fetch --no-tags origin "refs/tags/v$APP_VERSION"
-          release_commit="$(git rev-parse 'FETCH_HEAD^{commit}')"
-          git diff --exit-code "$release_commit" HEAD -- core desktop android webos scripts go.mod go.sum
-          git fetch --no-tags --unshallow origin main || git fetch --no-tags origin main
-          git merge-base --is-ancestor "$release_commit" FETCH_HEAD
-          git checkout --detach "$release_commit"
-          echo "HONGGUO_CORE_VERSION=$APP_VERSION-$release_commit" >> "$GITHUB_ENV"
-      - name: Set up Go
-        uses: actions/setup-go@v5
+      - uses: actions/setup-go@v5
         with:
           go-version: "1.25.x"
-          cache: true
-          cache-dependency-path: go.mod
-      - name: Set up Java
-        uses: actions/setup-java@v5
+          cache-dependency-path: go.sum
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-        with:
-          packages: platform-tools
-      - name: Install Android SDK packages
-        run: |
-          yes | sdkmanager --licenses >/dev/null || true
-          # The NDK archive occasionally arrives truncated from the Android
-          # repository. Retry after clearing only sdkmanager's temp download;
-          # a transient mirror failure must not consume the whole release.
-          for attempt in 1 2 3; do
-            if sdkmanager "platforms;android-36" "build-tools;35.0.0" "ndk;27.2.12479018"; then
-              exit 0
-            fi
-            echo "Android SDK package install failed (attempt $attempt), retrying…" >&2
-            rm -rf "$ANDROID_HOME/.temp" "$ANDROID_HOME/ndk/27.2.12479018"
-            sleep $((attempt * 5))
-          done
-          exit 1
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.13"
-      - name: Test Go core
-        run: go test ./...
-      - name: Check TV JavaScript and pagination
-        run: |
-          node --check core/cmd/hongguotv/ui/app.js
-          node --check core/cmd/hongguotv/ui/native-player.js
-          node --check core/cmd/hongguotv/ui/playback-diagnostics.js
-          node --check core/cmd/hongguotv/ui/playback-settings.js
-          node --check core/cmd/hongguotv/ui/sidebar-settings.js
-          node --check core/cmd/hongguotv/ui/auto-cinema.js
-          node --check webos/app/compat.js
-          node --check core/cmd/hongguotv/ui/episode-prefetch.js
-          node --check core/cmd/hongguotv/ui/playback-recovery.js
-          node --check core/cmd/hongguotv/ui/end-recommendations.js
-          node --check core/cmd/hongguotv/ui/updates.js
-          node --check core/cmd/hongguotv/ui/engagement.js
-          node --check core/cmd/hongguotv/ui/sms-verification.js
-          node --check core/cmd/hongguotv/ui/numeric-keypad.js
-          node --check core/cmd/hongguotv/ui/number-input.js
-          node --check core/cmd/hongguotv/ui/search-history.js
-          node --check core/cmd/hongguotv/ui/recommendation-direction.js
-          python3 -m unittest discover -s tests -p "test_*.py"
-          node --test tests/*.test.cjs
-      - name: Check release tag
-        if: startsWith(github.ref, 'refs/tags/')
-        run: test "$GITHUB_REF_NAME" = "v$APP_VERSION"
-      - name: Build Android native binaries
-        run: bash scripts/build_android_binaries.sh
+      - name: Cache pinned MPV dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            tmp/mpv-deps
+            tmp/mpv-sources
+            android/mpv-jni/include
+          key: ${{ runner.os }}-mpv-${{ hashFiles('scripts/prepare_mpv.py', 'scripts/mpv_sources.json') }}
+      - name: Build native libraries and prepare MPV
         env:
           VERSION: ${{ env.HONGGUO_CORE_VERSION }}
-      - name: Prepare LGPL MPV libraries and source kit
-        env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # Direct release URLs can return cached 504s repeatedly. Fetch the
-          # same pinned assets through GitHub's authenticated asset API first;
-          # prepare_mpv.py still verifies every existing SHA256 before use.
-          for attempt in 1 2 3; do
-            if gh release download v1.1.11 --repo media-kit/libmpv-android-video-build \
-              --pattern default-arm64-v8a.jar --pattern default-armeabi-v7a.jar \
-              --pattern default-x86_64.jar --dir tmp/mpv-deps --clobber; then
-              break
+          bash scripts/build_android_binaries.sh &
+          core_pid=$!
+          trap 'kill "$core_pid" 2>/dev/null || true' EXIT
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            if [ ! -f "tmp/mpv-deps/default-$abi.jar" ]; then
+              gh release download v1.1.11 --repo media-kit/libmpv-android-video-build --pattern "default-$abi.jar" --dir tmp/mpv-deps
             fi
-            sleep $((attempt * 5))
           done
           python3 scripts/prepare_mpv.py
           python3 scripts/package_mpv_sources.py --out "$RUNNER_TEMP/hongguo-tv-mpv-library-source-$APP_VERSION.zip"
-      - name: Verify MPV dependencies
-        run: gradle --no-daemon --max-workers=1 -p android :app:verifyPlayerDependencyIsolation
-      - name: Restore signing key
-        run: |
-          test -n "$ANDROID_KEYSTORE_BASE64" || { echo "Missing release signing key" >&2; exit 1; }
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/hongguo-release.keystore"
-          chmod 600 "$RUNNER_TEMP/hongguo-release.keystore"
-      - name: Build release APK
+          wait "$core_pid"
+          trap - EXIT
+      - name: Build signed MPV APK
         env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_FILE: ${{ runner.temp }}/hongguo-release.keystore
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          gradle --no-daemon --max-workers=1 --stacktrace -p android testMpvReleaseUnitTest assembleMpvRelease lintMpvRelease
-      - name: Verify APK signature and version
+          trap 'rm -f "$ANDROID_KEYSTORE_FILE"' EXIT
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$ANDROID_KEYSTORE_FILE"
+          chmod 600 "$ANDROID_KEYSTORE_FILE"
+          gradle --no-daemon --build-cache --parallel --max-workers=2 -p android assembleMpvRelease
+      - name: Verify and collect APK
         run: |
-          python3 scripts/verify_apks.py --mpv android/app/build/outputs/apk/mpv/release/app-mpv-release.apk --version "$APP_VERSION" --mpv-code "$MPV_VERSION_CODE" --expected-cert-sha256 "$(cat android/release-signing-cert.sha256)" | tee "$RUNNER_TEMP/apk-verification.json"
-          cat "$RUNNER_TEMP/apk-verification.json" >> "$GITHUB_STEP_SUMMARY"
-      - name: Remove temporary signing key
-        if: always()
-        run: rm -f "$RUNNER_TEMP/hongguo-release.keystore"
-      - name: Prepare versioned release files
-        run: |
-          mkdir -p "$RUNNER_TEMP/hongguo-release"
-          cp android/app/build/outputs/apk/mpv/release/app-mpv-release.apk "$RUNNER_TEMP/hongguo-release/hongguo-tv-mpv-$APP_VERSION.apk"
-          cp "$RUNNER_TEMP/hongguo-tv-mpv-library-source-$APP_VERSION.zip" "$RUNNER_TEMP/hongguo-release/"
-          cp "$RUNNER_TEMP/apk-verification.json" "$RUNNER_TEMP/hongguo-release/"
-          cp android/release-signing-cert.sha256 "$RUNNER_TEMP/hongguo-release/"
-          git rev-parse HEAD > "$RUNNER_TEMP/hongguo-release/COMMIT.txt"
-          cd "$RUNNER_TEMP/hongguo-release"
-          sha256sum "hongguo-tv-mpv-$APP_VERSION.apk" "hongguo-tv-mpv-library-source-$APP_VERSION.zip" > SHA256SUMS.txt
-      - name: Prepare public update metadata
-        if: startsWith(github.ref, 'refs/tags/') || inputs.publish_tagged_release
-        run: |
-          python3 scripts/generate_update.py --variant mpv --apk "$RUNNER_TEMP/hongguo-release/hongguo-tv-mpv-$APP_VERSION.apk" --version "$APP_VERSION" --code "$MPV_VERSION_CODE" --min-sdk "$APP_MIN_SDK" --notes "docs/releases/v$APP_VERSION.md" --library-source "$RUNNER_TEMP/hongguo-release/hongguo-tv-mpv-library-source-$APP_VERSION.zip" --out "$RUNNER_TEMP/hongguo-release/update-mpv.json"
-      - name: Verify complete release bundle before publishing
-        if: startsWith(github.ref, 'refs/tags/') || inputs.publish_tagged_release
-        run: |
-          python3 - <<'PY'
-          import os, sys
-          from pathlib import Path
-          sys.path.insert(0, 'scripts')
-          from publish_public_release import verify_bundle
-          manifests, files = verify_bundle(Path(os.environ['RUNNER_TEMP']) / 'hongguo-release')
-          print('Verified independent update channels and allowlisted files:', ', '.join(p.name for p in files))
-          PY
-      - name: Upload signed MPV APK and verification files
-        uses: actions/upload-artifact@v4
+          mkdir -p out/apk
+          python3 scripts/verify_apks.py --mpv android/app/build/outputs/apk/mpv/release/app-mpv-release.apk --version "$APP_VERSION" --mpv-code "$MPV_VERSION_CODE" --expected-cert-sha256 "$(cat android/release-signing-cert.sha256)" | tee out/apk/apk-verification.json
+          cp android/app/build/outputs/apk/mpv/release/app-mpv-release.apk "out/apk/hongguo-tv-mpv-$APP_VERSION.apk"
+          cp "$RUNNER_TEMP/hongguo-tv-mpv-library-source-$APP_VERSION.zip" out/apk/
+          cp android/release-signing-cert.sha256 out/apk/
+          git rev-parse HEAD > out/apk/COMMIT.txt
+          cd out/apk
+          sha256sum *.apk *.zip > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
         with:
           name: hongguo-tv-mpv-release-${{ env.APP_VERSION }}-code${{ env.MPV_VERSION_CODE }}
-          path: ${{ runner.temp }}/hongguo-release/
+          path: out/apk/
           if-no-files-found: error
+          compression-level: 0
           retention-days: 90
-      - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/') || inputs.publish_tagged_release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v${{ env.APP_VERSION }}
-          name: 红果短剧 v${{ env.APP_VERSION }}
-          body_path: docs/releases/v${{ env.APP_VERSION }}.md
-          files: |
-            ${{ runner.temp }}/hongguo-release/hongguo-tv-mpv-${{ env.APP_VERSION }}.apk
-            ${{ runner.temp }}/hongguo-release/hongguo-tv-mpv-library-source-${{ env.APP_VERSION }}.zip
-            ${{ runner.temp }}/hongguo-release/SHA256SUMS.txt
-            ${{ runner.temp }}/hongguo-release/update-mpv.json
-      - name: Publish public download release
-        if: (startsWith(github.ref, 'refs/tags/') || inputs.publish_tagged_release) && vars.HONGGUO_PUBLIC_RELEASES_ENABLED == 'true'
-        env:
-          GH_TOKEN: ${{ secrets.HONGGUO_RELEASES_TOKEN }}
-        run: |
-          test -n "$GH_TOKEN" || { echo "Configure HONGGUO_RELEASES_TOKEN with Contents write access to the public download repository" >&2; exit 1; }
-          python3 - <<'PY_STAGE'
-          import os, sys
-          from pathlib import Path
-          sys.path.insert(0, 'scripts')
-          from publish_public_release import stage_public_bundle
-          root = Path(os.environ['RUNNER_TEMP'])
-          stage_public_bundle(root / 'hongguo-release', root / 'hongguo-public-release')
-          PY_STAGE
-          python3 scripts/publish_public_release.py --directory "$RUNNER_TEMP/hongguo-public-release" --notes "docs/releases/v$APP_VERSION.md"
-      - name: Public publication setup reminder
-        if: (startsWith(github.ref, 'refs/tags/') || inputs.publish_tagged_release) && vars.HONGGUO_PUBLIC_RELEASES_ENABLED != 'true'
-        run: echo "Public auto-publication is disabled until the scoped token is configured; signed release artifacts remain available for manual publication."

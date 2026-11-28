@@ -11,6 +11,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 NDK_VERSION = '27.2.12479018'
+ANDROID_TRIPLES = {'arm64-v8a': 'aarch64-linux-android', 'armeabi-v7a': 'armv7a-linux-androideabi', 'x86_64': 'x86_64-linux-android'}
 BASE = 'https://github.com/media-kit/libmpv-android-video-build/releases/download/v1.1.11/'
 LIBRARIES = {
     'arm64-v8a': '2a906875af68be8c98c4a83c236bc24053f46e0accf62b115993ef1d740e98cc',
@@ -19,6 +20,19 @@ LIBRARIES = {
 }
 HEADER_URL = 'https://raw.githubusercontent.com/mpv-player/mpv/78d43740f52db817d98bcf24fb30a76ab6fa13ff/libmpv/client.h'
 HEADER_SHA = 'f46da37538ad97d67cb1d12ea2f4291f577a7faaf7a0df460f12e43588206e21'
+
+def android_toolchain():
+    ndks = [Path(os.environ[name]) for name in ('ANDROID_NDK_HOME', 'ANDROID_NDK_ROOT')
+            if os.environ.get(name)]
+    if os.environ.get('ANDROID_HOME'):
+        ndks.append(Path(os.environ['ANDROID_HOME']) / 'ndk' / NDK_VERSION)
+    required = [triple + '34-clang++' for triple in ANDROID_TRIPLES.values()] + ['llvm-strip']
+    for ndk in ndks:
+        toolchain = ndk / 'toolchains/llvm/prebuilt/linux-x86_64/bin'
+        if all((toolchain / name).is_file() and os.access(toolchain / name, os.X_OK)
+               for name in required):
+            return toolchain
+    raise RuntimeError('No valid Linux Android NDK toolchain; set ANDROID_NDK_HOME or ANDROID_NDK_ROOT')
 
 def fetch(url, digest, path):
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -52,10 +66,8 @@ def prepare(cache, compile_bridge=True):
     if compile_bridge:
         if os.environ.get('GITHUB_ACTIONS') != 'true':
             raise RuntimeError('Android APK/native builds run only in GitHub Actions')
-        sdk = Path(os.environ['ANDROID_HOME'])
-        toolchain = sdk / 'ndk' / NDK_VERSION / 'toolchains/llvm/prebuilt/linux-x86_64/bin'
-        triples = {'arm64-v8a': 'aarch64-linux-android', 'armeabi-v7a': 'armv7a-linux-androideabi', 'x86_64': 'x86_64-linux-android'}
-        for abi, triple in triples.items():
+        toolchain = android_toolchain()
+        for abi, triple in ANDROID_TRIPLES.items():
             destination = out / abi
             subprocess.run([str(toolchain / (triple + '34-clang++')), '-std=c++17', '-O2', '-fPIC', '-shared',
                 '-static-libstdc++', '-Wl,--no-undefined', '-Wl,-z,max-page-size=16384',

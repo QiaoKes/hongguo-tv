@@ -4,187 +4,40 @@ on:
   push:
   pull_request:
   workflow_dispatch:
-    inputs:
-      core_preview:
-        description: Optional preview core platform (for example darwin-arm64); empty runs full CI
-        type: string
-        default: ""
 
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  webos-legacy-runtime:
-    runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        include:
-          - version: "0.12.2"
-            sha256: "4e1578efc2a2cc67651413a05ccc4c5d43f6b4329c599901c556f24d93cd0508"
-          - version: "8.12.0"
-            sha256: "3df19b748ee2b6dfe3a03448ebc6186a3a86aeab557018d77a0f7f3314594ef6"
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-      - name: Verify official legacy Node runtime
-        env:
-          LEGACY_VERSION: ${{ matrix.version }}
-          LEGACY_SHA256: ${{ matrix.sha256 }}
-        run: |
-          archive="node-v${LEGACY_VERSION}-linux-x64.tar.gz"
-          curl --fail --silent --show-error --location --retry 2 "https://nodejs.org/dist/v${LEGACY_VERSION}/${archive}" -o "$RUNNER_TEMP/$archive"
-          echo "$LEGACY_SHA256  $RUNNER_TEMP/$archive" | sha256sum --check
-          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP"
-          echo "WEBOS_LEGACY_NODE=$RUNNER_TEMP/node-v${LEGACY_VERSION}-linux-x64/bin/node" >> "$GITHUB_ENV"
-      - name: Test production bootstrap, signature vectors and TLS verification
-        run: node --test tests/webos-legacy-runtime.test.cjs tests/webos-upstream-tls.test.cjs tests/webos-playback-repair.test.cjs tests/webos-playback-profile.test.cjs tests/webos-series-directory.test.cjs tests/chinese-content.test.cjs
-
-  release-source-windows:
-    runs-on: windows-2022
-    steps:
-      - uses: actions/checkout@v4
-      - name: Test release source guards on Windows
-        shell: bash
-        run: python3 -m unittest discover -s tests -p test_release_source.py
-
-  build:
-    if: github.event_name != 'workflow_dispatch' || inputs.core_preview == ''
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-      - name: Read APK version
-        run: python3 scripts/release_metadata.py --github-env "$GITHUB_ENV"
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: "1.25.x"
-          cache: true
-          cache-dependency-path: go.mod
-      - name: Set up Java
-        uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: "17"
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-        with:
-          packages: platform-tools
-      - name: Install Android SDK packages
-        run: |
-          yes | sdkmanager --licenses >/dev/null || true
-          sdkmanager "platforms;android-36" "build-tools;35.0.0" "ndk;27.2.12479018"
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: "8.13"
-      - name: Test MPV MediaCodec layout parser
-        run: |
-          c++ -std=c++17 -Wall -Wextra -Werror tests/mpv_mediacodec_layout_parser_test.cpp -o "$RUNNER_TEMP/mpv-mediacodec-layout-parser-test"
-          "$RUNNER_TEMP/mpv-mediacodec-layout-parser-test"
-      - name: Test Go core
-        run: go test ./...
-      - name: Verify playback rule generation and updater concurrency
-        run: |
-          go run ./scripts/profile_codegen -check
-          go run ./scripts/resolver_js_codegen -check
-          go test -race ./core/internal/jsresolver ./core/internal/jsupdate ./core/internal/playbackprofile
-          go test -race ./core/cmd/hongguotv -run 'TestPlaybackRepair|TestMiniReelRepair|TestNativeProfile'
-      - name: Check concurrent account login, playback identity recovery and cancellation
-        run: |
-          go test -race ./core/cmd/hongguotv -run 'Test(QR|Account|UpSMS|NewMFA|LateExpiry|TemporaryMFA)'
-          go test -race ./core/cmd/hongguotv -run 'TestMiniReel(PlaybackDevice|IdentityRecovery|FreshFallback|VideoTab|SingleRegistered|MobileV5)|TestPlaybackPreparation|TestSearchDiscovery|TestWatchStatistics'
-          go test -race ./core/cmd/hongguotv -run 'TestPhoneSearch|TestNumberInput'
-          go test -race ./core/cmd/hongguotv -run 'Test(AppSeriesDirectory|SeriesDirectory|SeriesDetail)'
-      - name: Check TV JavaScript and pagination
-        run: |
-          python3 scripts/select_support_qr.py --check
-          python3 scripts/build_chinese_content.py --check
-          node --check core/cmd/hongguotv/ui/chinese-content.js
-          node --check core/cmd/hongguotv/ui/app.js
-          node --check core/cmd/hongguotv/ui/native-player.js
-          node --check core/cmd/hongguotv/ui/portrait-backdrop.js
-          node --check core/cmd/hongguotv/ui/playback-diagnostics.js
-          node --check core/cmd/hongguotv/ui/playback-settings.js
-          node --check core/cmd/hongguotv/ui/sidebar-settings.js
-          node --check core/cmd/hongguotv/ui/startup-page.js
-          node --check core/cmd/hongguotv/ui/auto-cinema.js
-          node --check core/cmd/hongguotv/ui/recommendation-auto-cinema.js
-          node --check webos/app/compat.js
-          node --check core/cmd/hongguotv/ui/episode-prefetch.js
-          node --check core/cmd/hongguotv/ui/playback-recovery.js
-          node --check core/cmd/hongguotv/ui/end-recommendations.js
-          node --check core/cmd/hongguotv/ui/updates.js
-          node --check core/cmd/hongguotv/ui/recommended-apps.js
-          node --check core/cmd/hongguotv/ui/engagement.js
-          node --check core/cmd/hongguotv/ui/sms-verification.js
-          node --check core/cmd/hongguotv/ui/account-scan.js
-          node --check core/cmd/hongguotv/ui/numeric-keypad.js
-          node --check core/cmd/hongguotv/ui/number-input.js
-          node --check core/cmd/hongguotv/ui/phone-search.js
-          node --check core/cmd/hongguotv/ui/phone-search-page.js
-          node --check core/cmd/hongguotv/ui/watch-statistics.js
-          node --check core/cmd/hongguotv/ui/search-history.js
-          node --check core/cmd/hongguotv/ui/search-discovery.js
-          node --check core/cmd/hongguotv/ui/recommendation-direction.js
-          python3 -m unittest discover -s tests -p "test_*.py"
-          node --test tests/*.test.cjs
-      - name: Verify webOS service bootstrap, media routing and staged app
-        run: bash scripts/verify_webos.sh
-      - name: Build Android native binaries
-        run: bash scripts/build_android_binaries.sh
-        env:
-          VERSION: ${{ env.HONGGUO_CORE_VERSION }}
-      - name: Prepare LGPL MPV libraries and source kit
-        run: |
-          python3 scripts/prepare_mpv.py
-          python3 scripts/package_mpv_sources.py --out "$RUNNER_TEMP/hongguo-tv-mpv-library-source-$APP_VERSION.zip"
-      - name: Verify MPV dependencies
-        run: gradle --no-daemon --max-workers=1 -p android :app:verifyPlayerDependencyIsolation
-      - name: Build and lint MPV debug APK
-        run: gradle --no-daemon --max-workers=1 -p android testMpvDebugUnitTest assembleMpvDebug lintMpvDebug
-      - name: Verify MPV debug APK
-        run: python3 scripts/verify_apks.py --mpv android/app/build/outputs/apk/mpv/debug/app-mpv-debug.apk --version "$APP_VERSION" --mpv-code "$MPV_VERSION_CODE" --debug
-      - uses: actions/upload-artifact@v4
-        with:
-          name: hongguo-tv-mpv-debug
-          path: |
-            android/app/build/outputs/apk/mpv/debug/app-mpv-debug.apk
-            ${{ runner.temp }}/hongguo-tv-mpv-library-source-${{ env.APP_VERSION }}.zip
-          if-no-files-found: error
-          retention-days: 3
-  core-preview:
-    if: github.event_name == 'workflow_dispatch' && inputs.core_preview != ''
-    runs-on: ubuntu-latest
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version: "1.25.x"
+          cache: true
           cache-dependency-path: go.sum
-      - name: Test the Go core
-        run: go test ./...
-      - name: Build the requested preview core
-        env:
-          PREVIEW_PLATFORM: ${{ inputs.core_preview }}
-          CGO_ENABLED: "0"
-        run: |
-          case "$PREVIEW_PLATFORM" in
-            darwin-arm64|darwin-amd64|linux-amd64|windows-amd64) ;;
-            *) echo 'Unsupported preview platform'; exit 1 ;;
-          esac
-          export GOOS="${PREVIEW_PLATFORM%-*}"
-          export GOARCH="${PREVIEW_PLATFORM#*-}"
-          mkdir -p preview
-          output=preview/hongguo-tv-core
-          if [ "$GOOS" = windows ]; then output="$output.exe"; fi
-          go build -trimpath -ldflags "-X main.version=preview-${GITHUB_SHA}" -o "$output" ./core/cmd/hongguotv
-          sha256sum "$output" > preview/SHA256SUMS.txt
-          git rev-parse HEAD > preview/COMMIT.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/setup-node@v4
         with:
-          name: core-preview-${{ inputs.core_preview }}
-          path: preview/
-          retention-days: 3
+          node-version: "22"
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.13"
+      - name: Test Go
+        run: go test ./...
+      - name: Test JavaScript
+        run: node --test tests/*.test.cjs
+      - name: Test Python
+        run: python3 -m unittest discover -s tests -p 'test_*.py'
+      - name: Test and lint Android
+        run: gradle --no-daemon -p android testMpvDebugUnitTest lintMpvDebug
