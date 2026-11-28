@@ -54,8 +54,8 @@ public final class UpdateApkSaverInstrumentation extends Instrumentation {
         try {
             UpdateApkSaver.SavedApk first = UpdateApkSaver.save(context, source, prefix + ".apk", source.length(), sha, normal);
             UpdateApkSaver.SavedApk second = UpdateApkSaver.save(context, source, prefix + ".apk", source.length(), sha, normal);
-            require(!first.name.equals(second.name), "same-name download was overwritten");
-            require(first.location.contains(Environment.DIRECTORY_DOWNLOADS), "missing public download location");
+            require(!first.uri.equals(second.uri), "same-name download reused the previous row");
+            require(!first.name.equals(second.name), "same-name download did not report its final name");
             verifySaved(context, first, sha);
             verifySaved(context, second, sha);
             for (boolean cancel : new boolean[]{false, true}) {
@@ -77,13 +77,15 @@ public final class UpdateApkSaverInstrumentation extends Instrumentation {
     }
 
     private void verifySaved(Context context, UpdateApkSaver.SavedApk saved, String sha) throws Exception {
-        try (Cursor cursor = context.getContentResolver().query(MediaStore.Downloads.EXTERNAL_CONTENT_URI,
-                new String[]{MediaStore.Downloads._ID, MediaStore.Downloads.IS_PENDING},
-                MediaStore.Downloads.DISPLAY_NAME + "=?", new String[]{saved.name}, null)) {
-            require(cursor != null && cursor.moveToFirst(), "published download not found");
+        try (Cursor cursor = context.getContentResolver().query(saved.uri,
+                new String[]{MediaStore.Downloads.DISPLAY_NAME, MediaStore.Downloads.IS_PENDING,
+                    MediaStore.Downloads.RELATIVE_PATH}, null, null, null)) {
+            require(cursor != null && cursor.getCount() == 1 && cursor.moveToFirst(), "published download not found");
+            require(saved.name.equals(cursor.getString(0)), "reported name differs from the published download");
             require(cursor.getInt(1) == 0, "download still pending");
-            Uri uri = android.content.ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cursor.getLong(0));
-            try (InputStream input = context.getContentResolver().openInputStream(uri)) {
+            require((Environment.DIRECTORY_DOWNLOADS + "/").equals(cursor.getString(2)), "missing public download location");
+            require(saved.location.equals(cursor.getString(2) + saved.name), "reported location differs from the published download");
+            try (InputStream input = context.getContentResolver().openInputStream(saved.uri)) {
                 require(sha.equals(hash(input)), "exported download bytes differ");
             }
         }

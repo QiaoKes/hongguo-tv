@@ -17,7 +17,10 @@ import java.io.IOException;
 final class UpdateApkSaver {
     static final class SavedApk {
         final String name, location;
-        SavedApk(String name, String location) { this.name = name; this.location = location; }
+        final Uri uri;
+        SavedApk(String name, String location, Uri uri) {
+            this.name = name; this.location = location; this.uri = uri;
+        }
     }
 
     static SavedApk save(Context context, File apk, String name, long size, String sha, UpdateFiles.Monitor monitor) throws Exception {
@@ -38,17 +41,17 @@ final class UpdateApkSaver {
                 UpdateFiles.copyChecked(input, output, size, sha, monitor);
                 output.getFD().sync();
             }
-            // MediaProvider may change the name to avoid a collision; report its real name.
-            String savedName = name;
-            try (Cursor cursor = resolver.query(uri, new String[]{MediaStore.Downloads.DISPLAY_NAME}, null, null, null)) {
-                if (cursor != null && cursor.moveToFirst()) savedName = cursor.getString(0);
-            }
             monitor.check();
             ContentValues published = new ContentValues();
             published.put(MediaStore.Downloads.IS_PENDING, 0);
             if (resolver.update(uri, published, null, null) != 1) throw new IOException("无法完成安装包保存");
+            // Publishing resolves pending-file name collisions and refreshes the metadata.
+            String savedName = name;
+            try (Cursor cursor = resolver.query(uri, new String[]{MediaStore.Downloads.DISPLAY_NAME}, null, null, null)) {
+                if (cursor != null && cursor.moveToFirst()) savedName = cursor.getString(0);
+            }
             complete = true;
-            return new SavedApk(savedName, Environment.DIRECTORY_DOWNLOADS + "/" + savedName);
+            return new SavedApk(savedName, Environment.DIRECTORY_DOWNLOADS + "/" + savedName, uri);
         } finally {
             if (!complete) resolver.delete(uri, null, null);
         }
