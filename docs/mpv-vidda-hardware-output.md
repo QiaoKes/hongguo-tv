@@ -49,6 +49,15 @@ MPV 将硬解缓冲直接交给应用的 SurfaceView 显示，继续由本机显
 SurfaceView，播放控件与弹幕仍由现有 WebView 提供。改变输出模式时在停播栅栏后重建客户端，
 Surface 销毁时仍先销毁 MPV、再释放 Java Surface 引用，避免复用旧消费者。
 
+“零拷贝”指解码到显示的应用视频帧主通路：MPV 持有帧引用并释放缓冲到 Surface，
+不下载 CPU 像素，不走 MPV GPU 着色器。它不保证厂商驱动/显示器内部完全没有拷贝，
+可选背景截图也不属于这条主通路。SurfaceFlinger 的直接硬件合成有实机记录，
+但补帧/超分是否启用仍以设备设置和现场验证为准。
+
+不强制色域、输出格式或色调映射。当前样本是 BT.709 SDR；尚未用 HDR 样本核对
+解码器元数据、Surface dataspace 和投影端 HDR 模式，因此不承诺完整 HDR 保真。
+不添加 MPV 补帧、GPU 超分着色器或无效的 GPU 参数；投影仪使用自己的画质处理链。
+
 当前固定库实测不包含 `gpu-next`，设置后报 `Video output gpu-next not found!`。
 升级渲染器不能代替此次输出链的修复；这台设备的默认路径不需要经过 GLES 缩放着色器。
 

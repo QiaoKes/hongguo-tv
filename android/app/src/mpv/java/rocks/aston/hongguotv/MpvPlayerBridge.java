@@ -245,7 +245,6 @@ public final class MpvPlayerBridge implements SurfaceHolder.Callback {
         armTimeout(target);
         event(target, "buffering", null);
         try {
-            target.player.setPropertyString("android-surface-size", frame.width() + "x" + frame.height());
             target.player.setPropertyString("hwdec", activeHwdec(target));
             target.player.setPropertyString("video-aspect-override", "no");
             target.player.setPropertyString("force-window", "yes");
@@ -303,7 +302,6 @@ public final class MpvPlayerBridge implements SurfaceHolder.Callback {
             target.surfaceEpoch = surfaceEpoch;
             android.graphics.Rect frame = surface.getHolder().getSurfaceFrame();
             surfaceSize(target, frame.width(), frame.height());
-            active.setPropertyString("android-surface-size", frame.width() + "x" + frame.height());
             active.setPropertyString("hwdec", activeHwdec(target));
             active.setPropertyString("video-aspect-override", "no");
             target.pendingSeek = target.position > 0;
@@ -345,9 +343,9 @@ public final class MpvPlayerBridge implements SurfaceHolder.Callback {
                 option(active, "scale", "bilinear"); option(active, "dscale", "bilinear");
                 option(active, "dither", "no"); option(active, "correct-downscaling", "no");
                 option(active, "linear-downscaling", "no"); option(active, "sigmoid-upscaling", "no");
+                option(active, "keepaspect", "yes"); option(active, "panscan", "0");
+                option(active, "video-align-x", "0"); option(active, "video-align-y", "0");
             }
-            option(active, "keepaspect", "yes"); option(active, "panscan", "0");
-            option(active, "video-align-x", "0"); option(active, "video-align-y", "0");
             // Keep 48 kHz output without applying a device-specific timing offset globally.
             option(active, "ao", "audiotrack,opensles"); option(active, "audiotrack-pcm-float", "no");
             option(active, "audio-samplerate", "48000");
@@ -1085,7 +1083,7 @@ public final class MpvPlayerBridge implements SurfaceHolder.Callback {
     }
     private void surfaceSize(Session target, int w, int h) {
         target.output.surfaceWidth = w; target.output.surfaceHeight = h;
-        if (target.player != null && target.output.attached && w > 0 && h > 0)
+        if (target.player != null && target.output.attached && !videoOutput(target).hardwareOnly && w > 0 && h > 0)
             target.player.setPropertyString("android-surface-size", w + "x" + h);
     }
     @Override public void surfaceChanged(SurfaceHolder surfaceHolder, int format, int w, int h) {
