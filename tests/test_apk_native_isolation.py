@@ -8,6 +8,20 @@ spec.loader.exec_module(verify_apks)
 
 
 class ReleaseSigningTests(unittest.TestCase):
+    def test_release_requires_all_three_verified_signature_schemes(self):
+        signature = '\n'.join(f'Verified using {scheme} scheme (test): true' for scheme in ('v1', 'v2', 'v3'))
+        self.assertEqual(verify_apks.verify_signature_schemes(signature), {'v1': True, 'v2': True, 'v3': True})
+        for scheme in ('v1', 'v2', 'v3'):
+            with self.subTest(scheme=scheme), self.assertRaises(AssertionError):
+                verify_apks.verify_signature_schemes(signature.replace(f'{scheme} scheme (test): true', f'{scheme} scheme (test): false'))
+            with self.subTest(missing=scheme), self.assertRaises(AssertionError):
+                verify_apks.verify_signature_schemes('\n'.join(line for line in signature.splitlines() if f'{scheme} scheme' not in line))
+
+    def test_v3_1_output_does_not_substitute_for_v3(self):
+        signature = '\n'.join(f'Verified using {scheme} scheme (test): true' for scheme in ('v1', 'v2', 'v3.1'))
+        with self.assertRaises(AssertionError):
+            verify_apks.verify_signature_schemes(signature)
+
     def test_release_certificate_must_match_the_pinned_key(self):
         expected = 'a' * 64
         signature = 'Signer #1 certificate SHA-256 digest: ' + expected

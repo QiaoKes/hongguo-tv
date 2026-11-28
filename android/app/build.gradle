@@ -2,8 +2,8 @@ plugins {
     id "com.android.application"
 }
 
-def appVersion = "0.2.187"
-def mpvVersionCode = 137
+def appVersion = "0.2.188"
+def mpvVersionCode = 138
 def coreVersion = System.getenv("HONGGUO_CORE_VERSION") ?: "${appVersion}-dev"
 def signingVariables = ["ANDROID_KEYSTORE_FILE", "ANDROID_KEYSTORE_PASSWORD", "ANDROID_KEY_ALIAS", "ANDROID_KEY_PASSWORD"]
 def releaseSigningReady = signingVariables.every { System.getenv(it) }
@@ -48,6 +48,9 @@ android {
 
     signingConfigs {
         release {
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
             if (releaseSigningReady) {
                 storeFile file(System.getenv("ANDROID_KEYSTORE_FILE"))
                 storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")

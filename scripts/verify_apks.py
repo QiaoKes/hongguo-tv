@@ -30,6 +30,12 @@ def verify_signer(signature, expected_cert=None):
         assert signers == [expected_cert], 'APK signing certificate differs from the fixed release key'
     return signers
 
+def verify_signature_schemes(signature):
+    schemes = dict(re.findall(r'^Verified using (v[123]) scheme .*: (true|false)$', signature, re.MULTILINE))
+    for scheme in ('v1', 'v2', 'v3'):
+        assert schemes.get(scheme) == 'true', f'APK is missing a valid {scheme} signature'
+    return {scheme: True for scheme in ('v1', 'v2', 'v3')}
+
 def verify(apk, variant, version, code, debug=False, expected_cert=None):
     tools = Path(os.environ['ANDROID_HOME']) / 'build-tools/35.0.0'
     badging = subprocess.check_output([str(tools / 'aapt'), 'dump', 'badging', str(apk)], text=True)
@@ -41,14 +47,19 @@ def verify(apk, variant, version, code, debug=False, expected_cert=None):
     assert "sdkVersion:'34'" in badging
     assert debug == ('application-debuggable' in badging)
     assert "application-label:'红果短剧'" in badging
-    signature = subprocess.check_output([str(tools / 'apksigner'), 'verify', '--verbose', '--print-certs', str(apk)], text=True)
+    signature_command = [str(tools / 'apksigner'), 'verify', '--verbose', '--print-certs']
+    if not debug:
+        # Check v1 as well as modern schemes, even though the app requires API 34.
+        signature_command += ['--min-sdk-version', '21']
+    signature = subprocess.check_output(signature_command + [str(apk)], text=True)
     signer = verify_signer(signature, expected_cert)
+    schemes = verify_signature_schemes(signature) if not debug else None
     with zipfile.ZipFile(apk) as archive:
         names = archive.namelist()
         verify_native_libraries(names, variant)
     assert 0 < apk.stat().st_size <= 100 * 1024 * 1024
     return {'variant': variant, 'package': package, 'version': version, 'version_code': code,
-            'size': apk.stat().st_size, 'signers': sorted(signer)}
+            'size': apk.stat().st_size, 'signers': sorted(signer), 'signature_schemes': schemes}
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
