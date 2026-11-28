@@ -43,6 +43,23 @@ test('full downloads do not start until the longer stability window is reached',
     await tick();assert.equal(f.calls.length,1,engine);
   }
 });
+test('a ready hardware Surface starts one full predownload after one stable second without relaxing cancellation',async()=>{
+  assert.equal(prefetchThreshold('full','mpv',false),12);
+  assert.equal(prefetchThreshold('full','',true),10);
+  const threshold=prefetchThreshold('full','mpv',true);
+  assert.equal(threshold,1);
+  const f=fixture(x=>target({quality:x.quality,prefetch_mode:'full'}));
+  const state={prefetch_after_seconds:threshold,prefetch_mode:'full'};
+  for(const extra of [{stable_seconds:.99},{stable_seconds:0,position:119},{paused:true},{started:false},{active:false}]) {
+    f.p.maybe(info({...state,...extra}));
+  }
+  await tick();assert.equal(f.calls.length,0);
+  f.p.maybe(info({...state,stable_seconds:1}));
+  f.p.maybe(info({...state,stable_seconds:1.5}));
+  await tick();assert.equal(f.calls.length,1);
+  f.p.keepFor('123',2,'1080P',2,'','full');
+  assert.equal(f.signals[0].aborted,true,'a quality change invalidates the early predownload');
+});
 test('prefetch request parameters keep full and Range preparation on separate server paths',()=>{
   assert.equal(prepareParams({series_id:'123',vid:'222',quality:'720P',prefetch_mode:'range'}).mode,'range');
   assert.equal(Object.prototype.hasOwnProperty.call(prepareParams({series_id:'123',vid:'222',prefetch_mode:'full'}),'mode'),false);

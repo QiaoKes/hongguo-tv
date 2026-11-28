@@ -166,7 +166,10 @@
   function normalizePrefetchMode(value) {
     return value === 'full' ? 'full' : 'range';
   }
-  function prefetchThreshold(mode, engine) {
+  function prefetchThreshold(mode, engine, hardwareSurfaceReady) {
+    // The verified hardware Surface path can begin one bounded download as
+    // soon as playback is stable; other MPV outputs keep their resource budget.
+    if (engine === 'mpv' && hardwareSurfaceReady === true) return 1;
     if (normalizePrefetchMode(mode) === 'full') return engine === 'mpv' ? 12 : 10;
     return engine === 'mpv' ? 1 : 5;
   }

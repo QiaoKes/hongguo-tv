@@ -8,7 +8,7 @@ const source = fs.readFileSync(require.resolve('../core/cmd/hongguotv/ui/app.js'
 const slice = (a,b) => source.slice(source.indexOf('  function '+a+'('), source.indexOf('  function '+b+'('));
 const tick = () => new Promise(r=>setImmediate(r));
 function deferred(){let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve}}
-function fixture({failWrite=false,ready=true,engine='standard',sourceGate=null,detailGate=null,captureFailure=false,native=false,prefetchReady=false,webos=false,sourceReplies=null,inPlace=true,platform=''}={}) {
+function fixture({failWrite=false,ready=true,engine='standard',sourceGate=null,detailGate=null,captureFailure=false,native=false,prefetchReady=false,webos=false,sourceReplies=null,inPlace=true,platform='',writeGateEpisode=1}={}) {
   const gate=deferred(), calls=[], resolverURLs=[], writes=[], notices=[], frames=new Map(), handlers={}, timers=[];let frameID=0;
   function classes(...initial){const names=new Set(initial);return {add(...x){x.forEach(n=>names.add(n))},remove(...x){x.forEach(n=>names.delete(n))},contains(n){return names.has(n)},toggle(n,on){if(on)names.add(n);else names.delete(n)},names}}
   const hero={classList:classes('is-feed'),style:{}};
@@ -28,7 +28,7 @@ function fixture({failWrite=false,ready=true,engine='standard',sourceGate=null,d
     apiError(payload,status,key,fallback){return payload&&(payload.error||payload.message)||fallback||('HTTP '+status)},
     fetch:async(url,options)=>{
       assert.equal(url,'/api/v1/library');const change=JSON.parse(options.body);calls.push('history:'+change.episode);writes.push(change);
-      if(change.episode===1)await gate.promise;
+      if(change.episode===writeGateEpisode)await gate.promise;
       return {ok:!(failWrite&&change.episode===1),json:async()=>({ok:!(failWrite&&change.episode===1),error:'fixture disk failure',data:{owner_id:'123',entries:[{drama:change.drama,episode:change.episode}]}})};
     },
     fetchData:async url=>{calls.push('source');resolverURLs.push(url);assert.match(url,/\/api\/v1\/play\/info\?/);if(sourceGate)await sourceGate.promise;if(sourceReplies&&sourceReplies.length){const reply=sourceReplies.shift();if(reply instanceof Error)throw reply;}return {path:'/media/next.mp4',quality:'720P',qualities:['720P']};}
@@ -518,12 +518,44 @@ test('a failed completion write is reported without stopping the already prepare
   f.gate.resolve();await f.c.libraryQueue;
   assert.equal(f.c.libraryData.entries[0].episode,2);assert.ok(f.notices.some(x=>x.includes('fixture disk failure')));
 });
-test('explicit selection still waits for saved history and does not use the automatic shortcut',async()=>{
-  const f=fixture();f.c.saveProgress(true,true);f.c.playFeedItem(0,2,0);
-  f.paint();f.paint();
-  await tick();await tick();assert.equal(f.video.src,undefined);assert.ok(!f.calls.includes('source'));
-  f.gate.resolve();await tick();await tick();await tick();assert.equal(f.video.src,'/media/next.mp4');
-  assert.equal(f.c.activePlayback.timing.automatic_next,false);
+test('explicit same-drama up/down selection loads before history writes finish and preserves save order',async()=>{
+  for(const [previous,target] of [[1,2],[2,1]]) {
+    const f=fixture({writeGateEpisode:previous});
+    f.c.activePlayback.episode=previous;
+    f.c.activePlayback.vid=previous===1?'111':'222';
+    f.c.playFeedItem(0,target,0);await settlePlayback(f);
+    assert.equal(f.video.src,'/media/next.mp4');
+    assert.equal(f.calls.filter(x=>x==='source').length,1);
+    assert.equal(f.c.activePlayback.timing.automatic_next,false);
+    assert.deepEqual(f.writes.map(x=>x.episode),[previous],'the old write is still pending');
+    f.c.activePlayback.started=true;f.video.currentTime=1;f.c.saveProgress(true);
+    await tick();assert.deepEqual(f.writes.map(x=>x.episode),[previous]);
+    f.gate.resolve();await f.c.libraryQueue;
+    assert.deepEqual(f.writes.map(x=>x.episode),[previous,target]);
+    assert.equal(f.c.libraryData.entries[0].episode,target);
+  }
+});
+test('history-dependent or invalid explicit navigation retains the library queue gate',async()=>{
+  for(const kind of ['unloaded','owner','drama','resume','recovery','position','missing-position','fraction','zero','nan','string']) {
+    const f=fixture();let episode=2,position=0,checkpoint=null,recovery=null;
+    f.c.saveProgress(true,true);
+    if(kind==='unloaded')f.c.libraryLoaded=false;
+    if(kind==='owner')f.c.activePlayback.owner=1;
+    if(kind==='drama')f.c.feedItems.push({...f.c.feedItems[0],series_id:'9002'});
+    if(kind==='resume'){checkpoint={ready:Promise.resolve()};f.c.recommendationResume=()=>null;}
+    if(kind==='recovery')recovery={recoveryAttempts:1};
+    if(kind==='position')position=10;
+    if(kind==='missing-position')position=undefined;
+    if(kind==='fraction')episode=1.5;
+    if(kind==='zero')episode=0;
+    if(kind==='nan')episode=NaN;
+    if(kind==='string')episode='2';
+    f.c.playFeedItem(kind==='drama'?1:0,episode,position,null,checkpoint,recovery);
+    await settlePlayback(f);
+    assert.equal(f.calls.includes('source'),false,kind);
+    assert.equal(f.video.src,undefined,kind);
+    f.c.feedGeneration++;f.gate.resolve();await f.c.libraryQueue;
+  }
 });
 test('an account change or unloaded library keeps the normal history gate',async()=>{
   for(const type of ['owner','library']){
@@ -633,6 +665,21 @@ test('standard playback suppresses the drama poster even when the previous frame
     assert.equal(f.hero.classList.contains('is-episode-transition'),true);
   }
 });
+test('healthy MPV full-file transitions preserve the old binding until the target source is prepared',async()=>{
+  for(const inPlace of [true,false]) {
+    const source=deferred(),f=fixture({engine:'mpv',native:true,inPlace,sourceGate:source});
+    f.gate.resolve();f.c.rangePlaybackEnabled=()=>false;f.video.src='/media/old.mp4';
+    f.c.playFeedItem(0,2,0);await settlePlayback(f);
+    assert.equal(f.video.src,inPlace?'/media/old.mp4':undefined);
+    assert.equal(f.calls.filter(x=>x==='load').length,inPlace?0:1,'clearing src would stop the native player');
+    source.resolve();await settlePlayback(f);
+    assert.equal(f.video.src,'/media/next.mp4');
+    assert.equal(f.calls.filter(x=>x==='load').length,inPlace?1:2);
+    assert.equal(f.video.muted,true,'binding reuse cannot release audio before the new frame');
+    assert.equal(f.c.activePlayback.presentation.rendered,false);
+  }
+});
+
 test('MPV fenced switches suppress the drama poster without claiming an in-place transition',async()=>{
   const f=fixture({engine:'mpv',native:true,inPlace:false});f.gate.resolve();
   f.c.playFeedItem(0,2,0);await settlePlayback(f);

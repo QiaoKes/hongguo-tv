@@ -5324,7 +5324,8 @@
       content_type: typeof playbackContentType === 'function' ? playbackContentType(playback.item) : '',
       mode: (typeof rangePlaybackEnabled === 'function' && rangePlaybackEnabled()) ? 'range' : '',
       prefetch_mode: mode,
-      prefetch_after_seconds: HongguoEpisodePrefetch.prefetchThreshold(mode, playbackEngineName()),
+      prefetch_after_seconds: HongguoEpisodePrefetch.prefetchThreshold(mode, playbackEngineName(),
+        typeof playbackCodecMode === 'function' && playbackCodecMode() === 'auto' && mpvInPlaceReplaceAvailable()),
       duration: Number(video.duration), position: Number(video.currentTime), paused: video.paused, ended: video.ended,
       stable_seconds: playback.stableSince ? Math.max(0, Date.now() - playback.stableSince) / 1000 : 0,
       started: playback.started, active: playback.generation === feedGeneration && isPlaybackPage() && !applicationInBackground && !applicationHidden() && !qualityPrevious });
@@ -5891,6 +5892,12 @@
     var fastContinuation = !!(continuation && continuation.completed && canContinuePlayback(continuation) &&
       continuation.owner === accountEpoch && continuation.item.series_id === item.series_id &&
       forcedEpisode === continuation.episode + 1 && forcedPosition === 0 && libraryLoaded);
+    // An explicit episode and zero position do not depend on the pending
+    // history write. Keep saves ordered, but let same-drama navigation load
+    // the target while that write finishes, just as natural continuation does.
+    var explicitEpisodeSwitch = !continuation && sameSeries && libraryLoaded &&
+      typeof forcedEpisode === 'number' && isFinite(forcedEpisode) && forcedEpisode > 0 &&
+      Math.floor(forcedEpisode) === forcedEpisode && forcedPosition === 0 && !resumeCheckpoint && !recovery;
     var hintStartedAt = continuation && canContinuePlayback(continuation) && prefetchedEpisodeHint && prefetchedEpisodeHint.generation === feedGeneration &&
       prefetchedEpisodeHint.series_id === item.series_id && prefetchedEpisodeHint.episode === forcedEpisode &&
       prefetchedEpisodeHint.owner === accountEpoch ? prefetchedEpisodeHint.started_at : switchStartedAt;
@@ -5916,7 +5923,9 @@
     var video = document.getElementById('hero-video');
     var placeholder = document.getElementById('hero-placeholder');
     var mpvTransition = sameSeries && nativeAtSwitch && playbackEngineName() === 'mpv' && mpvInPlaceReplaceAvailable();
-    var keepRangeFrame = sameSeries && playbackMode === 'range' && !!video.getAttribute('src') &&
+    // A healthy MPV binding can also replace a complete-file source directly.
+    // Clearing src here would call bridge.stop() and discard that eligibility.
+    var keepRangeFrame = sameSeries && (playbackMode === 'range' || mpvTransition) && !!video.getAttribute('src') &&
       (!nativeAtSwitch || playbackEngineName() === 'mpv');
     var capturedLastFrame = false;
     if (keepRangeFrame) {
@@ -5983,7 +5992,7 @@
       updatePlaybackControls();
       return true;
     });
-    var waitForLibrary = fastContinuation ? Promise.resolve() : Promise.resolve(libraryReady).then(function () { return libraryQueue.catch(function () {}); });
+    var waitForLibrary = fastContinuation || explicitEpisodeSwitch ? Promise.resolve() : Promise.resolve(libraryReady).then(function () { return libraryQueue.catch(function () {}); });
     if (resumeCheckpoint) waitForLibrary = Promise.all([waitForLibrary, resumeCheckpoint.ready]);
     Promise.all([waitForLibrary, coveredReset]).then(function (ready) {
       if (!ready[1] || generation !== feedGeneration || request.signal.aborted) return null;

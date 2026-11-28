@@ -209,10 +209,12 @@ public final class MpvPlayerBridge implements SurfaceHolder.Callback {
             && (!old.terminal || old.completedEof) && old.errorKind.isEmpty()
             && old.fileEntryId >= 0 && old.output.loaded && old.outputReady;
         boolean samePlayerAndSurface = old.player != null && old.player == player
+            && playerOutput == old.output.videoOutput
             && old.output.attached && playerSurfaceAttached && !playerQuiescent
             && old.surfaceEpoch == surfaceEpoch && surfaceAvailable();
         return MpvSourceTransitionPolicy.mayReplaceInPlace(
-            old.mode, nextMode, currentReady, samePlayerAndSurface,
+            old.mode, nextMode, old.output.videoOutput, videoOutput(nextMode, false),
+            old.output.hwdec, currentReady, samePlayerAndSurface,
             stopFence.isActive(), background);
     }
 
@@ -634,8 +636,11 @@ public final class MpvPlayerBridge implements SurfaceHolder.Callback {
         return MpvPortraitAspectPolicy.hwdec(android.os.Build.MODEL, target.mode, target.softwareFallback);
     }
     private static MpvVideoOutput videoOutput(Session target) {
+        return videoOutput(target.mode, target.softwareFallback);
+    }
+    private static MpvVideoOutput videoOutput(MpvDecodeMode mode, boolean softwareFallback) {
         return MpvVideoOutput.select(android.os.Build.MANUFACTURER, android.os.Build.BOARD,
-            android.os.Build.HARDWARE, target.mode, target.softwareFallback);
+            android.os.Build.HARDWARE, mode, softwareFallback);
     }
     private void maybeApplyPortraitAspect(Session target) {
         if (!current(target) || target.player == null || !target.output.loaded
