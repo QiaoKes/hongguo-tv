@@ -20,6 +20,7 @@
 
 - 仅支持 **Android 14（API 34）及以上**。
 - 仅保留 **MPV 播放器**，默认自动解码，可切换软件解码。
+- Vidda C3 Pro 默认使用直接 Surface 硬解输出，禁止自动软解回退，保留投影仪画质处理。
 - 仅构建 MPV APK，支持 `arm64-v8a`、`armeabi-v7a` 和 `x86_64`。
 - 沿用包名 `rocks.aston.hongguotv.mpv` 和 `update-mpv.json` 更新渠道。
 

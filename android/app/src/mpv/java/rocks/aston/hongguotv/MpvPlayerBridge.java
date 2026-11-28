@@ -6,6 +6,7 @@ import android.os.SystemClock;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.View;
+import android.view.Gravity;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 import android.widget.FrameLayout;
@@ -30,6 +31,7 @@ public final class MpvPlayerBridge implements SurfaceHolder.Callback {
     // serialized onto the main thread.
     private volatile Session session;
     private MPVLib player;
+    private MpvVideoOutput playerOutput;
     private volatile boolean inPlaceReplaceAvailable;
     private boolean playerSurfaceAttached;
     private boolean playerQuiescent = true;
@@ -99,6 +101,7 @@ public final class MpvPlayerBridge implements SurfaceHolder.Callback {
         holder.setVisibility(View.VISIBLE);
         holder.setAlpha(0f);
         web.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> applyBoundsWhenIdle());
+        holder.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> layoutVideoSurface(session));
         handler.postDelayed(progress, 500);
     }
 
@@ -271,6 +274,7 @@ public final class MpvPlayerBridge implements SurfaceHolder.Callback {
         // Surface is still stopping; applying them here keeps that resize
         // away from the new libmpv/Surface binding window.
         if (!applyBounds()) { fail(target, "display"); return; }
+        layoutVideoSurface(target);
         double rate = target.data.optDouble("speed", speed);
         if (finite(rate) && rate > 0 && rate <= 4) speed = rate;
         holder.setVisibility(View.VISIBLE);
@@ -288,7 +292,7 @@ public final class MpvPlayerBridge implements SurfaceHolder.Callback {
         if (!MpvStartPolicy.mayStart(current(target), target.player != null,
                 surface.getHolder().getSurface().isValid())) return;
         try {
-            MPVLib active = ensurePlayer();
+            MPVLib active = ensurePlayer(target);
             if (active == null) { fail(target, "initialization"); return; }
             target.player = active;
             if (!playerSurfaceAttached) {
@@ -321,23 +325,29 @@ public final class MpvPlayerBridge implements SurfaceHolder.Callback {
     }
 
     /** Create/configure the player client, retained across fenced source changes. */
-    private MPVLib ensurePlayer() {
+    private MPVLib ensurePlayer(Session targetSession) {
+        MpvVideoOutput output = videoOutput(targetSession);
+        // A mode change crosses the stop fence before start(). Each VO owns
+        // a different MediaCodec consumer and must get a fresh client.
+        if (player != null && playerOutput != output) retire(player);
         if (player != null) return player;
         final MPVLib active = MPVLib.create(web.getContext());
         if (active == null) return null;
         try {
-            // Match media_kit's safe automatic Android path. Users can retain
-            // software decoding if their vendor decoder produces bad frames.
             option(active, "config", "no"); option(active, "terminal", "no");
-            option(active, "vo", "gpu"); option(active, "gpu-context", "android");
-            option(active, "opengl-es", "yes");
-            option(active, "hwdec", MpvPortraitAspectPolicy.hwdec(android.os.Build.MODEL,
-                MpvDecodeMode.stored(decoderMode()), false));
+            option(active, "vo", output.vo);
+            option(active, "hwdec", activeHwdec(targetSession));
+            if (output.hardwareOnly) {
+                option(active, "hwdec-codecs", "all");
+                option(active, "vd-lavc-software-fallback", "no");
+            } else {
+                option(active, "gpu-context", "android"); option(active, "opengl-es", "yes");
+                option(active, "scale", "bilinear"); option(active, "dscale", "bilinear");
+                option(active, "dither", "no"); option(active, "correct-downscaling", "no");
+                option(active, "linear-downscaling", "no"); option(active, "sigmoid-upscaling", "no");
+            }
             option(active, "keepaspect", "yes"); option(active, "panscan", "0");
             option(active, "video-align-x", "0"); option(active, "video-align-y", "0");
-            option(active, "scale", "bilinear"); option(active, "dscale", "bilinear");
-            option(active, "dither", "no"); option(active, "correct-downscaling", "no");
-            option(active, "linear-downscaling", "no"); option(active, "sigmoid-upscaling", "no");
             // Keep 48 kHz output without applying a device-specific timing offset globally.
             option(active, "ao", "audiotrack,opensles"); option(active, "audiotrack-pcm-float", "no");
             option(active, "audio-samplerate", "48000");
@@ -349,6 +359,7 @@ public final class MpvPlayerBridge implements SurfaceHolder.Callback {
             option(active, "demuxer-max-bytes", "32MiB"); option(active, "demuxer-max-back-bytes", "8MiB");
             option(active, "network-timeout", "15");
             player = active;
+            playerOutput = output;
             active.addObserver(new MPVLib.EventObserver() {
                 private void post(SessionAction action) {
                     if (stopFence.isActive() && stoppingPlayer == active) {
@@ -431,6 +442,10 @@ public final class MpvPlayerBridge implements SurfaceHolder.Callback {
                         target.output.endFileReason = reason;
                         target.output.endFileError = error;
                         updateDiagnostic(target, null);
+                        if (videoOutput(target).hardwareOnly && (reason == 4 || error < 0)) {
+                            fail(target, "media", error);
+                            return;
+                        }
                         if (target.inPlaceReplacement) {
                             if (reason == 4 || error < 0) fail(target, "media", error);
                             return;
@@ -491,7 +506,8 @@ public final class MpvPlayerBridge implements SurfaceHolder.Callback {
                             target.fileLoadedAt = SystemClock.uptimeMillis();
                             maybeApplyPortraitAspect(target);
                             String loadedProfile = currentDecodeProfile(target);
-                            if (target.mode == MpvDecodeMode.AUTOMATIC && !target.softwareFallback
+                            if (!videoOutput(target).hardwareOnly
+                                    && target.mode == MpvDecodeMode.AUTOMATIC && !target.softwareFallback
                                     && isHardwareDecoder(active)
                                     && MpvPortraitAspectPolicy.useCachedDecodeFailure(decodeMemory.isBroken(loadedProfile),
                                         !target.portraitAspectOverride.isEmpty())) {
@@ -570,12 +586,16 @@ public final class MpvPlayerBridge implements SurfaceHolder.Callback {
         Integer w = player.getPropertyInt("dwidth"), h = player.getPropertyInt("dheight");
         target.output.width = w == null ? 0 : w; target.output.height = h == null ? 0 : h;
         target.output.vo = property(player, "current-vo");
+        target.output.hwdec = property(player, "hwdec-current");
+        target.output.videoOutput = videoOutput(target);
         target.output.configured = Boolean.TRUE.equals(player.getPropertyBoolean("vo-configured"));
         Boolean coreIdle = player.getPropertyBoolean("core-idle");
         if (coreIdle != null) target.output.coreIdle = coreIdle;
         if (target.inPlaceReplacement || !target.output.ready(surface.getHolder().getSurface().isValid())) return;
         maybeApplyPortraitAspect(target);
-        if (target.mode == MpvDecodeMode.AUTOMATIC && !target.softwareFallback
+        layoutVideoSurface(target);
+        if (!videoOutput(target).hardwareOnly
+                && target.mode == MpvDecodeMode.AUTOMATIC && !target.softwareFallback
                 && isHardwareDecoder(player)
                 && MpvPortraitAspectPolicy.useCachedDecodeFailure(decodeMemory.isBroken(currentDecodeProfile(target)),
                     !target.portraitAspectOverride.isEmpty())) {
@@ -612,7 +632,12 @@ public final class MpvPlayerBridge implements SurfaceHolder.Callback {
         refreshInPlaceReplaceAvailability();
     }
     private static String activeHwdec(Session target) {
+        if (videoOutput(target).hardwareOnly) return "mediacodec";
         return MpvPortraitAspectPolicy.hwdec(android.os.Build.MODEL, target.mode, target.softwareFallback);
+    }
+    private static MpvVideoOutput videoOutput(Session target) {
+        return MpvVideoOutput.select(android.os.Build.MANUFACTURER, android.os.Build.BOARD,
+            android.os.Build.HARDWARE, target.mode, target.softwareFallback);
     }
     private void maybeApplyPortraitAspect(Session target) {
         if (!current(target) || target.player == null || !target.output.loaded
@@ -673,7 +698,7 @@ public final class MpvPlayerBridge implements SurfaceHolder.Callback {
         } catch (RuntimeException ignored) { return ""; }
     }
     private void armGreenFrameProbe(Session target) {
-        if (target.mode != MpvDecodeMode.AUTOMATIC || target.softwareFallback
+        if (videoOutput(target).hardwareOnly || target.mode != MpvDecodeMode.AUTOMATIC || target.softwareFallback
                 || !isHardwareDecoder(target.player)) {
             greenFrameProbe.cancel();
             return;
@@ -692,7 +717,7 @@ public final class MpvPlayerBridge implements SurfaceHolder.Callback {
             });
     }
     private void retrySoftware(Session target, String reason, boolean rememberProfile) {
-        if (!current(target) || !MpvFallbackPolicy.canRetryInSoftware(target.mode,
+        if (!current(target) || videoOutput(target).hardwareOnly || !MpvFallbackPolicy.canRetryInSoftware(target.mode,
                 target.softwareFallback, isHardwareDecoder(target.player), reason)) return;
         if (rememberProfile) {
             String profile = currentDecodeProfile(target);
@@ -717,7 +742,7 @@ public final class MpvPlayerBridge implements SurfaceHolder.Callback {
         boolean hardware = isHardwareDecoder(target.player);
         boolean eligible = MpvDecodeStallPolicy.shouldSample(target.outputReady, background,
             !target.wantsPlay, target.terminal, target.mode == MpvDecodeMode.AUTOMATIC,
-            hardware && !target.softwareFallback, speed > 1.0);
+            hardware && !target.softwareFallback && !videoOutput(target).hardwareOnly, speed > 1.0);
         if (!eligible) {
             target.dropSampleAt = 0;
             target.dropBase = 0;
@@ -748,7 +773,7 @@ public final class MpvPlayerBridge implements SurfaceHolder.Callback {
     }
     private void fail(Session target, String kind, int code) {
         if (!current(target)) return;
-        if (MpvFallbackPolicy.canRetryInSoftware(target.mode, target.softwareFallback,
+        if (!videoOutput(target).hardwareOnly && MpvFallbackPolicy.canRetryInSoftware(target.mode, target.softwareFallback,
                 isHardwareDecoder(target.player), kind, target.output.videoDecodeError())) {
             retrySoftware(target, kind, false);
             return;
@@ -828,6 +853,8 @@ public final class MpvPlayerBridge implements SurfaceHolder.Callback {
                 .put("diagnostic_id", target.diagnosticId)
                 .put("surface", "SurfaceView").put("mode", target.mode.id).put("hwdec_requested", target.mode.hwdec).put("output_ready", target.outputReady)
                 .put("hwdec_active_request", activeHwdec(target))
+                .put("hardware_only", videoOutput(target).hardwareOnly)
+                .put("video_output_requested", videoOutput(target).vo)
                 .put("software_fallback", target.softwareFallback)
                 .put("fallback_reason", target.fallbackReason)
                 .put("portrait_aspect_override", target.portraitAspectOverride)
@@ -1034,6 +1061,19 @@ public final class MpvPlayerBridge implements SurfaceHolder.Callback {
         layout.leftMargin = l; layout.topMargin = t;
         holder.setLayoutParams(layout);
         return true;
+    }
+    private void layoutVideoSurface(Session target) {
+        if (stopFence.isActive()) return;
+        int w = -1, h = -1;
+        if (target != null && current(target) && videoOutput(target).hardwareOnly) {
+            int[] fit = MpvVideoOutput.fit(holder.getWidth(), holder.getHeight(),
+                target.output.width, target.output.height);
+            if (fit == null) return;
+            w = fit[0]; h = fit[1];
+        }
+        FrameLayout.LayoutParams layout = (FrameLayout.LayoutParams) surface.getLayoutParams();
+        if (layout.width != w || layout.height != h || layout.gravity != Gravity.CENTER)
+            surface.setLayoutParams(new FrameLayout.LayoutParams(w, h, Gravity.CENTER));
     }
     @Override public void surfaceCreated(SurfaceHolder surfaceHolder) {
         surfaceReady = true;

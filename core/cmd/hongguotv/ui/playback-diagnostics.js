@@ -109,7 +109,7 @@
         (native.track_support && native.track_support.indexOf('FORMAT_UNSUPPORTED') === 0 || native.track_support === 'FORMAT_EXCEEDS_CAPABILITIES') &&
         !(native.state === 'playing' && (native.first_frame || native.output_ready))) {
       var actions = ['qualityAction', reportAction];
-      if (native.engine === 'mpv' && native.mode !== 'mpv_software' && native.mode !== 'software' && native.hwdec_current !== 'no') actions = ['softwareAction', reportAction];
+      if (native.engine === 'mpv' && !native.hardware_only && native.mode !== 'mpv_software' && native.mode !== 'software' && native.hwdec_current !== 'no') actions = ['softwareAction', reportAction];
       return advice('decode', 'attention', actions, [tr('diagnostic.guide.decodeEvidence')]);
     }
     if (networkError) return advice('mediaNetwork', 'attention', ['hotspotAction', 'qualityAction'], [tr('diagnostic.guide.mediaEvidence')]);

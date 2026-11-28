@@ -10,6 +10,14 @@ function failed(preparationError, extra={}) {
   return diagnostics.report({flags:{failed:true}, preparationError, ...extra}).guidance;
 }
 
+test('hardware-only output never recommends a software decoding fallback',()=>{
+  const hardwareOnly=diagnostics.report({flags:{failed:true},native:{engine:'mpv',error_kind:'decoder',hwdec_current:'mediacodec',hardware_only:true}}).guidance;
+  assert.equal(hardwareOnly.category,'decode');
+  assert.doesNotMatch(hardwareOnly.suggestions.join(' '),/软件解码/);
+  const automatic=diagnostics.report({flags:{failed:true},native:{engine:'mpv',error_kind:'decoder',hwdec_current:'mediacodec'}}).guidance;
+  assert.match(automatic.suggestions.join(' '),/软件解码/);
+});
+
 test('connection guidance distinguishes typed causes without exposing private error text',()=>{
   for(const [reason,category,advice] of [['dns','dns',/DNS/],['tls','tls',/日期/],['timeout','timeout',/热点/],['refused','connection',/热点/],['reset','connection',/热点/],['unreachable','connection',/热点/]]) {
     const g=failed({code:'DEVICE_REGISTER_FAILED',stage:'device_register',network_reason:reason,message:'https://private.test?token=secret'});

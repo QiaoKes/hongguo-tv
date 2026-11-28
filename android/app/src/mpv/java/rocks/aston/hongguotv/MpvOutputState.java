@@ -7,10 +7,12 @@ final class MpvOutputState {
     int endFileReason = -1, endFileError;
     int width, height, surfaceWidth, surfaceHeight;
     String vo = "";
+    String hwdec = "";
+    MpvVideoOutput videoOutput = MpvVideoOutput.GPU;
     private final int[] messages = new int[4];
 
     boolean ready(boolean surfaceValid) {
-        return loaded && attached && surfaceValid && restarted && configured && "gpu".equals(vo)
+        return loaded && attached && surfaceValid && restarted && configured && videoOutput.accepts(vo, hwdec)
             && width > 0 && height > 0 && surfaceWidth > 0 && surfaceHeight > 0;
     }
 

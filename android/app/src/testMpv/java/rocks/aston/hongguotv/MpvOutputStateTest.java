@@ -47,6 +47,21 @@ public class MpvOutputStateTest {
         assertFalse(new MpvOutputState().ready(true));
     }
 
+    @Test public void directSurfaceRequiresTheExpectedOutputAndActiveHardwareDecoder() {
+        MpvOutputState state = configured();
+        state.videoOutput = MpvVideoOutput.MEDIA_CODEC_SURFACE;
+        state.hwdec = "mediacodec";
+        assertFalse(state.ready(true));
+        state.vo = "mediacodec_embed";
+        assertTrue(state.ready(true));
+        state.hwdec = "no"; assertFalse(state.ready(true));
+        state.hwdec = "mediacodec-copy"; assertFalse(state.ready(true));
+        state.hwdec = "mediacodec";
+        state.restarted = false; assertFalse(state.ready(true));
+        state.restarted = true; state.attached = false; assertFalse(state.ready(true));
+        state.attached = true; assertFalse(state.ready(false));
+    }
+
     @Test public void warningsStayBoundedAndRetainHighestSeverityWithoutRawLogs() {
         MpvOutputState state = new MpvOutputState();
         state.message(2, 30); state.message(2, 20); state.message(2, 30);
