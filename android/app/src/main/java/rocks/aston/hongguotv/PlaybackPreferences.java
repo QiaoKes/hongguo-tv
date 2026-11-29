@@ -140,4 +140,20 @@ final class PlaybackPreferences {
         }
     }
 
+    @JavascriptInterface
+    public boolean isAnnouncementRead(String id) {
+        return validAnnouncementId(id) && preferences.getBoolean("announcementRead:" + id, false);
+    }
+
+    @JavascriptInterface
+    public void acknowledgeAnnouncement(String id) {
+        if (!validAnnouncementId(id)) throw new IllegalArgumentException("invalid announcement id");
+        if (!preferences.edit().putBoolean("announcementRead:" + id, true).commit()) {
+            throw new IllegalStateException("announcement read state was not saved");
+        }
+    }
+
+    private static boolean validAnnouncementId(String id) {
+        return id != null && !id.trim().isEmpty() && id.length() <= 512;
+    }
 }

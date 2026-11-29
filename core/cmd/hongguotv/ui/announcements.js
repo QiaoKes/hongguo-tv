@@ -54,6 +54,8 @@
     var win = options.window || (typeof window !== 'undefined' ? window : null);
     var doc = options.document || (win && win.document);
     var storage = options.storage || (win && win.localStorage);
+    var bridge = options.bridge || (win && win.HongguoTVPreferences);
+    var nativeReadState = bridge && typeof bridge.isAnnouncementRead === 'function' && typeof bridge.acknowledgeAnnouncement === 'function';
     var request = options.request || function (url) {
       return win.fetch(url).then(function (response) {
         if (!response.ok) throw new Error('HTTP ' + response.status);
@@ -74,7 +76,18 @@
       return options.t ? options.t(key, fallback, values) : fallback;
     }
     function unread() {
-      return items.some(function (item) { return !storageGet(storage, PREFIX + item.id); });
+      return items.some(function (item) { return !isRead(item.id); });
+    }
+    function isRead(id) {
+      if (nativeReadState) {
+        try {
+          if (bridge.isAnnouncementRead(id)) return true;
+          // Migrate records still accessible at the current WebView origin.
+          if (storageGet(storage, PREFIX + id)) { bridge.acknowledgeAnnouncement(id); return true; }
+          return false;
+        } catch (ignored) { return false; }
+      }
+      return storageGet(storage, PREFIX + id);
     }
     function setBadge(value) {
       if (!doc) return;
@@ -82,7 +95,7 @@
       if (badge) badge.classList.toggle('is-hidden', !value);
     }
     function visibleItems() {
-      return items.filter(function (item) { return !storageGet(storage, PREFIX + item.id); });
+      return items.filter(function (item) { return !isRead(item.id); });
     }
     function render() {
       if (!doc) return;
@@ -135,7 +148,10 @@
     }
     function acknowledge(id) {
       id = text(id); if (!id) return;
-      storageSet(storage, PREFIX + id); render();
+      if (nativeReadState) {
+        try { bridge.acknowledgeAnnouncement(id); } catch (ignored) { return; }
+      } else storageSet(storage, PREFIX + id);
+      render();
     }
     function handle(action, id) {
       if (action === 'acknowledge') { acknowledge(id); return true; }
