@@ -1312,3 +1312,85 @@ test('a pending MPV session retains inherited binding after B details arrive but
   assert.equal(f.video.src,'/media/C.mp4');assert.equal(removes,0);assert.equal(f.calls.filter(call=>call==='load').length,1);
   bSource.resolve();await settlePlayback(f);assert.equal(f.video.src,'/media/C.mp4');assert.equal(f.c.activePlayback.item.series_id,'9003');
 });
+
+function installNativePrewarm(f,candidate,{recommendation=false,ready=true}={}) {
+  const calls=[];let available=true;
+  const pool=require('../core/cmd/hongguotv/ui/mpv-prewarm.js').create({
+    canPrepare:()=>available,isPrepared:()=>ready,
+    prepare:(...args)=>{calls.push(['prepare',...args]);return true;},cancel:ticket=>calls.push(['cancel',ticket]),
+    setTimeout:()=>1,clearTimeout(){}
+  });
+  Object.assign(f.c,{mpvPrewarm:pool,portraitBackdrop:null,engagement:null,
+    playbackCodecMode:()=>candidate.info.codec_mode||'default',playbackContentType:()=>candidate.info.content_type||'',
+    effectiveEpisodePrefetchMode:()=>candidate.info.prefetch_mode||'full'});
+  vm.runInContext(slice('clearMpvPrewarm','playbackEngineName'),f.c);
+  const info={...candidate.info,active:true,started:true,paused:false,ended:false,seeking:false,
+    duration:120,position:119,stable_seconds:20,speed:1};
+  pool.tick(info,recommendation?candidate:null,recommendation?null:candidate);
+  let removed=0;f.video.removeAttribute=function(name){removed++;delete this[name];};
+  return {calls,info,pool,unavailable(){available=false;},removed:()=>removed};
+}
+
+test('actual terminal timeupdate and ended continuation adopt the ready native Surface without stop or a blurred cover',async()=>{
+  const f=fixture({engine:'mpv',native:true,inPlace:false});f.gate.resolve();
+  const {prefetch}=await readyFullEpisode(f);readyPreview(f);
+  const old=f.c.activePlayback;
+  const candidate=prefetch.ready({...old,series_id:old.item.series_id,quality:'720P',mode:'range',prefetch_mode:'full'});
+  assert.ok(candidate);const warm=installNativePrewarm(f,candidate);
+  f.c.HongguoEpisodePrefetch=require('../core/cmd/hongguotv/ui/episode-prefetch.js');
+  f.c.recommendationPrefetchContext=()=>null;f.c.recommendationPrefetch=null;
+  vm.runInContext(slice('maybePrefetchNextEpisode','cancelFullEpisodePrefetchForPlayback'),f.c);
+  f.video.src='/media/old.mp4';f.video.ended=true;f.video.paused=true;warm.unavailable();
+  const before=warm.calls.length;
+  f.handlers.timeupdate();
+  assert.equal(warm.calls.length,before,'EOF eligibility cannot cancel the already decoded successor');
+  f.handlers.pause();
+  assert.equal(warm.calls.length,before,'terminal pause preserves native adoption');
+  f.handlers.ended();await settlePlayback(f,30);
+  assert.equal(f.c.activePlayback.episode,2);assert.equal(f.video.src,'/media/complete.mp4');
+  assert.equal(f.c.activePlayback.nativePrewarmedTransition,true);
+  assert.equal(f.c.activePlayback.episodeCoverAllowed,false);
+  assert.equal(f.hero.classList.contains('is-native-prewarmed-transition'),true);
+  assert.equal(f.hero.classList.contains('is-episode-cover'),false,'even an already decoded preview must stay hidden');
+  assert.equal(warm.removed(),0,'inPlace=false at EOF must never remove src and stop the prepared pool');
+  assert.equal(warm.calls.length,before,'actual cleanup and cache consume leave the native instance alive');
+  assert.equal(f.calls.filter(call=>call==='load').length,1,'only the adopted source is attached');
+  await f.c.libraryQueue;
+});
+
+test('actual recommendation navigation suppresses cover only for a native-ready exact target and retains its pool at EOF',async()=>{
+  for(const ready of [true,false]) {
+    const f=fixture({engine:'mpv',native:true,inPlace:false});
+    await prepareNextRecommendation(f,{entry:{last_played_at:1,episode:2,position:21,completed:false}});
+    const candidate=f.c.recommendationPrefetch.ready(f.c.recommendationPrefetchContext(1,1));assert.ok(candidate);
+    const warm=installNativePrewarm(f,candidate,{recommendation:true,ready});
+    f.video.src='/media/old.mp4';f.video.ended=true;f.video.paused=true;warm.unavailable();
+    const before=warm.calls.length;
+    f.c.playFeedItem(1);
+    assert.equal(f.c.playbackRequest.episodeCoverAllowed,!ready);
+    assert.equal(f.hero.classList.contains('is-native-prewarmed-transition'),ready);
+    await settlePlayback(f,30);
+    assert.equal(f.video.src,'/media/recommendation.mp4');
+    assert.equal(f.c.activePlayback.vid,'555');assert.equal(f.c.activePlayback.position,21);
+    assert.equal(f.c.activePlayback.nativePrewarmedTransition,ready);
+    assert.equal(f.c.activePlayback.episodeCoverAllowed,!ready);
+    assert.equal(warm.removed(),ready?0:1,'a prepare request alone cannot grant native pool retention');
+    assert.equal(warm.calls.length,before);
+    f.gate.resolve();await f.c.libraryQueue;
+  }
+});
+
+test('actual source revalidation restores ordinary cover policy if a warm navigation resolves a different URL',async()=>{
+  const f=fixture({engine:'mpv',native:true,inPlace:false});f.gate.resolve();
+  const {prefetch}=await readyFullEpisode(f);const old=f.c.activePlayback;
+  const candidate=prefetch.ready({...old,series_id:old.item.series_id,quality:'720P',mode:'range',prefetch_mode:'full'});
+  installNativePrewarm(f,{...candidate,data:{...candidate.data,path:'/media/stale.mp4'}});
+  f.video.src='/media/old.mp4';f.c.playFeedItem(0,2,0);
+  assert.equal(f.c.playbackRequest.episodeCoverAllowed,false,'identity initially matches the native-ready target');
+  await settlePlayback(f,30);
+  assert.equal(f.video.src,'/media/complete.mp4');
+  assert.equal(f.c.activePlayback.nativePrewarmedTransition,false);
+  assert.equal(f.c.activePlayback.episodeCoverAllowed,true);
+  assert.equal(f.hero.classList.contains('is-native-prewarmed-transition'),false);
+  await f.c.libraryQueue;
+});
