@@ -115,8 +115,7 @@ public class MainActivity extends Activity {
                 return super.onKeyPreIme(keyCode, event);
             }
         };
-        // The native Media3 layer is placed behind the WebView and remains
-        // hidden until the HTML video path explicitly requests a fallback.
+        // MPV surfaces sit behind the transparent page controls.
         webView.setBackgroundColor(Color.TRANSPARENT);
         webView.setFocusable(true);
         webView.setFocusableInTouchMode(true);
@@ -441,7 +440,10 @@ public class MainActivity extends Activity {
     private void grantWebViewFocus(boolean repairingSearchInput) {
         if (destroyed || webView == null) return;
         if (!repairingSearchInput && (inputEditingState.snapshot().isEditing() || isKeyboardVisible())) return;
-        webView.clearFocus();
+        // A projector menu only takes window focus. Cycling view focus on
+        // return can move Chromium focus onto the full-page container.
+        if (!repairingSearchInput && webView.hasFocus()) return;
+        if (repairingSearchInput) webView.clearFocus();
         webView.requestFocus(View.FOCUS_DOWN);
     }
 
@@ -459,6 +461,9 @@ public class MainActivity extends Activity {
         if (hasFocus && activityForeground && !inputEditingState.snapshot().isEditing() && !isKeyboardVisible()) {
             grantWebViewFocus(false);
             applyFullscreen();
+            if (pageReady && webView != null) {
+                webView.evaluateJavascript("window.HongguoTV && window.HongguoTV.restoreRemoteFocus()", null);
+            }
         }
     }
 

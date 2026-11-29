@@ -1065,6 +1065,8 @@ html.android-shell #playback-command-menu { display: none !important; }
    the HTML shell transparent only where the video is painted; sidebar and
    controls retain their normal surfaces. */
 html.native-playback, html.native-playback body { background: transparent; }
+/* This layout container can receive WebView focus after a system menu. */
+html.native-playback .main-surface:focus { outline: none; }
 html.native-playback .app-shell, html.native-playback .main-surface,
 html.native-playback .hero, html.native-playback .hero-media,
 html.native-playback .app-shell.is-cinema .hero,

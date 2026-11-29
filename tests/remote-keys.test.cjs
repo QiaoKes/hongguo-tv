@@ -40,6 +40,30 @@ function keyboard() {
   ` + remoteFocus + keyNames + keys, c);
   return c;
 }
+
+test('returning from the projector menu restores a control from structural DOM focus', () => {
+  const c=keyboard();
+  const restore=source.slice(source.indexOf('  function restoreRemoteFocus('),source.indexOf('  function revealSidebarFocus('));
+  vm.runInContext(restore,c);
+  vm.runInContext(`androidShell=true; document.activeElement={id:'main-surface'}; restoreRemoteFocus();`,c);
+  assert.deepEqual(Array.from(c.focused),['sidebar-recommend']);
+});
+
+test('system menu focus recovery preserves existing controls and editors', () => {
+  for (const active of ['current', "{tagName:'INPUT'}", "{tagName:'TEXTAREA'}", '{isContentEditable:true}']) {
+    const c=keyboard();
+    vm.runInContext(source.slice(source.indexOf('  function restoreRemoteFocus('),source.indexOf('  function revealSidebarFocus(')),c);
+    vm.runInContext(`androidShell=true; document.activeElement=${active}; restoreRemoteFocus();`,c);
+    assert.deepEqual(Array.from(c.focused),[],active);
+  }
+});
+
+test('system menu recovery leaves unavailable controls and browser focus alone', () => {
+  const c=keyboard();
+  vm.runInContext(source.slice(source.indexOf('  function restoreRemoteFocus('),source.indexOf('  function revealSidebarFocus(')),c);
+  vm.runInContext(`document.activeElement=document.body; restoreRemoteFocus(); androidShell=true; highlighted=null; restoreRemoteFocus();`,c);
+  assert.deepEqual(Array.from(c.focused),[]);
+});
 test('Android 6 DOM arrows without event.key enter the application focus router', () => {
   const c=keyboard();
   for (const keyCode of [37,38,39,40]) {
