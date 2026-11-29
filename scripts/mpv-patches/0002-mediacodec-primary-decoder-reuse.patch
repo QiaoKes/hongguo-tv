@@ -282,7 +282,7 @@
 +        return;
 +    cancel_open(mpctx);
 +    if (url[0])
-+        start_open(mpctx, url, 0, true);
++        start_open(mpctx, url, STREAM_ORIGIN_DIRECT, true);
 +}
 +
  void prefetch_next(struct MPContext *mpctx)
