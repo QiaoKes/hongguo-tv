@@ -50,14 +50,14 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *runtime, void *) {
     vm = runtime; return JNI_VERSION_1_6;
 }
 #define JNI_METHOD(name) Java_rocks_aston_hongguotv_MPVLib_##name
-extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(nativePrewarmSafe)(JNIEnv *, jclass) {
+extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(nativeDecoderReuseSupported)(JNIEnv *, jclass) {
     // Android loads JNI dependencies locally. Query the existing libmpv
     // handle, rather than relying on the process-global symbol namespace.
     void *library = dlopen("libmpv.so", RTLD_NOW | RTLD_NOLOAD);
     if (!library) return JNI_FALSE;
     using Capability = int (*)();
     auto capability = reinterpret_cast<Capability>(
-        dlsym(library, "mpv_hongguo_audiotrack_instance_safe"));
+        dlsym(library, "mpv_hongguo_mediacodec_reuse_safe"));
     const bool supported = capability && capability() == 1;
     dlclose(library);
     return supported ? JNI_TRUE : JNI_FALSE;

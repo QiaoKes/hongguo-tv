@@ -6068,6 +6068,10 @@
       speed: playbackPreferences.speed || 1
     });
     var nativePreparedTransition = !!nativePreparedHandoff;
+    // A healthy primary MPV Surface retains its last decoded frame during
+    // demux-only prefetch and decoder reuse. This is a transition capability,
+    // not evidence that the incoming video's first frame is ready.
+    var nativeRetainedTransition = nativePreparedTransition || retainMpvBinding;
     // EOF may make in-place replacement unavailable even though the pool's
     // next Surface is ready. Clearing src would stop and discard that pool.
     if (nativePreparedTransition) retainMpvBinding = true;
@@ -6114,7 +6118,7 @@
       // was captured; otherwise keep the episode cover/reset background.
       if (playbackEngineName() !== 'mpv' && !capturedLastFrame) keepRangeFrame = false;
     } else clearLastPlaybackFrame();
-    var keepEpisodeCover = !nativePreparedTransition && (playbackEngineName() === 'mpv' || !sameSeries || nativeAtSwitch || !capturedLastFrame ||
+    var keepEpisodeCover = !nativeRetainedTransition && (playbackEngineName() === 'mpv' || !sameSeries || nativeAtSwitch || !capturedLastFrame ||
       ((typeof webosShell === 'undefined' || !webosShell) && !nativeAtSwitch && capturedLastFrame));
     playbackRequest.episodeCoverAllowed = keepEpisodeCover;
     var generation = ++feedGeneration;
@@ -6127,7 +6131,7 @@
     hero.classList.toggle('is-episode-transition', sameDrama);
     hero.classList.toggle('is-range-transition', keepRangeFrame);
     hero.classList.toggle('is-native-mpv-episode-transition', mpvTransition);
-    hero.classList.toggle('is-native-prewarmed-transition', nativePreparedTransition);
+    hero.classList.toggle('is-native-prewarmed-transition', nativeRetainedTransition);
     hero.classList.toggle('is-native-media3-episode-transition', sameSeries && nativeAtSwitch && playbackEngineName() !== 'mpv');
     placeholder.classList.add('is-hidden');
     updateFeedCounter();

@@ -1,4 +1,36 @@
-# MPV 视频预热
+# MPV 媒体预取与主硬解器复用
+
+## 0.2.192：单路主硬解器
+
+Vidda C3 Pro 上的同源、同时间戳对照发现：第二个并发 MediaCodec 实例即使输出
+相同像素，最终投影画面也会发灰；停止旧实例、调整 Surface 显隐或优先级均未恢复。
+独立 Android MediaCodec 探针也能复现，因此无法通过修改 WebView 遮罩或 MPV 伽马修复。
+厂商内部显示资源分配的具体实现仍未完全确认。只保留主实例并 flush 的原生探针连续
+三次维持正常画面，flush 等待期间上一帧仍保留。该结果是接入依据，不等同于整包实测通过。
+
+现改为一个 MPV client、一个 Surface、一个主视频硬解器：
+
+- Go 的整文件／Range 缓存照常工作，推荐候选仍优先于下一集。
+- 新增 `prefetch-file URL` 命令复用 MPV 的异步 demux opener，提前打开并缓存候选媒体；
+  不创建视频解码器、音频输出或额外 Surface。空 URL 只取消后台预取。
+- 正常 `loadfile ... replace` 由原生 `open_demux_reentrant` 按精确 URL 接管预取，
+  不添加播放列表项，也不会让下一集在 JS 确认之前自行播放。
+- `vd-lavc-mediacodec-reuse=yes` 仅用于 `mediacodec_embed`。旧过滤器正常销毁时，
+  flush 健康的 AVCodecContext，交给同一 VO 管理。新流必须具有相同解码器、设备、
+  初始化 extradata、尺寸、位深、色彩参数与解码 AVOptions，才复用该 context；
+  任一项不兼容时先释放旧硬解器，再创建新硬解器。错误恢复路径不缓存失败实例。
+- 缓存最多一个解码器，VO 销毁时释放；显式 stop 取消 force-window，退出不保留硬解资源。
+- JNI 通过库导出能力标记启用新命令和选项。未带补丁的 ABI 不调用扩展 API。
+- 预取不宣称已显示第一帧：`isPrepared` 返回 false。健康主 Surface 通过原有原地换流
+  能力保留上一帧，免于重新显示模糊封面；新会话仍须通过来源边界、restart 和硬解输出检查。
+
+未调整 HDR、色彩范围、gamma、投影仪画面设置或视频尺寸，直通硬解输出保持不变。
+补丁见 `scripts/mpv-patches/0002-mediacodec-primary-decoder-reuse.patch`。
+C 兼容性测试使用真实 libavcodec context 验证尺寸／SPS／色彩／位深／选项变化均拒绝复用。
+
+## 历史方案及验证记录
+
+以下为旧双实例方案的研究与版本记录，已由上述单实例实现取代。
 
 ## GitHub 实现核查
 

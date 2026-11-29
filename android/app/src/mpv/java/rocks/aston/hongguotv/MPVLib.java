@@ -39,11 +39,11 @@ final class MPVLib {
     private long pointer;
     private boolean initialized;
 
-    static boolean prewarmSafe() {
-        try { return nativePrewarmSafe(); }
+    static boolean decoderReuseSupported() {
+        try { return nativeDecoderReuseSupported(); }
         catch (LinkageError unavailable) { return false; }
     }
-    private static native boolean nativePrewarmSafe();
+    private static native boolean nativeDecoderReuseSupported();
 
     static MPVLib create(Context ignored) { return new MPVLib(); }
     private MPVLib() {

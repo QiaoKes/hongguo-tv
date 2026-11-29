@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build/cache the C3 arm64 AudioTrack fix from the supplied pinned LGPL sources."""
+"""Build/cache the C3 arm64 MPV fixes from the supplied pinned LGPL sources."""
 import argparse
 import hashlib
 import json
@@ -13,7 +13,7 @@ from rebuild_mpv_libraries import rebuild
 
 NDK_VERSION = '25.2.9519653'
 MARKER = 'mpv_hongguo_audiotrack_instance_safe'
-REQUIRED_EXPORTS = (MARKER, 'mpv_lavc_set_java_vm')
+REQUIRED_EXPORTS = (MARKER, 'mpv_lavc_set_java_vm', 'mpv_hongguo_mediacodec_reuse_safe')
 
 def build_key():
     paths = [ROOT/'scripts/mpv_sources.json', ROOT/'scripts/build_patched_mpv.py',
@@ -78,6 +78,7 @@ def build(cache, output, work):
     shutil.copyfile(built, destination)
     subprocess.run([str(tools/'llvm-strip'), '--strip-unneeded', str(destination)], check=True)
     manifest = {'abi': 'arm64-v8a', 'build_key': build_key(), 'safety_marker': MARKER,
+                'decoder_reuse_marker': 'mpv_hongguo_mediacodec_reuse_safe',
                 'sha256': hashlib.sha256(destination.read_bytes()).hexdigest(),
                 'mpv_commit': pins['mpv']['commit'], 'ndk': NDK_VERSION,
                 'upstream_fix': '46fe3cded03a0505ad92830a5de7a98f1c5a592d',

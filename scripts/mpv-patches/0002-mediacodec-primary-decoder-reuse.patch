@@ -1,0 +1,315 @@
+--- a/video/hwdec.h
++++ b/video/hwdec.h
+@@ -27,6 +27,10 @@
+     // The libavutil hwconfig to be used when querying constraints for the
+     // conversion filter. Can be NULL if no special config is required.
+     void *conversion_config;
++
++    // Optional decoder-thread cache. VO teardown follows decoder teardown.
++    void *decoder_cache;
++    void (*free_decoder_cache)(void *cache);
+ };
+ 
+ // Used to communicate hardware decoder device handles from VO to video decoder.
+--- a/video/decode/vd_lavc.c
++++ b/video/decode/vd_lavc.c
+@@ -44,6 +44,7 @@
+ #include "filters/f_decoder_wrapper.h"
+ #include "filters/filter_internal.h"
+ #include "video/hwdec.h"
++#include "mediacodec_reuse.h"
+ #include "video/img_format.h"
+ #include "video/mp_image.h"
+ #include "video/mp_image_pool.h"
+@@ -70,6 +71,7 @@
+ #define OPT_BASE_STRUCT struct vd_lavc_params
+ 
+ struct vd_lavc_params {
++    bool mediacodec_reuse;
+     bool fast;
+     int film_grain;
+     bool show_all;
+@@ -104,6 +106,7 @@
+ 
+ const struct m_sub_options vd_lavc_conf = {
+     .opts = (const m_option_t[]){
++        {"vd-lavc-mediacodec-reuse", OPT_BOOL(mediacodec_reuse)},
+         {"vd-lavc-fast", OPT_BOOL(fast)},
+         {"vd-lavc-film-grain", OPT_CHOICE(film_grain,
+             {"auto", -1}, {"cpu", 0}, {"gpu", 1})},
+@@ -173,6 +176,7 @@
+     struct vd_lavc_params *opts;
+     struct mp_codec_params *codec;
+     AVCodecContext *avctx;
++    struct mp_mediacodec_key *reuse_key;
+     AVFrame *pic;
+     AVPacket *avpkt;
+     bool use_hwdec;
+@@ -669,6 +673,22 @@
+     }
+ }
+ 
++// Only this VO owns the primary direct-to-Surface decoder. Never share a
++// context between clients, devices, Surfaces, software or copying decoders.
++static struct mp_mediacodec_cache *mediacodec_cache(vd_ffmpeg_ctx *ctx)
++{
++    if (!ctx->opts->mediacodec_reuse || !ctx->use_hwdec || ctx->hwdec.copying ||
++        ctx->hwdec.pix_fmt != AV_PIX_FMT_MEDIACODEC || !ctx->hwdec_devs ||
++        !ctx->hwdec_dev)
++        return NULL;
++    struct mp_hwdec_ctx *hw = hwdec_devices_get_by_imgfmt(ctx->hwdec_devs,
++                                                        IMGFMT_MEDIACODEC);
++    if (!hw || !hw->driver_name || strcmp(hw->driver_name, "mediacodec_embed") ||
++        !hw->av_device_ref || hw->av_device_ref->data != ctx->hwdec_dev->data)
++        return NULL;
++    return hw->decoder_cache;
++}
++
+ static void init_avctx(struct mp_filter *vd)
+ {
+     vd_ffmpeg_ctx *ctx = vd->priv;
+@@ -820,8 +840,27 @@
+         goto error;
+     }
+ 
+-    /* open it */
+-    if (avcodec_open2(avctx, lavc_codec, NULL) < 0)
++    struct mp_mediacodec_cache *cache = mediacodec_cache(ctx);
++    if (cache) {
++        ctx->reuse_key = mp_mediacodec_key_new(avctx);
++        if (cache->decoder && cache->decoder->codec == lavc_codec &&
++            mp_mediacodec_key_equal(cache->key, ctx->reuse_key))
++        {
++            avcodec_free_context(&ctx->avctx);
++            avctx = ctx->avctx = cache->decoder;
++            cache->decoder = NULL;
++            // The old filter is gone. No callback may retain its address.
++            avctx->opaque = vd;
++            avctx->pkt_timebase = ctx->codec_timebase;
++            avctx->skip_frame = ctx->skip_frame;
++            MP_VERBOSE(vd, "Reusing primary MediaCodec decoder after flush.\n");
++        }
++        // A differing SPS/PPS, dimensions, color description or AVOption
++        // must release the old decoder before opening the replacement.
++        mp_mediacodec_cache_clear(cache);
++    }
++
++    if (!avcodec_is_open(avctx) && avcodec_open2(avctx, lavc_codec, NULL) < 0)
+         goto error;
+ 
+     // Sometimes, the first packet contains information required for correct
+@@ -882,6 +921,7 @@
+     av_buffer_unref(&ctx->cached_hw_frames_ctx);
+ 
+     avcodec_free_context(&ctx->avctx);
++    mp_mediacodec_key_free(&ctx->reuse_key);
+ 
+     av_buffer_unref(&ctx->hwdec_dev);
+ 
+@@ -1383,6 +1423,22 @@
+ {
+     vd_ffmpeg_ctx *ctx = vd->priv;
+ 
++    struct mp_mediacodec_cache *cache = mediacodec_cache(ctx);
++    if (cache && ctx->reuse_key && ctx->avctx && avcodec_is_open(ctx->avctx) &&
++        !ctx->hwdec_failed && !ctx->hwdec_request_reinit && !ctx->hw_probing &&
++        !ctx->hwdec_fail_count && !ctx->force_eof)
++    {
++        // Reuse only at a normal filter lifetime boundary. Error recovery
++        // and VDCTRL_REINIT still destroy their contexts in uninit_avctx().
++        flush_all(vd);
++        av_frame_unref(ctx->pic);
++        mp_mediacodec_cache_clear(cache);
++        cache->decoder = ctx->avctx;
++        cache->key = ctx->reuse_key;
++        cache->decoder->opaque = NULL;
++        ctx->avctx = NULL;
++        ctx->reuse_key = NULL;
++    }
+     uninit_avctx(vd);
+ 
+     pthread_mutex_destroy(&ctx->dr_lock);
+--- a/video/out/vo_mediacodec_embed.c
++++ b/video/out/vo_mediacodec_embed.c
+@@ -23,6 +23,13 @@
+ #include "vo.h"
+ #include "video/mp_image.h"
+ #include "video/hwdec.h"
++#include "video/decode/mediacodec_reuse.h"
++
++__attribute__((visibility("default")))
++int mpv_hongguo_mediacodec_reuse_safe(void)
++{
++    return 1;
++}
+ 
+ struct priv {
+     struct mp_image *next_image;
+@@ -54,9 +61,12 @@
+         .driver_name = "mediacodec_embed",
+         .av_device_ref = create_mediacodec_device_ref(vo),
+         .hw_imgfmt = IMGFMT_MEDIACODEC,
++        .decoder_cache = av_mallocz(sizeof(struct mp_mediacodec_cache)),
++        .free_decoder_cache = mp_mediacodec_cache_free,
+     };
+ 
+     if (!p->hwctx.av_device_ref) {
++        p->hwctx.free_decoder_cache(p->hwctx.decoder_cache);
+         MP_VERBOSE(vo, "Failed to create hwdevice_ctx\n");
+         return -1;
+     }
+@@ -109,6 +119,7 @@
+     mp_image_unrefp(&p->next_image);
+ 
+     hwdec_devices_remove(vo->hwdec_devs, &p->hwctx);
++    p->hwctx.free_decoder_cache(p->hwctx.decoder_cache);
+     av_buffer_unref(&p->hwctx.av_device_ref);
+ }
+ 
+--- /dev/null
++++ b/video/decode/mediacodec_reuse.h
+@@ -0,0 +1,86 @@
++/* LGPL-2.1-or-later. Single-consumer MediaCodec reuse, owned by the VO.
++ * Only the decoder thread accesses the cache. The VO is destroyed after its
++ * decoder chain has joined; it frees the final cached context before Surface.
++ */
++#ifndef MP_MEDIACODEC_REUSE_H
++#define MP_MEDIACODEC_REUSE_H
++#include <stdbool.h>
++#include <string.h>
++#include <libavcodec/avcodec.h>
++#include <libavutil/opt.h>
++
++struct mp_mediacodec_key {
++    AVCodecParameters *params;
++    char *options, *private_options;
++};
++
++struct mp_mediacodec_cache {
++    AVCodecContext *decoder;
++    struct mp_mediacodec_key *key;
++};
++
++static inline void mp_mediacodec_key_free(struct mp_mediacodec_key **key)
++{
++    if (!*key)
++        return;
++    avcodec_parameters_free(&(*key)->params);
++    av_free((*key)->options);
++    av_free((*key)->private_options);
++    av_freep(key);
++}
++
++static inline struct mp_mediacodec_key *mp_mediacodec_key_new(AVCodecContext *avctx)
++{
++    // In-band-only headers cannot establish safe cross-file compatibility.
++    if (avctx->extradata_size <= 0 || avctx->width <= 0 || avctx->height <= 0)
++        return NULL;
++    struct mp_mediacodec_key *key = av_mallocz(sizeof(*key));
++    if (!key)
++        return NULL;
++    key->params = avcodec_parameters_alloc();
++    int flags = AV_OPT_FLAG_VIDEO_PARAM | AV_OPT_FLAG_DECODING_PARAM;
++    if (!key->params || avcodec_parameters_from_context(key->params, avctx) < 0 ||
++        av_opt_serialize(avctx, flags, 0, &key->options, '=', ';') < 0 ||
++        (avctx->priv_data && av_opt_serialize(avctx->priv_data, flags, 0,
++                            &key->private_options, '=', ';') < 0))
++    {
++        mp_mediacodec_key_free(&key);
++    }
++    return key;
++}
++
++static inline bool mp_mediacodec_key_equal(const struct mp_mediacodec_key *a,
++                                           const struct mp_mediacodec_key *b)
++{
++    if (!a || !b || strcmp(a->options, b->options) ||
++        !!a->private_options != !!b->private_options ||
++        (a->private_options && strcmp(a->private_options, b->private_options)))
++        return false;
++    const AVCodecParameters *x = a->params, *y = b->params;
++#define SAME(field) (x->field == y->field)
++    return SAME(codec_type) && SAME(codec_id) && SAME(codec_tag) && SAME(format) &&
++        SAME(bits_per_coded_sample) && SAME(bits_per_raw_sample) &&
++        SAME(profile) && SAME(level) && SAME(width) && SAME(height) &&
++        SAME(sample_aspect_ratio.num) && SAME(sample_aspect_ratio.den) &&
++        SAME(field_order) && SAME(color_range) && SAME(color_primaries) &&
++        SAME(color_trc) && SAME(color_space) && SAME(chroma_location) &&
++        SAME(video_delay) && SAME(extradata_size) &&
++        !memcmp(x->extradata, y->extradata, x->extradata_size);
++#undef SAME
++}
++
++static inline void mp_mediacodec_cache_clear(struct mp_mediacodec_cache *cache)
++{
++    avcodec_free_context(&cache->decoder);
++    mp_mediacodec_key_free(&cache->key);
++}
++
++static inline void mp_mediacodec_cache_free(void *opaque)
++{
++    struct mp_mediacodec_cache *cache = opaque;
++    if (cache) {
++        mp_mediacodec_cache_clear(cache);
++        av_free(cache);
++    }
++}
++#endif
+--- a/player/core.h
++++ b/player/core.h
+@@ -532,6 +532,7 @@
+ struct track *select_default_track(struct MPContext *mpctx, int order,
+                                    enum stream_type type);
+ void prefetch_next(struct MPContext *mpctx);
++void prefetch_file(struct MPContext *mpctx, char *url);
+ void update_lavfi_complex(struct MPContext *mpctx);
+ 
+ // main.c
+--- a/player/loadfile.c
++++ b/player/loadfile.c
+@@ -1293,6 +1293,20 @@
+     cancel_open(mpctx); // cleanup
+ }
+ 
++// App-directed demux-only prefetch. It never initializes tracks, a decoder,
++// audio output or a Surface. open_demux_reentrant adopts an exact URL match.
++void prefetch_file(struct MPContext *mpctx, char *url)
++{
++    if (!mpctx->playback_initialized || !mpctx->opts->demuxer_thread ||
++        (mpctx->open_active && !mpctx->open_for_prefetch))
++        return;
++    if (mpctx->open_active && url[0] && !strcmp(mpctx->open_url, url))
++        return;
++    cancel_open(mpctx);
++    if (url[0])
++        start_open(mpctx, url, 0, true);
++}
++
+ void prefetch_next(struct MPContext *mpctx)
+ {
+     if (!mpctx->opts->prefetch_open)
+--- a/player/command.c
++++ b/player/command.c
+@@ -5486,6 +5486,12 @@
+         .format = MPV_FORMAT_STRING,
+         .u.string = mp_get_user_path(NULL, mpctx->global, cmd->args[0].v.s)
+     };
++}
++
++static void cmd_prefetch_file(void *p)
++{
++    struct mp_cmd_ctx *cmd = p;
++    prefetch_file(cmd->mpctx, cmd->args[0].v.s);
+ }
+ 
+ static void cmd_loadfile(void *p)
+@@ -6606,6 +6612,9 @@
+                 OPTDEF_INT(2)},
+         },
+     },
++    { "prefetch-file", cmd_prefetch_file,
++        { {"url", OPT_STRING(v.s)} },
++    },
+     { "loadfile", cmd_loadfile,
+         {
+             {"url", OPT_STRING(v.s)},

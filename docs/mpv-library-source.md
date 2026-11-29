@@ -4,7 +4,7 @@
 `scripts/mpv_sources.json` 固定各依赖的提交和 SHA256，`BINARY-PINS.json` 固定
 发行库的下载地址及 SHA256。不是 full/encoders-gpl 构建，不包含其辅助库。
 从 0.2.189 起，arm64 在相同固定源码上应用 `scripts/mpv-patches/` 的
-AudioTrack 多实例安全补丁；`BINARY-PINS.json` 的 `patched_arm64` 记录实际库
+AudioTrack 多实例安全补丁；从 0.2.192 起还包含主 MediaCodec 复用与 demux 预取补丁；`BINARY-PINS.json` 的 `patched_arm64` 记录实际库
 SHA256、上游修复和构建输入，其他 ABI 仍使用原发行库。
 mpv 使用 `-Dgpl=false`，FFmpeg 使用 `--disable-gpl --disable-nonfree
 --enable-version3`；FFmpeg 及与它组合的库适用 LGPLv3 要求。完整版权和许可在

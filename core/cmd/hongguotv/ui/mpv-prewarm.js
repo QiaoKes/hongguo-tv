@@ -1,6 +1,6 @@
 (function (root) {
   'use strict';
-  // File caches remain independent. Only one target owns a warm decoder.
+  // File caches remain independent. Native staging never needs a second decoder.
   function create(options) {
     var current = null, sequence = 0, timer = null;
     var now = options.now || Date.now;

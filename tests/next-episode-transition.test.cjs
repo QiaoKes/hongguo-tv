@@ -98,7 +98,7 @@ function readyPreview(f) {
 }
 
 test('a fully prefetched target and decoded preview share one pre-source paint boundary without releasing the cover or audio',async()=>{
-  for(const [engine,native,inPlace] of [['range',false,true],['mpv',true,true],['mpv',true,false]])for(const automatic of [false,true]) {
+  for(const [engine,native,inPlace] of [['range',false,true],['mpv',true,false]])for(const automatic of [false,true]) {
     const f=fixture({engine,native,inPlace});f.gate.resolve();await readyFullEpisode(f);readyPreview(f);
     f.video.src='/media/old.mp4';
     const old=f.c.activePlayback;old.completed=automatic;
@@ -154,7 +154,7 @@ test('missing or late previews, incomplete downloads and webOS retain the separa
 
 test('a changed preview or invalid full-file handoff cannot reuse the earlier cover paint',async()=>{
   for(const kind of ['removed','replaced','owner','generation','detail','cache','range','late-file']) {
-    const detail=deferred(),f=fixture({engine:'mpv',native:true,detailGate:detail});
+    const detail=deferred(),f=fixture({engine:'mpv',native:true,inPlace:false,detailGate:detail});
     f.gate.resolve();await readyFullEpisode(f);readyPreview(f);
     if(kind==='cache')f.c.waitForPlaybackPrefetch=()=>Promise.resolve(null);
     if(kind==='range')f.c.waitForPlaybackPrefetch=()=>Promise.resolve({path:'/media/range',mode:'range'});
@@ -1393,4 +1393,26 @@ test('actual source revalidation restores ordinary cover policy if a warm naviga
   assert.equal(f.c.activePlayback.episodeCoverAllowed,true);
   assert.equal(f.hero.classList.contains('is-native-prewarmed-transition'),false);
   await f.c.libraryQueue;
+});
+
+test('one healthy primary MPV binding retains the old frame without claiming the next frame is ready',async()=>{
+  for(const automatic of [false,true]) {
+    const f=fixture({engine:'mpv',native:true,inPlace:true});f.gate.resolve();
+    await readyFullEpisode(f);readyPreview(f);
+    f.video.src='/media/old.mp4';
+    const old=f.c.activePlayback;old.completed=automatic;
+    f.c.playFeedItem(0,2,0,automatic?old:null);
+    assert.equal(f.c.playbackRequest.retain_mpv_binding,true);
+    assert.equal(f.c.playbackRequest.episodeCoverAllowed,false);
+    assert.equal(f.hero.classList.contains('is-episode-cover'),false);
+    assert.equal(f.hero.classList.contains('is-native-prewarmed-transition'),true);
+    await settlePlayback(f,30);
+    assert.equal(f.video.src,'/media/complete.mp4');
+    assert.equal(f.c.activePlayback.nativePrewarmedTransition,false,'demux data is not a decoded successor');
+    assert.equal(f.c.activePlayback.presentation.rendered,false,'new frame still passes its own presentation gate');
+    assert.equal(f.c.activePlayback.episodeCoverAllowed,false);
+    assert.equal(f.hero.classList.contains('is-preparing-video'),true);
+    assert.equal(f.video.muted,true,'old-frame retention cannot release incoming audio early');
+    await f.c.libraryQueue;
+  }
 });

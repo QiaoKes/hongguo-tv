@@ -27,7 +27,6 @@ public final class MpvPlayerBridge implements SurfaceHolder.Callback {
         void progress(String id, long position, long duration);
     }
     private final EventSink eventSink;
-    private boolean poolPreparation;
     private boolean poolVisible = true;
     private final PortraitBackdropCapture portraitBackdrop;
     private final FrameLayout holder;
@@ -193,7 +192,6 @@ public final class MpvPlayerBridge implements SurfaceHolder.Callback {
             String source = data.optString("source");
             onMain(() -> {
                 if (destroyed) return;
-                poolPreparation = false;
                 requestPlay(id, source, data);
             });
         } catch (Exception ignored) {
@@ -358,6 +356,8 @@ public final class MpvPlayerBridge implements SurfaceHolder.Callback {
             if (output.hardwareOnly) {
                 option(active, "hwdec-codecs", "all");
                 option(active, "vd-lavc-software-fallback", "no");
+                if (MPVLib.decoderReuseSupported())
+                    option(active, "vd-lavc-mediacodec-reuse", "yes");
             } else {
                 option(active, "gpu-context", "android"); option(active, "opengl-es", "yes");
                 option(active, "scale", "bilinear"); option(active, "dscale", "bilinear");
@@ -635,7 +635,7 @@ public final class MpvPlayerBridge implements SurfaceHolder.Callback {
             // The shared adapter's frame event means presentation-ready here.
             // libmpv has no physical first-frame callback; report that honestly.
             event(target, "frame", detail);
-            if (!poolPreparation) { armGreenFrameProbe(target); armStartupProgress(target); }
+            armGreenFrameProbe(target); armStartupProgress(target);
         }
         refreshInPlaceReplaceAvailability();
         if (!background) event(target, target.wantsPlay ? "playing" : "paused", null);
@@ -855,7 +855,7 @@ public final class MpvPlayerBridge implements SurfaceHolder.Callback {
                 if (target.outputReady) {
                     maybeApplyPortraitAspect(target);
                     reportProgress(target);
-                    if (!poolPreparation) checkDecodeStall(target);
+                    checkDecodeStall(target);
                 }
                 else updateDiagnostic(target, null);
             });
@@ -1124,7 +1124,6 @@ public final class MpvPlayerBridge implements SurfaceHolder.Callback {
     }
     @Override public void surfaceDestroyed(SurfaceHolder surfaceHolder) {
         greenFrameProbe.cancel();
-        if (poolPreparation) send(session == null ? "" : session.id, "preparation_surface_lost", null);
         surfaceReady = false;
         surfaceEpoch++;
         Session s = session;
@@ -1216,6 +1215,8 @@ public final class MpvPlayerBridge implements SurfaceHolder.Callback {
         handler.postDelayed(stopTimeout, 3000);
         try {
             player.setPropertyBoolean("pause", true);
+            // Leaving playback must release the VO-owned cached decoder too.
+            player.setPropertyString("force-window", "no");
             player.commandAsync(new String[]{"stop"}, requestId);
         } catch (RuntimeException failure) { finishStopBoundary(false); }
     }
@@ -1265,8 +1266,8 @@ public final class MpvPlayerBridge implements SurfaceHolder.Callback {
         inPlaceReplaceAvailable = target != null && !destroyed && !background
             && mayReplaceInPlace(target, MpvDecodeMode.stored(decoderMode()));
     }
-    // Pool methods run on the main thread, like all libmpv calls. A prepared
-    // session retains its decoder and Surface; promotion does not reload/seek.
+    // Host methods run on the main thread, like all libmpv calls. Media
+    // prefetch never creates a second decoder or changes playback intent.
     void poolVisible(boolean visible) {
         poolVisible = visible;
         applyPoolVisibility();
@@ -1285,7 +1286,7 @@ public final class MpvPlayerBridge implements SurfaceHolder.Callback {
         }
     }
     boolean poolHardwareEligible() {
-        return MPVLib.prewarmSafe()
+        return MPVLib.decoderReuseSupported()
             && videoOutput(MpvDecodeMode.stored(decoderMode()), false) == MpvVideoOutput.MEDIA_CODEC_SURFACE;
     }
     boolean poolCanPrepare() {
@@ -1294,21 +1295,17 @@ public final class MpvPlayerBridge implements SurfaceHolder.Callback {
             && target.outputReady && target.output.videoOutput == MpvVideoOutput.MEDIA_CODEC_SURFACE
             && "mediacodec".equals(target.output.hwdec);
     }
-    void poolPrepare(String id, JSONObject data) {
-        if (!poolHardwareEligible() || destroyed || background) return;
-        poolPreparation = true;
-        muted = true; volume = 0;
-        requestPlay(id, data.optString("source"), data);
+    boolean poolPrefetch(String source) {
+        if (!poolCanPrepare() || !MediaUrlPolicy.valid(source)) return false;
+        try {
+            player.command(new String[]{"prefetch-file", source});
+            return true;
+        } catch (LinkageError | RuntimeException ignored) { return false; }
     }
-    boolean poolReady() {
-        Session target = session;
-        return poolPreparation && !background && current(target) && target.outputReady
-            && !target.completedEof && !target.output.endFileSeen && target.errorKind.isEmpty()
-            && !target.wantsPlay && !target.inPlaceReplacement && !stopFence.isActive()
-            && target.output.ready(surfaceAvailable()) && target.surfaceEpoch == surfaceEpoch
-            && target.player != null && videoOutput(target).hardwareOnly
-            && "mediacodec".equals(property(target.player, "hwdec-current"))
-            && !Boolean.TRUE.equals(target.player.getPropertyBoolean("eof-reached"));
+    void poolCancelPrefetch() {
+        if (player == null || stopFence.isActive() || !MPVLib.decoderReuseSupported()) return;
+        try { player.command(new String[]{"prefetch-file", ""}); }
+        catch (LinkageError | RuntimeException ignored) { }
     }
     void poolDeactivate() {
         Session target = session;
@@ -1323,34 +1320,6 @@ public final class MpvPlayerBridge implements SurfaceHolder.Callback {
             }
         });
     }
-    boolean poolPromote(String id, JSONObject data, double newVolume, boolean newMuted) {
-        if (!poolReady()) return false;
-        Session target = session;
-        target.presentationEpoch++;
-        target.id = id;
-        String diagnosticId = data.optString("diagnostic_id", "");
-        target.diagnosticId = diagnosticId.matches("[A-Za-z0-9_-]{1,120}") ? diagnosticId : "";
-        target.wantsPlay = !data.optBoolean("paused", false);
-        double rate = data.optDouble("speed", speed);
-        if (finite(rate) && rate > 0 && rate <= 4) speed = rate;
-        volume = newVolume; muted = newMuted; poolPreparation = false;
-        try {
-            target.player.setPropertyDouble("speed", speed);
-            target.player.setPropertyDouble("volume", volume * 100);
-            target.player.setPropertyBoolean("mute", muted);
-            JSONObject detail = new JSONObject().put("width", target.output.width)
-                .put("height", target.output.height).put("core_idle", target.output.coreIdle);
-            event(target, "frame", detail);
-            send(target.id, "outputstate", new JSONObject().put("core_idle", target.output.coreIdle));
-            reportProgress(target);
-            event(target, target.wantsPlay ? "playing" : "paused", null);
-            applyPlayState(target);
-            armGreenFrameProbe(target); armStartupProgress(target);
-            refreshInPlaceReplaceAvailability();
-            return true;
-        } catch (Exception failure) { fail(target, "prewarm_promotion"); return false; }
-    }
-
     void poolStopThenDestroy() {
         poolDeactivate();
         requestStop(null, null, null);
