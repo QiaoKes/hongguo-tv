@@ -3,6 +3,7 @@ import importlib.util
 import json
 from pathlib import Path
 import sys
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -10,6 +11,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT/'scripts'))
 import build_patched_mpv as builder
+from rebuild_mpv_libraries import apply_source_patch
 
 
 class PatchedMpvCacheTests(unittest.TestCase):
@@ -22,7 +24,8 @@ class PatchedMpvCacheTests(unittest.TestCase):
         data = bytearray(64)
         data[:6] = b'\x7fELF\x02\x01'
         data[18:20] = (183).to_bytes(2, 'little')
-        data.extend(builder.MARKER.encode())
+        for symbol in builder.REQUIRED_EXPORTS:
+            data.extend(symbol.encode()+b'\0')
         self.library.write_bytes(data)
         self.manifest = {'build_key': builder.build_key(),
                          'sha256': hashlib.sha256(data).hexdigest()}
@@ -53,10 +56,37 @@ class PatchedMpvCacheTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 builder.verify_cached(self.root)
 
+    def test_missing_java_vm_registration_is_rejected(self):
+        data = self.library.read_bytes().replace(b'mpv_lavc_set_java_vm', b'not_exported')
+        self.library.write_bytes(data)
+        self.manifest['sha256'] = hashlib.sha256(data).hexdigest()
+        self.write_manifest()
+        with self.assertRaises(ValueError):
+            builder.verify_cached(self.root)
+
     def test_native_build_is_not_run_locally(self):
         with patch.dict('os.environ', {}, clear=True):
             with self.assertRaisesRegex(RuntimeError, 'only in GitHub Actions'):
                 builder.build(self.root, self.root, self.root/'work')
+
+
+class SourcePatchTests(unittest.TestCase):
+    def test_upstream_patch_is_applied_inside_app_git_checkout(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            subprocess.run(['git', 'init', '-q', str(root)], check=True)
+            source = root/'tmp/build/deps/mpv'
+            (source/'player').mkdir(parents=True)
+            target = source/'player/client.c'
+            target.write_text('int original(void) { return 0; }\n')
+            patch = root/'export.patch'
+            patch.write_text('diff --git a/player/client.c b/player/client.c\n'
+                             '--- a/player/client.c\n+++ b/player/client.c\n'
+                             '@@ -1 +1 @@\n'
+                             '-int original(void) { return 0; }\n'
+                             '+int mpv_lavc_set_java_vm(void *vm) { return 0; }\n')
+            apply_source_patch(source, patch)
+            self.assertIn('mpv_lavc_set_java_vm', target.read_text())
 
 
 if __name__ == '__main__':

@@ -13,6 +13,7 @@ from rebuild_mpv_libraries import rebuild
 
 NDK_VERSION = '25.2.9519653'
 MARKER = 'mpv_hongguo_audiotrack_instance_safe'
+REQUIRED_EXPORTS = (MARKER, 'mpv_lavc_set_java_vm')
 
 def build_key():
     paths = [ROOT/'scripts/mpv_sources.json', ROOT/'scripts/build_patched_mpv.py',
@@ -31,8 +32,9 @@ def verify_cached(directory):
     if (manifest.get('build_key') != build_key() or
         manifest.get('sha256') != hashlib.sha256(data).hexdigest() or
         len(data) < 20 or data[:6] != b'\x7fELF\x02\x01' or
-        int.from_bytes(data[18:20], 'little') != 183 or MARKER.encode() not in data):
-        raise ValueError('Patched MPV cache identity, architecture or safety marker differs')
+        int.from_bytes(data[18:20], 'little') != 183 or
+        any(symbol.encode() not in data for symbol in REQUIRED_EXPORTS)):
+        raise ValueError('Patched MPV cache identity, architecture or required symbols differ')
     return library
 
 def build(cache, output, work):
@@ -67,8 +69,10 @@ def build(cache, output, work):
     built = scripts/'prefix/arm64-v8a/lib/libmpv.so'
     tools = ndk/'toolchains/llvm/prebuilt/linux-x86_64/bin'
     symbols = subprocess.check_output([str(tools/'llvm-nm'), '-D', '--defined-only', str(built)], text=True)
-    if not any(line.split()[-1:] == [MARKER] for line in symbols.splitlines()):
-        raise RuntimeError('AudioTrack multi-instance safety marker is not exported')
+    exported = {line.split()[-1] for line in symbols.splitlines() if line.split()}
+    missing = set(REQUIRED_EXPORTS)-exported
+    if missing:
+        raise RuntimeError('Required MPV symbols are not exported: '+', '.join(sorted(missing)))
     destination = output/'arm64-v8a/libmpv.so'
     destination.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(built, destination)

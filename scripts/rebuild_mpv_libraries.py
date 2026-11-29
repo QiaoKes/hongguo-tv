@@ -1,10 +1,23 @@
 #!/usr/bin/env python3
 """Unpack supplied sources and apply default-flavor patches without network clones."""
 import argparse
+import os
 from pathlib import Path
 import shutil
 import subprocess
 import tarfile
+
+def apply_source_patch(source, patch):
+    # Sources are unpacked below the app's checkout, without their own .git.
+    # Otherwise git discovers the app repository and silently skips upstream
+    # diff --git paths which are outside that repository-relative subdirectory.
+    env = dict(os.environ, GIT_CEILING_DIRECTORIES=str(source.resolve().parent))
+    for name in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR'):
+        env.pop(name, None)
+    command = ['git', 'apply', str(patch.resolve())]
+    subprocess.run(command+['--check'], cwd=source, env=env, check=True)
+    subprocess.run(command, cwd=source, env=env, check=True)
+    subprocess.run(command+['--reverse', '--check'], cwd=source, env=env, check=True)
 
 def extract(archive, destination):
     destination.mkdir(parents=True, exist_ok=False)
@@ -32,9 +45,9 @@ def rebuild(kit, out):
     for folder in sorted((scripts/'patches').iterdir()):
         if folder.name not in ('ffmpeg','mpv'): continue
         for patch in sorted(folder.glob('*.patch')):
-            subprocess.run(['git','apply',str(patch.resolve())],cwd=deps/folder.name,check=True)
+            apply_source_patch(deps/folder.name, patch)
     for patch in sorted((kit/'scripts/mpv-patches').glob('*.patch')):
-        subprocess.run(['git','apply',str(patch.resolve())],cwd=deps/'mpv',check=True)
+        apply_source_patch(deps/'mpv', patch)
     shutil.copyfile(scripts/'flavors/default.sh', scripts/'scripts/ffmpeg.sh')
     print('Prepared exact sources/default patches. See docs/mpv-library-source.md for toolchain and build commands.')
 
