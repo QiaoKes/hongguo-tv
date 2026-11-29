@@ -8587,7 +8587,7 @@
 
   function activatePage(item, restoring) {
     cancelSearchSuggestionActivation();
-    if (item.dataset.page === 'apps' && (typeof recommendedApps === 'undefined' || !recommendedApps || !recommendedApps.supported)) return;
+    if (item.dataset.page === 'apps' || item.dataset.page === 'support') return;
     if (typeof phoneSearch !== 'undefined' && phoneSearch) phoneSearch.stop();
     if (typeof watchStatisticsCollector !== 'undefined' && watchStatisticsCollector) watchStatisticsCollector.stop(true);
     if (typeof watchStatisticsView !== 'undefined' && watchStatisticsView && watchStatisticsView.isOpen()) closeWatchStatistics(false);
@@ -9823,7 +9823,6 @@
       });
     }
   });
-  document.getElementById('sidebar-apps').classList.toggle('is-hidden', !recommendedApps.supported);
   recommendedAppsPage.addEventListener('click', function (event) {
     var button = event.target.closest('.recommended-app-action');
     if (button && button.getAttribute('aria-disabled') !== 'true') recommendedApps.activate(button.getAttribute('data-app-id'));
