@@ -36,3 +36,9 @@ Android 集成层保留两个独立 libmpv 客户端和 SurfaceView，同时最�
 采用上游 2024-11-06 的 [AudioTrack 多实例/多线程安全修复](https://github.com/mpv-player/mpv/commit/46fe3cded03a0505ad92830a5de7a98f1c5a592d)，对固定版本做最小 backport：锁内初始化及引用计数，最后一个音频输出退出后才清理共享 JNI 字段。补丁位于 `scripts/mpv-patches/`。
 
 只有库导出 `mpv_hongguo_audiotrack_instance_safe` 时才开放双会话；未打补丁的库维持单会话。GitHub Actions 只重建 C3 使用的 arm64 库并按源码/补丁缓存，其他 ABI 沿用原固定库。补丁、构建脚本和库身份随 LGPL 对应源码包提供，不另建分支或标签。
+
+### 0.2.189 构建与实机复测
+
+GitHub Actions run `46220212689` 使用修复后的源码构建成功；补丁应用与反向检查均通过，库动态导出同时检查 Java VM 接口及安全标记。APK 为 49,585,764 字节，版本码 139，相同证书的 v1/v2/v3 签名均通过，并已在 C3 从 0.2.188 覆盖安装成功。
+
+从该 APK 提取的 arm64 库在 C3 的原 AudioTrack 路径执行三轮完整探针，每轮七次交接，覆盖 HEVC/HEVC、HEVC/H264、alpha 隐藏和 hide，全部正常退出，`errors=0`，两实例均完成销毁；未复现旧库的 JNI 崩溃。输出记录为 `mediacodec_embed / mediacodec`，1922×1080 样本保持原尺寸。观察到恢复时的 Audio device underrun 提示，因此不能据此宣称声音零间隔。上述计时为输出状态/时钟观察，应用最终封面与双 Surface 交接的主观流畅度、MEMC/超分仍需现场观看确认。
