@@ -1061,7 +1061,7 @@ html.android-shell #playback-command-menu { display: none !important; }
 }
 .app-shell[data-mode="support"] .top-bar, .app-shell[data-mode="account"] .top-bar { background: #111217; }
 
-/* In native Android playback the Media3/MPV surface is behind the WebView. Keep
+/* In native Android playback the MPV surface is behind the WebView. Keep
    the HTML shell transparent only where the video is painted; sidebar and
    controls retain their normal surfaces. */
 html.native-playback, html.native-playback body { background: transparent; }
@@ -1071,6 +1071,16 @@ html.native-playback .app-shell, html.native-playback .main-surface,
 html.native-playback .hero, html.native-playback .hero-media,
 html.native-playback .app-shell.is-cinema .hero,
 html.native-playback .hero.is-feed .hero-media { background: transparent; }
+/* Control visibility must not darken and then brighten the decoded picture. */
+html.native-playback .hero-gradient { display: none; }
+html.native-playback .app-shell[data-mode="recommend"] .top-bar,
+html.native-playback .app-shell[data-mode="player"] .top-bar { background: transparent; }
+html.native-playback .hero-title,
+html.native-playback .hero-episode,
+html.native-playback .hero-summary,
+html.native-playback .playback-timeline,
+html.native-playback .page-context,
+html.native-playback .top-status { text-shadow: 0 1px 3px #000, 0 0 6px #000; }
 html.native-playback .main-surface.has-search,
 html.native-playback .main-surface.has-workspace,
 html.native-playback .main-surface.has-placeholder { background: #111217; }
