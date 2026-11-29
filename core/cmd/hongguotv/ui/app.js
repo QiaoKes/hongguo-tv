@@ -5927,6 +5927,10 @@
         video_start_ms: Math.max(0, Date.now() - timing.ready_at), total_ms: Math.max(0, Date.now() - timing.started_at) });
       if (playbackTiming.length > 20) playbackTiming.shift();
     }
+    if (playback.recommendationDetailsPending) {
+      playback.recommendationDetailsPending = false;
+      revealControls();
+    }
     updatePlaybackControls(); scheduleControlsHide(); saveProgress(true);
     if (typeof showPlaybackMenuHint === 'function') showPlaybackMenuHint(playback);
   }
@@ -6146,6 +6150,12 @@
     if (sameDrama && incomingVid) reusePrewarmedEpisodeCover({ series_id: item.series_id, vid: incomingVid });
     if (sameSeries && !(recovery && recovery.recoveryAttempts)) beginPrefetchedEpisodeHint(item, incomingEpisode, generation, hintStartedAt, sourceGeneration);
     setFeatured(Object.assign({}, item, { start_episode: incomingEpisode }), !incomingEpisode, transitionKind);
+    if (pageMode() === 'recommend' && !sameDrama) {
+      // A new recommendation gets its own introduction, even if the previous
+      // drama was in clear-screen mode. Start its reading time after playback.
+      controlsManuallyHidden = false;
+      shell.classList.remove('is-controls-hidden');
+    }
     updateSeriesRows();
     setPlayerStatus(episodeLoadingText(incomingEpisode));
     if (keepRangeFrame) {
@@ -6216,6 +6226,7 @@
           endedPending: false,
           pauseStartedAt: 0, resumeAfterPauseRequested: false, longPauseMediaError: false,
           autoRecommendation: autoRecommendation, autoRecommendationRecorded: false,
+          recommendationDetailsPending: pageMode() === 'recommend' && !sameDrama,
           orientationContext: orientationContext || null, orientationChecked: !orientationContext,
           mode: '', rangeFallback: '', rangeFallbackAttempted: false, videoWidth: 0, videoHeight: 0,
           recoveryAttempts: recovery && recovery.recoveryAttempts || 0,

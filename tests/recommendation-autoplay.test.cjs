@@ -62,6 +62,7 @@ function markFixture({ autoRecommendation = true, paused = false } = {}) {
     setPlayerStatus() {},
     updatePlaybackControls() {},
     scheduleControlsHide() {},
+    revealControls() { context.detailsRevealed = (context.detailsRevealed || 0) + 1; },
     saveProgress() {},
     playbackTiming: [],
   });
@@ -112,4 +113,28 @@ test('manual playback and failed playback do not change the recommendation memor
   failed.context.markPlaybackStarted(failed.playback);
   assert.equal(failed.localStorage.value(), '');
   assert.equal(failed.playback.started, false);
+});
+
+test('each new recommendation reveals its introduction once after valid playback starts', () => {
+  const f = markFixture({ autoRecommendation: false });
+  f.playback.recommendationDetailsPending = true;
+  f.context.markPlaybackStarted(f.playback);
+  assert.equal(f.context.detailsRevealed, 1);
+  assert.equal(f.playback.recommendationDetailsPending, false);
+  f.context.markPlaybackStarted(f.playback);
+  assert.equal(f.context.detailsRevealed, 1, 'later playback events must not repeatedly reveal the controls');
+  const next = { ...f.playback, item: { series_id: 'series-2' }, recommendationDetailsPending: true };
+  f.context.markPlaybackStarted(next);
+  assert.equal(f.context.detailsRevealed, 2);
+});
+
+test('paused or stale incoming playback cannot consume the introduction reveal', () => {
+  for (const stale of [false, true]) {
+    const f = markFixture({ paused: !stale });
+    if (stale) f.context.currentPlaybackPresentation = () => false;
+    f.playback.recommendationDetailsPending = true;
+    f.context.markPlaybackStarted(f.playback);
+    assert.equal(f.context.detailsRevealed, undefined);
+    assert.equal(f.playback.recommendationDetailsPending, true);
+  }
 });

@@ -1179,12 +1179,16 @@ test('ready recommendation adopts its real handoff and HEAD check before old his
   const heads=[],baseFetch=f.c.fetch;
   f.c.fetch=(url,options)=>options&&options.method==='HEAD'?(heads.push(url),Promise.resolve({ok:true})):baseFetch(url,options);
   vm.runInContext(slice('waitForPlaybackPrefetch','recoverPlaybackAfterError'),f.c);
+  f.c.shell.classList.add('is-controls-hidden');f.c.controlsManuallyHidden=true;
   f.video.src='/media/old.mp4';f.c.playFeedItem(1);
+  assert.equal(f.c.shell.classList.contains('is-controls-hidden'),false,'new recommendation shows its metadata immediately');
+  assert.equal(f.c.controlsManuallyHidden,false);
   await settlePlayback(f);
   assert.deepEqual(heads,['/media/recommendation.mp4']);assert.equal(f.video.src,'/media/recommendation.mp4');
   assert.equal(f.resolverURLs.length,0,'prepared recommendation has no second foreground source request');
   assert.equal(f.c.activePlayback.episode,2);assert.equal(f.c.activePlayback.position,21);
   assert.equal(f.c.activePlayback.vid,'555');assert.equal(f.c.activePlayback.timing.automatic_next,false);
+  assert.equal(f.c.activePlayback.recommendationDetailsPending,true,'incoming video starts a fresh introduction reading window');
   assert.equal(f.writes.length,1,'old history write is still pending');
   f.c.activePlayback.started=true;f.video.currentTime=30;f.c.saveProgress(true);await tick();
   assert.equal(f.writes.length,1,'new history save stays queued behind old history');
