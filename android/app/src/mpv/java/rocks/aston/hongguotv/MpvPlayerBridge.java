@@ -3,6 +3,7 @@ package rocks.aston.hongguotv;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.view.SurfaceControl;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.View;
@@ -27,6 +28,7 @@ public final class MpvPlayerBridge implements SurfaceHolder.Callback {
     }
     private final EventSink eventSink;
     private boolean poolPreparation;
+    private boolean poolVisible = true;
     private final PortraitBackdropCapture portraitBackdrop;
     private final FrameLayout holder;
     private final SurfaceView surface;
@@ -890,7 +892,7 @@ public final class MpvPlayerBridge implements SurfaceHolder.Callback {
                 .put("video_output", target.output.vo).put("surface_width", target.output.surfaceWidth)
                 .put("surface_height", target.output.surfaceHeight)
                 .put("surface_attached", target.output.attached && surface.getHolder().getSurface().isValid())
-                .put("surface_visible", holder.getVisibility() == View.VISIBLE && surface.isShown() && surface.getAlpha() > 0f)
+                .put("surface_visible", holder.getVisibility() == View.VISIBLE && surface.isShown() && poolVisible)
                 .put("output_messages", target.output.messages())
                 .put("open_requested", target.output.openRequested)
                 .put("file_loaded", target.output.loaded)
@@ -1101,6 +1103,7 @@ public final class MpvPlayerBridge implements SurfaceHolder.Callback {
     }
     @Override public void surfaceCreated(SurfaceHolder surfaceHolder) {
         surfaceReady = true;
+        applyPoolVisibility();
         if (installPendingSessionIfReady()) return;
         Session target = session;
         if (target == null || !current(target)) return;
@@ -1114,6 +1117,7 @@ public final class MpvPlayerBridge implements SurfaceHolder.Callback {
     }
     @Override public void surfaceChanged(SurfaceHolder surfaceHolder, int format, int w, int h) {
         surfaceReady = true;
+        applyPoolVisibility();
         if (installPendingSessionIfReady()) return;
         Session target = session;
         if (target != null) guarded(target, () -> { surfaceSize(target, w, h); rendered(target); });
@@ -1264,9 +1268,21 @@ public final class MpvPlayerBridge implements SurfaceHolder.Callback {
     // Pool methods run on the main thread, like all libmpv calls. A prepared
     // session retains its decoder and Surface; promotion does not reload/seek.
     void poolVisible(boolean visible) {
-        // Android 14 SurfaceView alpha applies to the underlying Surface too;
-        // parent alpha alone is insufficient on some SurfaceView paths.
-        surface.setAlpha(visible ? 1f : 0f);
+        poolVisible = visible;
+        applyPoolVisibility();
+    }
+    private void applyPoolVisibility() {
+        // Below-window SurfaceView.setAlpha controls the hole in the window,
+        // not reliably the decoder's Surface layer. Keep that hole opaque;
+        // explicitly hide the SurfaceControl without destroying its buffers.
+        surface.setAlpha(1f);
+        SurfaceControl control = surface.getSurfaceControl();
+        if (control == null || !control.isValid()) return;
+        try (SurfaceControl.Transaction transaction = new SurfaceControl.Transaction()) {
+            transaction.setAlpha(control, poolVisible ? 1f : 0f).apply();
+        } catch (RuntimeException ignored) {
+            // Surface recreation reapplies the same desired state below.
+        }
     }
     boolean poolHardwareEligible() {
         return MPVLib.prewarmSafe()
