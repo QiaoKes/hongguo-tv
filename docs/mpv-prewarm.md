@@ -42,3 +42,9 @@ Android 集成层保留两个独立 libmpv 客户端和 SurfaceView，同时最�
 GitHub Actions run `46220212689` 使用修复后的源码构建成功；补丁应用与反向检查均通过，库动态导出同时检查 Java VM 接口及安全标记。APK 为 49,585,764 字节，版本码 139，相同证书的 v1/v2/v3 签名均通过，并已在 C3 从 0.2.188 覆盖安装成功。
 
 从该 APK 提取的 arm64 库在 C3 的原 AudioTrack 路径执行三轮完整探针，每轮七次交接，覆盖 HEVC/HEVC、HEVC/H264、alpha 隐藏和 hide，全部正常退出，`errors=0`，两实例均完成销毁；未复现旧库的 JNI 崩溃。输出记录为 `mediacodec_embed / mediacodec`，1922×1080 样本保持原尺寸。观察到恢复时的 Audio device underrun 提示，因此不能据此宣称声音零间隔。上述计时为输出状态/时钟观察，应用最终封面与双 Surface 交接的主观流畅度、MEMC/超分仍需现场观看确认。
+
+### 0.2.190 Surface 隐藏修复
+
+0.2.189 的应用现场验证发现花屏/停住：`SurfaceView.setAlpha(0)` 在窗口下方主要影响挖洞，备用解码 Surface 仍参与合成并覆盖当前画面。SurfaceFlinger 同时出现两路可见输出，备用 1922 宽缓冲进入 CLIENT 合成；用户确认现场异常。因此 0.2.189 不作为最终验收版本。
+
+0.2.190 改为 `SurfaceControl.Transaction` 显式设置 Surface 根层 alpha，并在 Surface 创建、变化时重申状态。GitHub run `46221068706` 构建成功，原证书 v1/v2/v3 签名通过，C3 覆盖安装成功。安装后及后续播放的截图恢复正常，SurfaceFlinger 输出仅当前视频层，并为 DEVICE 合成。最终主观切换流畅度、音频及 MEMC/超分仍由现场观看验收；不得将本次截图当作光学帧间隔测量。
