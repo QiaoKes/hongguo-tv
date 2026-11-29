@@ -44,7 +44,7 @@ public class MainActivity extends Activity {
     private String coreUrl;
     private WebView webView;
     private Bitmap defaultVideoPoster;
-    private MpvPlayerBridge playerBridge;
+    private MpvPlaybackPool playerBridge;
     private boolean backPending;
     private volatile boolean activityForeground;
     private volatile boolean playbackPageActive;
@@ -163,6 +163,7 @@ public class MainActivity extends Activity {
             @Override
             public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
                 if (destroyed || rendererGone || view != webView) return;
+                if (playerBridge != null) playerBridge.stop();
                 pageLoadFailed = false;
                 pageReady = false;
                 inputEditingState.reset();
@@ -222,7 +223,7 @@ public class MainActivity extends Activity {
         FrameLayout nativeVideoLayer = new FrameLayout(this);
         content.addView(nativeVideoLayer, new FrameLayout.LayoutParams(-1, -1));
         content.addView(webView, new FrameLayout.LayoutParams(-1, -1));
-        playerBridge = new MpvPlayerBridge(webView, nativeVideoLayer);
+        playerBridge = new MpvPlaybackPool(webView, nativeVideoLayer);
         webView.addJavascriptInterface(playerBridge, "HongguoNativePlayer");
         startupPanel = new LinearLayout(this);
         startupPanel.setOrientation(LinearLayout.VERTICAL);
@@ -297,7 +298,7 @@ public class MainActivity extends Activity {
         if (exitDialog != null) { exitDialog.dismiss(); exitDialog = null; }
         InputMethodManager keyboard = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
         if (keyboard != null) keyboard.hideSoftInputFromWindow(getWindow().getDecorView().getWindowToken(), 0);
-        MpvPlayerBridge retiredPlayer = playerBridge;
+        MpvPlaybackPool retiredPlayer = playerBridge;
         playerBridge = null;
         if (retiredPlayer != null) {
             try { retiredPlayer.destroy(); }

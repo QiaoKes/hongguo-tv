@@ -101,17 +101,20 @@
     if (/^https?:\/\//i.test(path)) return path;
     return (window.location.origin || '') + path;
   }
+  function playPayload(source, position, speed, paused, diagnosticId) {
+    return JSON.stringify({
+      source: localSource(source),
+      start_position: position || 0,
+      paused: !!paused,
+      speed: speed || 1,
+      diagnostic_id: diagnosticId,
+    });
+  }
   function invokePlay() {
     if (!state.source) return;
     syncBounds();
     nativeDiagnosticId = diagnosticPage + '-' + loadId;
-    var payload = JSON.stringify({
-      source: localSource(state.source),
-      start_position: state.currentTime || 0,
-      paused: false,
-      speed: state.playbackRate || 1,
-      diagnostic_id: nativeDiagnosticId,
-    });
+    var payload = playPayload(state.source, state.currentTime, state.playbackRate, false, nativeDiagnosticId);
     try {
       nativeRequested = true;
       bridge.play(loadId, payload);
@@ -459,6 +462,26 @@
       return domVideo;
     },
     isNative: isNative,
+    canPrewarm: function () {
+      try { return !!(bridge.canPrewarm && bridge.prepare && bridge.cancelPrepare && bridge.canPrewarm()); }
+      catch (ignoredPrewarm) { return false; }
+    },
+    isPrepared: function (ticket) {
+      try { return !!(ticket && bridge.isPrepared && bridge.isPrepared(ticket)); }
+      catch (ignoredPrewarm) { return false; }
+    },
+    prepare: function (ticket, source, position, speed) {
+      if (!window.HongguoNativePlaybackAdapter.canPrewarm()) return false;
+      try {
+        var start = Number(position);
+        start = isFinite(start) && start > 0 ? Math.min(start, 86400) : 0;
+        bridge.prepare(ticket, playPayload(source, start, speed, true, diagnosticPage + '-' + ticket));
+        return true;
+      } catch (ignoredPrewarm) { return false; }
+    },
+    cancelPrepare: function (ticket) {
+      try { if (bridge.cancelPrepare) bridge.cancelPrepare(ticket || ''); } catch (ignoredPrewarm) {}
+    },
     capturePortraitBackdrop: function (id, ticket) {
       if (
         !isNative() ||

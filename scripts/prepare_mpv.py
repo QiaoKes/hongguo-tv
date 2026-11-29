@@ -52,7 +52,7 @@ def fetch(url, digest, path):
     temporary.write_bytes(data); temporary.replace(path)
     return path
 
-def prepare(cache, compile_bridge=True):
+def prepare(cache, compile_bridge=True, patched=None):
     header = fetch(HEADER_URL, HEADER_SHA, ROOT / 'android/mpv-jni/include/mpv/client.h')
     out = ROOT / 'android/app/src/mpv/jniLibs'
     for abi, digest in LIBRARIES.items():
@@ -63,6 +63,10 @@ def prepare(cache, compile_bridge=True):
             data = jar.read(f'lib/{abi}/libmpv.so')
         if not data.startswith(b'\x7fELF'): raise ValueError('Invalid libmpv ELF')
         (destination / 'libmpv.so').write_bytes(data)
+    if patched is not None:
+        from build_patched_mpv import verify_cached
+        library = verify_cached(patched)
+        (out/'arm64-v8a/libmpv.so').write_bytes(library.read_bytes())
     if compile_bridge:
         if os.environ.get('GITHUB_ACTIONS') != 'true':
             raise RuntimeError('Android APK/native builds run only in GitHub Actions')
@@ -72,7 +76,7 @@ def prepare(cache, compile_bridge=True):
             subprocess.run([str(toolchain / (triple + '34-clang++')), '-std=c++17', '-O2', '-fPIC', '-shared',
                 '-static-libstdc++', '-Wl,--no-undefined', '-Wl,-z,max-page-size=16384',
                 '-I' + str(header.parent.parent), str(ROOT / 'android/mpv-jni/bridge.cpp'),
-                '-L' + str(destination), '-lmpv', '-o', str(destination / 'libhongguompv.so')], check=True)
+                '-L' + str(destination), '-lmpv', '-ldl', '-o', str(destination / 'libhongguompv.so')], check=True)
             subprocess.run([str(toolchain / 'llvm-strip'), '--strip-unneeded', str(destination / 'libhongguompv.so')], check=True)
     print('Staged LGPL libmpv default v1.1.11 for ' + ', '.join(LIBRARIES))
 
@@ -80,5 +84,6 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('--cache', type=Path, default=ROOT / 'tmp/mpv-deps')
     parser.add_argument('--download-only', action='store_true')
+    parser.add_argument('--patched', type=Path, help='Verified arm64 patched MPV cache')
     args = parser.parse_args()
-    prepare(args.cache, not args.download_only)
+    prepare(args.cache, not args.download_only, args.patched)

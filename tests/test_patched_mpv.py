@@ -1,0 +1,63 @@
+import hashlib
+import importlib.util
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT/'scripts'))
+import build_patched_mpv as builder
+
+
+class PatchedMpvCacheTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.library = self.root/'arm64-v8a/libmpv.so'
+        self.library.parent.mkdir()
+        data = bytearray(64)
+        data[:6] = b'\x7fELF\x02\x01'
+        data[18:20] = (183).to_bytes(2, 'little')
+        data.extend(builder.MARKER.encode())
+        self.library.write_bytes(data)
+        self.manifest = {'build_key': builder.build_key(),
+                         'sha256': hashlib.sha256(data).hexdigest()}
+        self.write_manifest()
+
+    def write_manifest(self):
+        (self.root/'manifest.json').write_text(json.dumps(self.manifest))
+
+    def test_exact_patched_build_can_be_reused(self):
+        self.assertEqual(builder.verify_cached(self.root), self.library)
+
+    def test_changed_build_inputs_do_not_reuse_old_cache(self):
+        with patch.object(builder, 'build_key', return_value='changed'):
+            with self.assertRaises(ValueError):
+                builder.verify_cached(self.root)
+
+    def test_corrupt_library_is_rejected(self):
+        self.library.write_bytes(self.library.read_bytes()+b'corruption')
+        with self.assertRaises(ValueError):
+            builder.verify_cached(self.root)
+
+    def test_wrong_architecture_or_missing_safety_marker_is_rejected(self):
+        original = self.library.read_bytes()
+        for data in (original[:18]+(62).to_bytes(2, 'little')+original[20:], original[:64]):
+            self.library.write_bytes(data)
+            self.manifest['sha256'] = hashlib.sha256(data).hexdigest()
+            self.write_manifest()
+            with self.assertRaises(ValueError):
+                builder.verify_cached(self.root)
+
+    def test_native_build_is_not_run_locally(self):
+        with patch.dict('os.environ', {}, clear=True):
+            with self.assertRaisesRegex(RuntimeError, 'only in GitHub Actions'):
+                builder.build(self.root, self.root, self.root/'work')
+
+
+if __name__ == '__main__':
+    unittest.main()

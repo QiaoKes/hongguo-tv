@@ -527,6 +527,23 @@
       return fetchData('/api/v1/play/info?' + new URLSearchParams(HongguoEpisodePrefetch.prepareParams(target)), { signal: signal });
     }
   }) : null;
+  var mpvPrewarm = typeof HongguoMpvPrewarm !== 'undefined' ? HongguoMpvPrewarm.create({
+    canPrepare: function () {
+      var adapter = window.HongguoNativePlaybackAdapter;
+      return !!(androidShell && playbackEngineName() === 'mpv' && adapter && adapter.canPrewarm && adapter.canPrewarm());
+    },
+    prepare: function (ticket, source, position, speed) {
+      return window.HongguoNativePlaybackAdapter.prepare(ticket, source, position, speed);
+    },
+    isPrepared: function (ticket) {
+      var adapter = window.HongguoNativePlaybackAdapter;
+      return !!(adapter && adapter.isPrepared && adapter.isPrepared(ticket));
+    },
+    cancel: function (ticket) {
+      var adapter = window.HongguoNativePlaybackAdapter;
+      if (adapter && adapter.cancelPrepare) adapter.cancelPrepare(ticket);
+    }
+  }) : null;
   var applicationInBackground = false;
   var playbackPreferences = { speed: 1, volume: 100, quality: '', danmaku: false, danmaku_region: 'current', danmaku_size: 100, prefetch_mode: 'full', portrait_background: 'black' };
   var episodePrefetchSettings = null;
@@ -3309,6 +3326,7 @@
   }
   function switchQuality(value) {
     if (qualityPrevious || !activePlayback) return;
+    if (typeof clearMpvPrewarm === 'function') clearMpvPrewarm();
     episodePrefetch.cancel(); if (typeof recommendationPrefetch !== 'undefined' && recommendationPrefetch) recommendationPrefetch.cancel();
     if (value === playbackQuality || value === playbackPreferences.quality) {
       playbackPreferences.quality = value; savePlaybackPreferences(); updatePlaybackControls(); closePlayerOptions(); return;
@@ -3589,6 +3607,7 @@
     var video = document.getElementById('hero-video');
     var preparing = playbackInfoRequest || playbackPrefetchHandoff || activePlayback && !video.getAttribute('src');
     applicationInBackground = true;
+    if (typeof clearMpvPrewarm === 'function') clearMpvPrewarm();
     if (portraitBackdrop) portraitBackdrop.reset();
     resetEndRecommendations();
     clearLastPlaybackFrame();
@@ -5202,7 +5221,13 @@
     }).catch(function () { if (detailModalOpen && generation === detailGeneration) showNotice(uiText('content.nextSeasonReadFailed', '下一季选集暂时读取失败，可关闭后重试')); });
   }
 
-  function cancelPlaybackPreparation() {
+  function clearMpvPrewarm() {
+    if (typeof mpvPrewarm !== 'undefined' && mpvPrewarm) mpvPrewarm.cancel();
+  }
+  function cancelPlaybackPreparation(preserveMpvPrewarm) {
+    if (preserveMpvPrewarm) {
+      if (typeof mpvPrewarm !== 'undefined' && mpvPrewarm) mpvPrewarm.handoff();
+    } else if (typeof clearMpvPrewarm === 'function') clearMpvPrewarm();
     resetNextSeasonHint();
     if (portraitBackdrop) portraitBackdrop.reset();
     clearPrefetchedEpisodeHint();
@@ -5414,7 +5439,7 @@
     // existing next-episode coordinator queues its lower-priority media.
     if (typeof maybePrefetchRecommendation === 'function') maybePrefetchRecommendation(video, playback);
     var mode = typeof effectiveEpisodePrefetchMode === 'function' ? effectiveEpisodePrefetchMode() : 'range';
-    episodePrefetch.maybe({ item: playback.item, series_id: playback.item.series_id, vid: playback.vid,
+    var info = { item: playback.item, series_id: playback.item.series_id, vid: playback.vid,
       episode: playback.episode, quality: playbackPreferences.quality, generation: playback.generation, owner: accountEpoch,
       codec_mode: typeof playbackCodecMode === 'function' ? playbackCodecMode() : 'default',
       content_type: typeof playbackContentType === 'function' ? playbackContentType(playback.item) : '',
@@ -5424,7 +5449,15 @@
         typeof playbackCodecMode === 'function' && playbackCodecMode() === 'auto' && mpvInPlaceReplaceAvailable()),
       duration: Number(video.duration), position: Number(video.currentTime), paused: video.paused, ended: video.ended,
       stable_seconds: playback.stableSince ? Math.max(0, Date.now() - playback.stableSince) / 1000 : 0,
-      started: playback.started, active: playback.generation === feedGeneration && isPlaybackPage() && !applicationInBackground && !applicationHidden() && !qualityPrevious });
+      started: playback.started, active: playback.generation === feedGeneration && isPlaybackPage() && !applicationInBackground && !applicationHidden() && !qualityPrevious };
+    episodePrefetch.maybe(info);
+    if (typeof mpvPrewarm !== 'undefined' && mpvPrewarm) {
+      var recommendationContext = recommendationPrefetchContext(feedIndex + 1, playback.generation);
+      var recommendationReady = recommendationContext && !(typeof pendingHistoryOperation === 'function' && pendingHistoryOperation(recommendationContext.series_id)) &&
+        recommendationPrefetch && typeof recommendationPrefetch.ready === 'function' ? recommendationPrefetch.ready(recommendationContext) : null;
+      mpvPrewarm.tick(Object.assign({}, info, { active: info.active && playback.owner === accountEpoch, seeking: video.seeking, speed: playbackPreferences.speed || 1 }),
+        recommendationReady, typeof episodePrefetch.ready === 'function' ? episodePrefetch.ready(info) : null);
+    }
     var prepared = typeof episodePrefetch.peek === 'function' ? episodePrefetch.peek() : null;
     if (prepared && prepared.info && prepared.target && prepared.info.generation === playback.generation &&
         prepared.info.owner === accountEpoch && prepared.info.series_id === playback.item.series_id &&
@@ -5446,6 +5479,7 @@
   function cancelFullEpisodePrefetchForPlayback(playback) {
     var video = document.getElementById('hero-video');
     if (!playback || !playback.started || playback.ended || playback.completed || video.ended) return;
+    if (typeof clearMpvPrewarm === 'function') clearMpvPrewarm();
     if (typeof recommendationPrefetch !== 'undefined' && recommendationPrefetch && androidShell && playbackEngineName() === 'mpv') {
       // Cancel the queued episode first so releasing the high-priority task
       // cannot start another download while playback is paused or buffering.
@@ -5496,7 +5530,7 @@
       cover.style.backgroundImage = 'none';
       cover.classList.remove('is-ready');
     }
-    if (hero) hero.classList.remove('is-episode-cover', 'is-native-frame-revealing', 'is-native-media3-episode-transition', 'is-native-mpv-episode-transition', 'is-native-mpv-source-unloaded');
+    if (hero) hero.classList.remove('is-episode-cover', 'is-native-frame-revealing', 'is-native-media3-episode-transition', 'is-native-mpv-episode-transition', 'is-native-mpv-source-unloaded', 'is-native-prewarmed-transition');
   }
   function prewarmEpisodeCover(target, data, playback) {
     if (!target || !data || !data.episode_cover || activePlayback !== playback || playback.generation !== feedGeneration ||
@@ -5803,6 +5837,7 @@
         releasePresentedAudio(playback, presentation, video);
         finishAutoCinema(playback);
       }
+      if (playback.nativePrewarmedTransition) { complete(); return; }
       var hasHeldFrame = document.getElementById('hero').classList.contains('is-episode-cover') ||
         document.getElementById('hero-last-frame').classList.contains('is-visible');
       // Standard HTML5 can show the captured previous frame underneath the
@@ -6015,6 +6050,17 @@
       typeof recommendationPrefetchContext === 'function' ? recommendationPrefetchContext(index, sourceGeneration) : null;
     var targetHistoryWrite = recommendationNavigation && typeof pendingHistoryOperation === 'function' ? pendingHistoryOperation(item.series_id) : null;
     var recommendationTarget = targetHistoryWrite ? null : recommendationNavigation;
+    var nativePreparedHandoff = typeof mpvPrewarm !== 'undefined' && mpvPrewarm && mpvPrewarm.handoff({
+      owner: accountEpoch, generation: sourceGeneration, series_id: item.series_id,
+      episode: forcedEpisode, position: forcedPosition, recommendation: recommendationTarget,
+      quality: playbackPreferences.quality, mode: rangePlaybackEnabled() ? 'range' : '',
+      codec_mode: playbackCodecMode(), content_type: playbackContentType(item), prefetch_mode: effectiveEpisodePrefetchMode(),
+      speed: playbackPreferences.speed || 1
+    });
+    var nativePreparedTransition = !!nativePreparedHandoff;
+    // EOF may make in-place replacement unavailable even though the pool's
+    // next Surface is ready. Clearing src would stop and discard that pool.
+    if (nativePreparedTransition) retainMpvBinding = true;
     if (typeof recommendationPrefetch !== 'undefined' && recommendationPrefetch) recommendationPrefetch.keepForNavigation(recommendationTarget);
     // Only the target drama's pending progress can change its resume position.
     // An unrelated old-drama fsync remains ordered without delaying playback.
@@ -6024,7 +6070,7 @@
     var hintStartedAt = continuation && canContinuePlayback(continuation) && prefetchedEpisodeHint && prefetchedEpisodeHint.generation === feedGeneration &&
       prefetchedEpisodeHint.series_id === item.series_id && prefetchedEpisodeHint.episode === forcedEpisode &&
       prefetchedEpisodeHint.owner === accountEpoch ? prefetchedEpisodeHint.started_at : switchStartedAt;
-    cancelPlaybackPreparation();
+    cancelPlaybackPreparation(true);
     var request = new AbortController();
     playbackInfoRequest = request;
     var playbackMode = (typeof rangePlaybackEnabled === 'function' && rangePlaybackEnabled()) ? 'range' : '';
@@ -6058,8 +6104,9 @@
       // was captured; otherwise keep the episode cover/reset background.
       if (playbackEngineName() !== 'mpv' && !capturedLastFrame) keepRangeFrame = false;
     } else clearLastPlaybackFrame();
-    var keepEpisodeCover = playbackEngineName() === 'mpv' || !sameSeries || nativeAtSwitch || !capturedLastFrame ||
-      ((typeof webosShell === 'undefined' || !webosShell) && !nativeAtSwitch && capturedLastFrame);
+    var keepEpisodeCover = !nativePreparedTransition && (playbackEngineName() === 'mpv' || !sameSeries || nativeAtSwitch || !capturedLastFrame ||
+      ((typeof webosShell === 'undefined' || !webosShell) && !nativeAtSwitch && capturedLastFrame));
+    playbackRequest.episodeCoverAllowed = keepEpisodeCover;
     var generation = ++feedGeneration;
     playbackRequest.generation = generation;
     if (autoCinemaCandidate && autoCinemaGeneration && generation !== autoCinemaGeneration) cancelPendingAutoCinema();
@@ -6070,6 +6117,7 @@
     hero.classList.toggle('is-episode-transition', sameDrama);
     hero.classList.toggle('is-range-transition', keepRangeFrame);
     hero.classList.toggle('is-native-mpv-episode-transition', mpvTransition);
+    hero.classList.toggle('is-native-prewarmed-transition', nativePreparedTransition);
     hero.classList.toggle('is-native-media3-episode-transition', sameSeries && nativeAtSwitch && playbackEngineName() !== 'mpv');
     placeholder.classList.add('is-hidden');
     updateFeedCounter();
@@ -6149,7 +6197,7 @@
             pendingCover.generation !== generation || pendingCover.owner !== accountEpoch)) clearEpisodeCover();
         var playing = Object.assign({}, item, detail, { start_episode: episode, vid: vid });
         activePlayback = { item: playing, episode: episode, vid: vid, position: position, generation: generation, owner: accountEpoch, started: false, stableSince: 0, lastWrite: 0, completed: false,
-          episodeCoverAllowed: keepEpisodeCover,
+          episodeCoverAllowed: keepEpisodeCover, nativePrewarmedTransition: nativePreparedTransition,
           preserveNativeTransition: sameSeries,
           endedPending: false,
           pauseStartedAt: 0, resumeAfterPauseRequested: false, longPauseMediaError: false,
@@ -6219,6 +6267,14 @@
         if (!data) return;
         playbackInfoRequest = null;
         if (!data.path) throw new Error(uiText('content.noSource', '播放服务没有返回地址'));
+        if (nativePreparedTransition && (data.path !== nativePreparedHandoff.source ||
+            activePlayback.vid !== nativePreparedHandoff.target.vid ||
+            Number(activePlayback.position || 0) !== Number(nativePreparedHandoff.target.position || 0))) {
+          nativePreparedTransition = false;
+          activePlayback.nativePrewarmedTransition = false;
+          activePlayback.episodeCoverAllowed = true;
+          hero.classList.remove('is-native-prewarmed-transition');
+        }
         activePlayback.videoWidth = Number(data.video_width) || 0;
         activePlayback.videoHeight = Number(data.video_height) || 0;
         if (typeof maybeSkipRecommendationOrientation === 'function' && maybeSkipRecommendationOrientation(activePlayback, activePlayback.videoWidth, activePlayback.videoHeight)) return;
@@ -6259,6 +6315,7 @@
       })
       .catch(function (error) {
         if (generation !== feedGeneration || (pageMode() !== 'recommend' && pageMode() !== 'player')) return;
+        if (typeof clearMpvPrewarm === 'function') clearMpvPrewarm();
         playbackInfoRequest = null; playbackPrefetchHandoff = null;
         if (recoverPlaybackPreparation(activePlayback, error, generation)) return;
         if (error.name !== 'AbortError') {
@@ -9406,6 +9463,7 @@
     if (media.paused) setPlayerStatus('');
   });
   media.addEventListener('error', function () {
+    if (typeof clearMpvPrewarm === 'function') clearMpvPrewarm();
     if (window.HongguoDesktopPlaybackAwake) window.HongguoDesktopPlaybackAwake(false);
     resetNextSeasonHint();
     if (!activePlayback || !media.getAttribute('src')) return;
@@ -10165,6 +10223,7 @@
         var previous = playbackPreferences.prefetch_mode;
         playbackPreferences.prefetch_mode = value;
         if (!savePlaybackPreferences()) { playbackPreferences.prefetch_mode = previous; return false; }
+        if (typeof clearMpvPrewarm === 'function') clearMpvPrewarm();
         episodePrefetch.cancel(); if (typeof recommendationPrefetch !== 'undefined' && recommendationPrefetch) recommendationPrefetch.cancel();
         if (playbackPrefetchHandoff && playbackPrefetchHandoff.prefetchMode === 'full' && value !== 'full') {
           playbackPrefetchHandoff.cancel();

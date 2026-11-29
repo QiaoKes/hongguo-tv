@@ -13,6 +13,7 @@ BRIDGE_FILES = (
     'android/app/src/mpv/java/rocks/aston/hongguotv/MPVLib.java',
     'scripts/prepare_mpv.py', 'scripts/mpv_sources.json',
     'scripts/replace_mpv_library.py', 'scripts/rebuild_mpv_libraries.py',
+    'scripts/build_patched_mpv.py',
     'docs/mpv-library-source.md',
 )
 
@@ -43,8 +44,16 @@ def package(cache, output):
     (assets / 'mpv-notices.txt').write_bytes(notice)
     entries['NOTICE.txt'] = notice
     for path in BRIDGE_FILES: entries[path] = (ROOT / path).read_bytes()
+    for patch in sorted((ROOT/'scripts/mpv-patches').glob('*.patch')):
+        entries[str(patch.relative_to(ROOT))] = patch.read_bytes()
     entries['android/mpv-jni/include/mpv/client.h'] = fetch(HEADER_URL, HEADER_SHA, cache / 'client.h').read_bytes()
-    entries['BINARY-PINS.json'] = json.dumps({'base': BASE, 'libraries': LIBRARIES}, indent=2).encode()
+    binary_pins = {'base': BASE, 'libraries': LIBRARIES}
+    patched = ROOT/'tmp/mpv-patched'
+    if (patched/'manifest.json').exists():
+        from build_patched_mpv import verify_cached
+        verify_cached(patched)
+        binary_pins['patched_arm64'] = json.loads((patched/'manifest.json').read_text())
+    entries['BINARY-PINS.json'] = json.dumps(binary_pins, indent=2).encode()
     entries['KIT-SHA256SUMS.txt'] = ''.join(hashlib.sha256(value).hexdigest() + '  ' + key + '\n' for key,value in sorted(entries.items())).encode()
     output.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(output, 'w', zipfile.ZIP_DEFLATED) as kit:

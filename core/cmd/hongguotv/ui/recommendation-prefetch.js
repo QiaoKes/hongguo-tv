@@ -128,7 +128,7 @@
       candidate.promise = candidate.job.promise.then(function (data) {
         if (candidate.cancelled || slot !== candidate && !candidate.claimed) return null;
         candidate.state = data && data.path ? 'ready' : 'unavailable';
-        if (candidate.state === 'ready') candidate.timing.ready_at = now();
+        if (candidate.state === 'ready') { candidate.timing.ready_at = now(); candidate.data = data; }
         return data;
       });
     }
@@ -137,6 +137,10 @@
         !(slot.state === 'ready' && now() - slot.timing.ready_at >= lifetime(slot.info)));
     }
     function readyForNavigation(context) { return matches(context) && slot.state === 'ready'; }
+    function ready(context) {
+      if (!readyForNavigation(context) || !slot.target || !slot.data) return null;
+      return { info: slot.info, target: slot.target, data: slot.data, expires_at: slot.timing.ready_at + lifetime(slot.info) };
+    }
     function keepForNavigation(context) { if (!matches(context)) cancel(); }
     function consume(target) {
       if (!matches(target) || !slot.target || !sameMedia(slot.target, target) ||
@@ -153,7 +157,7 @@
       return enqueue('episode', function (internalSignal) { return prepare(target, internalSignal, work); }, signal).promise;
     }
     return { maybe: maybe, keepForNavigation: keepForNavigation, readyForNavigation: readyForNavigation,
-      consume: consume, cancel: function () { cancel(); }, cancelPending: function () { cancel(true); }, prepareEpisode: prepareEpisode };
+      consume: consume, ready: ready, cancel: function () { cancel(); }, cancelPending: function () { cancel(true); }, prepareEpisode: prepareEpisode };
   }
   root.HongguoRecommendationPrefetch = { create: create };
   if (typeof module === 'object' && module.exports) module.exports = root.HongguoRecommendationPrefetch;

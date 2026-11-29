@@ -39,6 +39,12 @@ final class MPVLib {
     private long pointer;
     private boolean initialized;
 
+    static boolean prewarmSafe() {
+        try { return nativePrewarmSafe(); }
+        catch (LinkageError unavailable) { return false; }
+    }
+    private static native boolean nativePrewarmSafe();
+
     static MPVLib create(Context ignored) { return new MPVLib(); }
     private MPVLib() {
         if (Looper.myLooper() != Looper.getMainLooper()) throw new IllegalStateException("MPV requires UI thread");

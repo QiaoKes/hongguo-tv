@@ -1,0 +1,38 @@
+# MPV 视频预热
+
+## GitHub 实现核查
+
+2026-11-29，目标为 Vidda C3 Pro、Android 14、MediaCodec 硬解和 `mediacodec_embed` Surface 直出。
+
+最接近的是 MIT 许可的 [media-kit 短视频 Seamless 示例](https://github.com/media-kit/media-kit/blob/16ea5564266ae7e6a53df62c6cff4ba69e9288d9/media_kit_test/lib/tests/09.seamless.dart#L30-L130)。它提前创建相邻视频的 Player 和 VideoController，执行 `open(play: false)`，翻页时播放已存在的实例。示例禁用了音轨；Android 默认 GPU/Flutter 纹理输出，因此只能参考它的有限实例池与预热调度，不能原样用于本项目。这里没有引入 Flutter，也没有复制该示例代码。
+
+另外核查了几个容易混淆的结果：
+
+- [mpv #13284](https://github.com/mpv-player/mpv/issues/13284) 因报告者确认样本自身带黑帧而关闭，不能作为跨视频无缝功能已实现的证据。
+- [mpv PR #10748](https://github.com/mpv-player/mpv/pull/10748) 和 [#13296](https://github.com/mpv-player/mpv/pull/13296) 均未合并，处理的是同一文件循环，不是下一集解码预热。
+- [mpv #6437](https://github.com/mpv-player/mpv/issues/6437) 及其中的队列脚本主要处理地址解析、播放列表和缓存，没有提供 Android Surface 直出的视频预热交接。
+- 原生 EDL 可拼接静态时间线，但本项目固定版本的 [分段解码逻辑](https://github.com/mpv-player/mpv/blob/78d43740f52db817d98bcf24fb30a76ab6fa13ff/filters/f_decoder_wrapper.c#L1039) 会在源 codec 对象变化时重新初始化解码器；独立 MP4 即使都是 HEVC，也不能据此保证无缝。动态推荐还需要额外的时间线更新机制。
+
+没有找到可直接移植、同时满足本项目直出方式和带音频交接要求的完整组件。采用现成的双会话预热思路，先改本项目的 Android 集成层，保持固定的 MPV 内核和解码配置。
+
+### `prefetch-playlist` 文档校正
+
+不能把该选项说成“只打开 URL，不缓存视频数据”。固定 MPV 版本的 [loadfile.c](https://github.com/mpv-player/mpv/blob/78d43740f52db817d98bcf24fb30a76ab6fa13ff/player/loadfile.c#L1177) 已启动 demux 预取；上游 [PR #16499](https://github.com/mpv-player/mpv/pull/16499) 于 2025-07-05 合并，删除了旧文档中的错误描述。准确的限制是：它没有提前建立下一视频的硬解器并准备真实输出，而且触发受当前文件读取进度与播放列表预测约束。
+
+## 验证范围
+
+预热就绪需要真实的 MPV 输出状态，不能只检查下载完成或 `FILE_LOADED`。`PLAYBACK_RESTART`、输出配置和播放时钟均不等于投影屏幕的光学首帧测量。画面交接、声音连续性及投影仪补帧、超分效果仍分别验证，不能仅凭一次就绪事件宣称零间隔。
+
+## 0.2.189 的接入
+
+Android 集成层保留两个独立 libmpv 客户端和 SurfaceView，同时最多播放当前视频、预热一个候选。前端沿用现有文件缓存，下一推荐优先，缺少有效推荐结果时才预热下一集。备用实例静音、暂停且隐藏，完成真实输出准备后才能接管；取源或解码预热尚未完成时不额外阻塞前台。
+
+接管匹配媒体地址、起始位置和解码模式，前端另校验账号、代次、剧集、VID、清晰度、推荐列表、历史起点及缓存期限。备用实例最长保留 90 秒，失效、后台、模式变化、输出失败或 Surface 丢失时取消。预热事件不会修改当前页面、进度或播放记录。命中实际就绪的预热实例时跳过低清剧集封面，首帧、播放时钟和音频释放保护继续生效。
+
+### AudioTrack 多实例修复
+
+独立设备探针确认：原固定库的两个 AudioTrack 实例共享 JNI 字段，一个实例停止时会清空另一个仍在使用的方法 ID，导致 `JNI DETECTED ERROR / mid == null` 崩溃；仅加 stop fence 无法解决。相同硬解、Surface 和媒体使用 OpenSLES 的三轮对照完整退出成功，作为隔离根因的证据，不用于替代产品音频路径。
+
+采用上游 2024-11-06 的 [AudioTrack 多实例/多线程安全修复](https://github.com/mpv-player/mpv/commit/46fe3cded03a0505ad92830a5de7a98f1c5a592d)，对固定版本做最小 backport：锁内初始化及引用计数，最后一个音频输出退出后才清理共享 JNI 字段。补丁位于 `scripts/mpv-patches/`。
+
+只有库导出 `mpv_hongguo_audiotrack_instance_safe` 时才开放双会话；未打补丁的库维持单会话。GitHub Actions 只重建 C3 使用的 arm64 库并按源码/补丁缓存，其他 ABI 沿用原固定库。补丁、构建脚本和库身份随 LGPL 对应源码包提供，不另建分支或标签。

@@ -86,7 +86,7 @@
       }).then(function (data) {
         if (!current(candidate)) return null;
         candidate.state = data && data.path ? 'ready' : 'unavailable';
-        if (candidate.state === 'ready') candidate.timing.ready_at = now();
+        if (candidate.state === 'ready') { candidate.timing.ready_at = now(); candidate.data = data; }
         return data;
       }).catch(function (error) {
         // Retry only on a later eligible playback tick, never while paused,
@@ -135,7 +135,16 @@
       if (!entry || entry.cancelled || !entry.target) return null;
       return { info: entry.info, target: entry.target, state: entry.state };
     }
-    return { maybe: maybe, cancel: cancel, cancelPending: cancelPending, keepFor: keepFor, consume: consume, peek: peek, readyFor: readyFor };
+    function ready(info) {
+      if (!entry || !current(entry) || entry.state !== 'ready' || !entry.target || !entry.data || key(info) !== entry.key) return null;
+      if ((entry.target.codec_mode || 'default') !== (info.codec_mode || 'default') ||
+          (entry.target.content_type || '') !== (info.content_type || '')) return null;
+      // Native warming is stricter than legacy foreground cache handoff.
+      var age = strategyOf(entry.info) === 'full' ? 110 * 60 * 1000 : 120000;
+      if (now() - entry.timing.ready_at >= age) return null;
+      return { info: entry.info, target: entry.target, data: entry.data, expires_at: entry.timing.ready_at + age };
+    }
+    return { maybe: maybe, cancel: cancel, cancelPending: cancelPending, keepFor: keepFor, consume: consume, peek: peek, readyFor: readyFor, ready: ready };
   }
   function retryableError(error) {
     if (!error) return false;

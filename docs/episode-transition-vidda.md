@@ -1,5 +1,7 @@
 # Vidda C3 Pro 切集优化与验证
 
+0.2.189 在以下单会话优化基础上增加双会话硬解预热，并 backport 上游 AudioTrack 多实例安全修复；现成 GitHub 实现核查和后续验证见 [MPV 视频预热](mpv-prewarm.md)。以下保留此前单会话对照记录。
+
 2026-11-29，Android 14 / JUOS 2.09.0.P1228。继续使用已验证的 `vo=mediacodec_embed`、`hwdec=mediacodec` 硬解直出，不改 HDR。
 
 ## 官方 APK 的参考实现

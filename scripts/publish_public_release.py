@@ -64,6 +64,7 @@ def verify_library_kit(path, pins=None):
         'android/app/src/mpv/java/rocks/aston/hongguotv/MPVLib.java',
         'scripts/prepare_mpv.py', 'scripts/mpv_sources.json',
         'scripts/replace_mpv_library.py', 'scripts/rebuild_mpv_libraries.py',
+        'scripts/build_patched_mpv.py', 'scripts/mpv-patches/0001-audiotrack-multi-instance.patch',
         'docs/mpv-library-source.md', 'android/mpv-jni/include/mpv/client.h',
         'BINARY-PINS.json', 'NOTICE.txt', 'KIT-SHA256SUMS.txt'}
     expected = bridge | {'sources/' + name + '.tar.gz' for name in pins}

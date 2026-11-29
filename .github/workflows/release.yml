@@ -14,7 +14,7 @@ jobs:
   build:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - name: Read APK version
@@ -38,6 +38,20 @@ jobs:
             tmp/mpv-sources
             android/mpv-jni/include
           key: ${{ runner.os }}-mpv-${{ hashFiles('scripts/prepare_mpv.py', 'scripts/mpv_sources.json') }}
+      - name: Cache patched arm64 MPV
+        id: patched-mpv
+        uses: actions/cache@v4
+        with:
+          path: tmp/mpv-patched
+          key: ${{ runner.os }}-mpv-arm64-v1-${{ hashFiles('scripts/mpv_sources.json', 'scripts/mpv-patches/*.patch', 'scripts/build_patched_mpv.py', 'scripts/rebuild_mpv_libraries.py') }}
+      - name: Install toolchain for patched MPV
+        if: steps.patched-mpv.outputs.cache-hit != 'true'
+        run: |
+          sdkmanager 'ndk;25.2.9519653'
+          sudo apt-get update -qq
+          sudo apt-get install -y meson ninja-build nasm pkg-config autoconf automake libtool cmake gettext
+      - name: Build or verify patched arm64 MPV
+        run: python3 scripts/build_patched_mpv.py
       - name: Build native libraries and prepare MPV
         env:
           VERSION: ${{ env.HONGGUO_CORE_VERSION }}
@@ -51,7 +65,7 @@ jobs:
               gh release download v1.1.11 --repo media-kit/libmpv-android-video-build --pattern "default-$abi.jar" --dir tmp/mpv-deps
             fi
           done
-          python3 scripts/prepare_mpv.py
+          python3 scripts/prepare_mpv.py --patched tmp/mpv-patched
           python3 scripts/package_mpv_sources.py --out "$RUNNER_TEMP/hongguo-tv-mpv-library-source-$APP_VERSION.zip"
           wait "$core_pid"
           trap - EXIT
@@ -74,6 +88,7 @@ jobs:
           cp android/app/build/outputs/apk/mpv/release/app-mpv-release.apk "out/apk/hongguo-tv-mpv-$APP_VERSION.apk"
           cp "$RUNNER_TEMP/hongguo-tv-mpv-library-source-$APP_VERSION.zip" out/apk/
           cp android/release-signing-cert.sha256 out/apk/
+          cp tmp/mpv-patched/manifest.json out/apk/mpv-library-build.json
           git rev-parse HEAD > out/apk/COMMIT.txt
           cd out/apk
           sha256sum *.apk *.zip > SHA256SUMS.txt

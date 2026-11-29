@@ -17,14 +17,10 @@ def extract(archive, destination):
     for item in root.iterdir(): shutil.move(str(item), destination / item.name)
     root.rmdir()
 
-if __name__ == '__main__':
-    p = argparse.ArgumentParser()
-    p.add_argument('--kit', type=Path, required=True, help='Unzipped source kit root')
-    p.add_argument('--out', type=Path, required=True)
-    a = p.parse_args()
-    extract(a.kit/'sources/builder.tar.gz', a.out)
-    scripts = a.out/'buildscripts'; deps = scripts/'deps'; deps.mkdir()
-    for archive in sorted((a.kit/'sources').glob('*.tar.gz')):
+def rebuild(kit, out):
+    extract(kit/'sources/builder.tar.gz', out)
+    scripts = out/'buildscripts'; deps = scripts/'deps'; deps.mkdir()
+    for archive in sorted((kit/'sources').glob('*.tar.gz')):
         if archive.stem == 'builder.tar': continue
         name = archive.name.removesuffix('.tar.gz')
         if name == 'dlg': continue
@@ -32,10 +28,19 @@ if __name__ == '__main__':
     # Included for the optional FreeType logging implementation.
     dlg = deps/'freetype/subprojects/dlg'
     if dlg.exists(): dlg.rmdir()
-    extract(a.kit/'sources/dlg.tar.gz', dlg)
+    extract(kit/'sources/dlg.tar.gz', dlg)
     for folder in sorted((scripts/'patches').iterdir()):
         if folder.name not in ('ffmpeg','mpv'): continue
         for patch in sorted(folder.glob('*.patch')):
             subprocess.run(['git','apply',str(patch.resolve())],cwd=deps/folder.name,check=True)
+    for patch in sorted((kit/'scripts/mpv-patches').glob('*.patch')):
+        subprocess.run(['git','apply',str(patch.resolve())],cwd=deps/'mpv',check=True)
     shutil.copyfile(scripts/'flavors/default.sh', scripts/'scripts/ffmpeg.sh')
     print('Prepared exact sources/default patches. See docs/mpv-library-source.md for toolchain and build commands.')
+
+if __name__ == '__main__':
+    p = argparse.ArgumentParser()
+    p.add_argument('--kit', type=Path, required=True, help='Unzipped source kit root')
+    p.add_argument('--out', type=Path, required=True)
+    a = p.parse_args()
+    rebuild(a.kit, a.out)

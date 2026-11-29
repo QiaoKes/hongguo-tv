@@ -357,3 +357,27 @@ test('optional portrait capture is bound to the active native source and never s
   assert.equal(adapter.capturePortraitBackdrop(id,'5'),false);
   assert.equal(received.length,1);
 });
+
+test('native preparation uses the exact foreground URL/start/speed payload without changing playback state',()=>{
+ const f=fixture('mpv',{origin:'http://127.0.0.1:33041'}),adapter=f.context.window.HongguoNativePlaybackAdapter;
+ assert.equal(adapter.canPrewarm(),false,'older bridges do not enable speculative native work');
+ assert.equal(adapter.isPrepared('next'),false);
+ const calls=[];f.bridge.canPrewarm=()=>true;f.bridge.prepare=(ticket,payload)=>calls.push([ticket,JSON.parse(payload)]);
+ f.bridge.cancelPrepare=ticket=>calls.push(['cancel',ticket]);
+ f.bridge.isPrepared=ticket=>ticket==='next';
+ assert.equal(adapter.isPrepared('next'),true);assert.equal(adapter.isPrepared('stale'),false);
+ assert.equal(adapter.canPrewarm(),true);
+ assert.equal(adapter.prepare('next','/minireel-proxy/media/abc.mp4',33,1.5),true);
+ const prepared=calls[0][1];assert.equal(prepared.source,'http://127.0.0.1:33041/minireel-proxy/media/abc.mp4');
+ assert.equal(prepared.start_position,33);assert.equal(prepared.speed,1.5);assert.equal(prepared.paused,true);
+ assert.equal(f.bridge.plays,0);assert.equal(f.bridge.begins,0);
+ const video=f.document.getElementById('hero-video');video.src='/minireel-proxy/media/abc.mp4';
+ adapter.setStartPosition(33);video.playbackRate=1.5;video.play();
+ assert.equal(f.bridge.lastPayload.source,prepared.source);assert.equal(f.bridge.lastPayload.start_position,prepared.start_position);
+ assert.equal(f.bridge.lastPayload.speed,prepared.speed);assert.equal(f.bridge.lastPayload.paused,false);
+ assert.notEqual(f.bridge.lastPayload.diagnostic_id,prepared.diagnostic_id);
+ adapter.cancelPrepare('next');assert.deepEqual(calls.at(-1),['cancel','next']);
+ adapter.cancelPrepare();assert.deepEqual(calls.at(-1),['cancel','']);
+ f.bridge.canPrewarm=()=>false;assert.equal(adapter.prepare('no','/media/no',0,1),false);
+ assert.equal(f.bridge.plays,1);
+});

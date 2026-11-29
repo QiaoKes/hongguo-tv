@@ -4,17 +4,20 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const HongguoEpisodePrefetch = require('../core/cmd/hongguotv/ui/episode-prefetch.js');
 const HongguoRecommendationPrefetch = require('../core/cmd/hongguotv/ui/recommendation-prefetch.js');
+const HongguoMpvPrewarm = require('../core/cmd/hongguotv/ui/mpv-prewarm.js');
 const source=fs.readFileSync(require.resolve('../core/cmd/hongguotv/ui/app.js'),'utf8');
 const slice=(a,b)=>source.slice(source.indexOf('  function '+a+'('),source.indexOf('  function '+b+'('));
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 function deferred(){let resolve;const promise=new Promise(r=>resolve=r);return {promise,resolve};}
-function fixture({entry=null,item={},detail={},android=true,engine='mpv',mode='full',page='recommend',detailGate=null}={}){
-  const calls=[],lookups=[];
+function fixture({entry=null,item={},detail={},android=true,engine='mpv',mode='full',page='recommend',detailGate=null,prewarm=false}={}){
+  const calls=[],lookups=[],nativeCalls=[];
   const current={series_id:'100',episode_count:3,vid_list:['101','102','103']};
   const next={series_id:'200',episode_count:3,vid_list:['201','202','203'],...item};
   const entries=entry?[{drama:next,...entry}]:[];
   const c=vm.createContext({Promise,AbortController,URLSearchParams,Date,Math,Number,Object,console,setTimeout,clearTimeout,
-    HongguoEpisodePrefetch,HongguoRecommendationPrefetch,window:{},androidShell:android,
+    HongguoEpisodePrefetch,HongguoRecommendationPrefetch,HongguoMpvPrewarm,window:{HongguoNativePlaybackAdapter:{
+      canPrewarm:()=>prewarm,prepare:(...args)=>{nativeCalls.push(['prepare',...args]);return true;},
+      cancelPrepare:ticket=>nativeCalls.push(['cancel',ticket])}},androidShell:android,
     feedItems:[current,next],feedIndex:0,feedGeneration:3,accountEpoch:2,feedPager:{generation:7},
     libraryLoaded:true,libraryData:{entries},applicationInBackground:false,qualityPrevious:null,engagement:null,
     playbackPreferences:{quality:'1080P',prefetch_mode:mode},activePlayback:{item:current,episode:1,vid:'101',generation:3,owner:2,started:true,stableSince:Date.now()-2000},
@@ -28,7 +31,7 @@ function fixture({entry=null,item={},detail={},android=true,engine='mpv',mode='f
   vm.runInContext(slice('libraryEntry','libraryTime')+slice('resumeEpisode','clockText')+slice('firstVid','getDetail')+slice('progressFingerprint','lastAutoRecommendationSeries'),c);
   vm.runInContext(slice('recommendationPrefetchContext','holdPlaybackAudio'),c);
   vm.runInContext(source.slice(source.indexOf('  var episodePrefetch ='),source.indexOf('  var applicationInBackground =')),c);
-  return {c,calls,lookups,current,next,entries,video:{duration:120,currentTime:2,paused:false,ended:false}};
+  return {c,calls,lookups,nativeCalls,current,next,entries,video:{duration:120,currentTime:2,paused:false,ended:false}};
 }
 test('actual app schedules next recommendation before next episode using the selected full/Range strategy',async()=>{
   for(const mode of ['full','range']){
@@ -101,4 +104,46 @@ test('a target with pending progress is not speculatively resolved from its olde
   assert.deepEqual(f.calls.map(call=>new URL(call.url,'http://local').searchParams.get('vid')),['102']);
   const context=f.c.recommendationPrefetchContext(1,3);
   assert.equal(await f.c.lookupRecommendationPrefetch(context,new AbortController().signal),null);
+});
+
+test('actual app warms only the ready next recommendation, preserving history start and selected speed',async t=>{
+ const f=fixture({prewarm:true,entry:{last_played_at:1,episode:2,position:33,completed:false}});
+ t.after(()=>f.c.mpvPrewarm.cancel());f.c.playbackPreferences.speed=1.5;
+ f.c.maybePrefetchNextEpisode(f.video);assert.equal(f.nativeCalls.some(c=>c[0]==='prepare'),false);
+ await tick();f.c.maybePrefetchNextEpisode(f.video);
+ const prepared=f.nativeCalls.filter(c=>c[0]==='prepare');
+ assert.equal(prepared.length,1);assert.deepEqual(prepared[0].slice(2),['/media/202',33,1.5]);
+ f.c.maybePrefetchNextEpisode({...f.video,currentTime:119});
+ assert.equal(f.nativeCalls.filter(c=>c[0]==='prepare').length,1,'near EOF does not steal recommendation priority');
+ f.entries[0].position=44;f.entries[0].last_played_at=2;
+ f.c.maybePrefetchNextEpisode(f.video);
+ assert.equal(f.nativeCalls.filter(c=>c[0]==='prepare').at(-1)[2],'/media/102','stale history cannot retain its warmed recommendation');
+});
+test('actual app warms next episode on detail page and capability gate keeps old native bridges unchanged',async t=>{
+ for(const options of [{prewarm:true,page:'player'},{prewarm:false},{prewarm:true,android:false}]){
+  const f=fixture(options);t.after(()=>f.c.mpvPrewarm.cancel());
+  f.c.maybePrefetchNextEpisode(f.video);await tick();f.c.maybePrefetchNextEpisode(f.video);
+  const prepared=f.nativeCalls.filter(c=>c[0]==='prepare');
+  assert.deepEqual(prepared.map(c=>c[2]),options.page==='player'?['/media/102']:[]);
+ }
+});
+test('actual navigation cleanup preserves native candidate while consuming; pause and error cleanup still cancel',async t=>{
+ const f=fixture({prewarm:true});t.after(()=>f.c.mpvPrewarm.cancel());
+ f.c.maybePrefetchNextEpisode(f.video);await tick();f.c.maybePrefetchNextEpisode(f.video);
+ const context=f.c.recommendationPrefetchContext(1,3);
+ const target=await f.c.lookupRecommendationPrefetch(context,new AbortController().signal);
+ const noop=()=>{};
+ Object.assign(f.c,{resetNextSeasonHint:noop,portraitBackdrop:null,clearPrefetchedEpisodeHint:noop,clearRangeTransitionHint:noop,
+  clearRangeStallTimer:noop,clearEpisodeCover:noop,playbackInfoRequest:null,playbackPrefetchHandoff:null,interruptPlaybackPresentation:noop});
+ vm.runInContext(slice('clearMpvPrewarm','playbackEngineName'),f.c);
+ const count=f.nativeCalls.length;
+ f.c.cancelPlaybackPreparation(true);
+ assert.ok(f.c.recommendationPrefetch.consume(target));
+ f.c.cancelPlaybackPreparation(true);
+ assert.equal(f.nativeCalls.length,count,'cache consumption and rapid repeated navigation leave adoption to native play');
+ f.c.cancelPlaybackPreparation();assert.equal(f.nativeCalls.at(-1)[0],'cancel');
+ f.c.document={getElementById:()=>f.video};f.c.cancelFullEpisodePrefetchForPlayback(f.c.activePlayback);
+ assert.equal(f.nativeCalls.at(-1)[0],'cancel');
+ assert.match(source,/media\.addEventListener\('error', function \(\) \{\s*if \(typeof clearMpvPrewarm/);
+ assert.match(source,/prefetchedEpisodeHint\.started_at : switchStartedAt;\s*cancelPlaybackPreparation\(true\)/);
 });
