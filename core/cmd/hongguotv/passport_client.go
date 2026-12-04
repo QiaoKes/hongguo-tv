@@ -37,6 +37,7 @@ type passportClient struct {
 	deviceBase       string
 	session          accountSession
 	signatureVersion string
+	userAgent        string
 }
 
 var errPassportEmptyResponse = errors.New("上游响应为空")
@@ -101,7 +102,7 @@ func (c *passportClient) requestWithSignatureHeaders(ctx context.Context, path, 
 		return nil, errors.New("账号请求地址无效")
 	}
 	r.Header = h
-	r.Header.Set("User-Agent", defaultHongguoUA)
+	r.Header.Set("User-Agent", firstNonEmpty(c.userAgent, defaultHongguoUA))
 	r.Header.Set("Accept", "application/json")
 	r.Header.Set("X-XS-From-Web", "0")
 	r.Header.Set("Sdk-Version", "2")

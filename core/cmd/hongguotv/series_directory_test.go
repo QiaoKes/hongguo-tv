@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"sync/atomic"
@@ -162,6 +163,11 @@ func TestSeriesDirectoryRepairsPreviewAndPreservesMetadata(t *testing.T) {
 					return
 				}
 				reads.Add(1)
+				// Reproduce the live preload endpoint: the account UA gets an
+				// empty HTTP 200 response before any directory can be parsed.
+				if r.UserAgent() != miniReelMobileV5UA {
+					return
+				}
 				var body map[string]any
 				if r.Method != "POST" || json.NewDecoder(r.Body).Decode(&body) != nil || body["series_id"] != directoryFixtureID || body["dr_scene"] != "preload" || r.Header.Get("X-Gorgon") == "" || r.Header.Get("X-Medusa") == "" || r.Header.Get("Cookie") != "" {
 					t.Error("invalid signed anonymous directory request")
@@ -202,6 +208,30 @@ func TestSeriesDirectoryRepairsPreviewAndPreservesMetadata(t *testing.T) {
 				t.Fatal("App metadata unavailable after website failure")
 			}
 		})
+	}
+}
+
+func TestSeriesDirectoryUserAgentDoesNotChangeAccountRequests(t *testing.T) {
+	var agents []string
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		agents = append(agents, r.UserAgent())
+		if r.Header.Get("Cookie") != "" || r.Header.Get("X-Tt-Token") != "" {
+			t.Error("anonymous client sent account credentials")
+		}
+		io.WriteString(w, `{"code":0,"data":{}}`)
+	}))
+	defer s.Close()
+	directory := newPassportClient(accountSession{DeviceID: "9000000000000000001", InstallID: "9000000000000000002"})
+	directory.base, directory.userAgent = s.URL, miniReelMobileV5UA
+	account := newPassportClient(accountSession{DeviceID: "9000000000000000003", InstallID: "9000000000000000004"})
+	account.base = s.URL
+	for _, c := range []*passportClient{directory, account, directory, account} {
+		if _, err := c.cloudJSON(context.Background(), "/probe", http.MethodGet, url.Values{}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if strings.Join(agents, "|") != strings.Join([]string{miniReelMobileV5UA, defaultHongguoUA, miniReelMobileV5UA, defaultHongguoUA}, "|") {
+		t.Fatal("directory override changed the account client's User-Agent")
 	}
 }
 
