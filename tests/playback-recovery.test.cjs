@@ -54,3 +54,53 @@ test('Go preparation metadata is whitelisted with one preceding Range failure an
   for(const stage of ['device_register','multi_video_model','fallback_api','source_select','range_init','media_download','media_decrypt','cache_write','playback_prepare'])
     assert.equal(preparationFailure({code:'PREPARE_FAILED',stage}).stage,stage);
 });
+
+const {retryablePreparation}=require('../core/cmd/hongguotv/ui/playback-recovery.js');
+const transientPreparation=(extra={})=>({code:'VIDEO_SOURCE_TIMEOUT',stage:'source_select',status:502,
+  preparation:{network_reason:'timeout'},...extra});
+test('MPV preparation has one shared refresh budget without enabling ordinary playback restart',()=>{
+  const recovery=create({maxAttempts:1});
+  assert.equal(recovery.next({native:'mpv'}),'stop');
+  assert.equal(recovery.nextPreparation(transientPreparation()),'refresh');
+  assert.equal(recovery.nextPreparation(transientPreparation()),'stop');
+  assert.equal(recovery.next({native:'mpv',resumeAfterLongPause:true}),'stop');
+  assert.equal(recovery.attempts(),1);
+  recovery.reset();assert.equal(recovery.next({native:'mpv',resumeAfterLongPause:true}),'refresh');
+  assert.equal(recovery.nextPreparation(transientPreparation()),'stop');
+});
+test('preparation retry uses structured source timeout, transport, empty-body and transient HTTP evidence',()=>{
+  for(const [code,stage,details] of [
+    ['VIDEO_SOURCE_TIMEOUT','source_select',{network_reason:'timeout'}],
+    ['VIDEO_MODEL_TRANSPORT_TIMEOUT','multi_video_model',{network_reason:'timeout'}],
+    ['VIDEO_TAB_TRANSPORT','video_tab',{network_reason:'dns'}],
+    ['VIDEO_MODEL_READ','multi_video_model',{network_reason:'reset',http_status:200}],
+    ['DEVICE_REGISTER_FAILED','device_register',{network_reason:'refused'}],
+    ['FALLBACK_API_FAILED_TIMEOUT','fallback_api',{network_reason:'timeout'}],
+    ['MEDIA_DOWNLOAD_FAILED','media_download',{network_reason:'unreachable'}],
+    ['RANGE_INIT_TRANSPORT_TIMEOUT','range_init',{network_reason:'timeout'}],
+    ['VIDEO_MODEL_EMPTY','multi_video_model',{http_status:200,response_bytes:0}],
+    ['VIDEO_TAB_EMPTY','video_tab',{http_status:204,response_bytes:0}],
+    ...[408,425,500,502,503,504].map(http_status=>['VIDEO_MODEL_HTTP','multi_video_model',{http_status}])
+  ]) assert.equal(retryablePreparation({code,stage,status:502,preparation:details}),true,code+JSON.stringify(details));
+});
+test('structured permanent, unknown, cancelled and exhausted failures do not spend a preparation retry',()=>{
+  const errors=[
+    {name:'AbortError'}, {recoveryComplete:true}, {stage:'playback_prepare'},
+    {code:'VIDEO_SOURCE_TIMEOUT',preparation:{}},
+    ...['VIDEO_MODEL_NO_QUALITY','VIDEO_MODEL_BUSINESS','VIDEO_MODEL_JSON','VIDEO_MODEL_MISSING','VIDEO_MODEL_LIST_EMPTY','PLAYBACK_PREPARE_FAILED','INVALID_INPUT'].map(code=>({code})),
+    ...[400,401,403,404,429].map(http_status=>({code:'VIDEO_MODEL_HTTP',stage:'multi_video_model',preparation:{http_status}})),
+    {code:'MEDIA_DECRYPT_FAILED',stage:'media_decrypt',preparation:{network_reason:'timeout'}},
+    {code:'CACHE_WRITE_FAILED',stage:'cache_write',preparation:{network_reason:'timeout'}},
+    {code:'VIDEO_MODEL_TRANSPORT',stage:'multi_video_model',preparation:{network_reason:'tls'}},
+    {code:'VIDEO_MODEL_TRANSPORT',stage:'multi_video_model',preparation:{network_reason:'cancelled'}},
+    {code:'VIDEO_MODEL_EMPTY',stage:'multi_video_model',preparation:{business_code:'101000',http_status:200}},
+    {code:'VIDEO_MODEL_HTTP',stage:'multi_video_model',upstreamStatus:403,preparation:null},
+    {code:'VIDEO_MODEL_READ',stage:'multi_video_model',preparation:{},message:'network timeout; please retry'},
+    {code:'UNKNOWN',stage:'source_select',preparation:{network_reason:'timeout'}}
+  ];
+  for(const patch of errors){
+    const error=transientPreparation(patch),recovery=create({maxAttempts:1});
+    assert.equal(retryablePreparation(error),false,JSON.stringify(patch));
+    assert.equal(recovery.nextPreparation(error),'stop');assert.equal(recovery.attempts(),0);
+  }
+});

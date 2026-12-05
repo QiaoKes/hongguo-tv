@@ -5340,15 +5340,23 @@
     return true;
   }
   function recoverPlaybackPreparation(playback, error, generation) {
-    if (typeof webosShell === 'undefined' || !webosShell || !playback || activePlayback !== playback ||
+    if (!playback || activePlayback !== playback ||
         playback.generation !== generation || generation !== feedGeneration || playback.owner !== accountEpoch ||
         applicationInBackground || applicationHidden() || !isPlaybackPage() || !error || error.name === 'AbortError' || error.recoveryComplete) return false;
-    var code = error.code || '';
-    var temporary = [408, 425, 429, 500, 502, 503, 504].indexOf(Number(error.status)) >= 0;
-    if (code === 'VIDEO_MODEL_HTTP' || code === 'ACCOUNT_DEVICE' ? !temporary :
-        ['VIDEO_MODEL_EMPTY', 'UPSTREAM_TIMEOUT', 'ETIMEDOUT', 'ESOCKETTIMEDOUT', 'ECONNRESET',
-          'ECONNREFUSED', 'EPIPE', 'EAI_AGAIN', 'ENETUNREACH', 'EHOSTUNREACH', 'ENETDOWN'].indexOf(code) < 0) return false;
-    if (playbackRecovery.next({ native: playbackEngineName() }) !== 'refresh') return false;
+    var engine = playbackEngineName();
+    if (typeof androidShell !== 'undefined' && androidShell && engine === 'mpv') {
+      // Only source preparation gets this one retry. Ordinary decoder/player
+      // errors keep MPV's existing recovery policy and cannot restart a loop.
+      if (playback.started || !playbackRecovery.nextPreparation || playbackRecovery.nextPreparation(error) !== 'refresh') return false;
+    } else {
+      if (typeof webosShell === 'undefined' || !webosShell) return false;
+      var code = error.code || '';
+      var temporary = [408, 425, 429, 500, 502, 503, 504].indexOf(Number(error.status)) >= 0;
+      if (code === 'VIDEO_MODEL_HTTP' || code === 'ACCOUNT_DEVICE' ? !temporary :
+          ['VIDEO_MODEL_EMPTY', 'UPSTREAM_TIMEOUT', 'ETIMEDOUT', 'ESOCKETTIMEDOUT', 'ECONNRESET',
+            'ECONNREFUSED', 'EPIPE', 'EAI_AGAIN', 'ENETUNREACH', 'EHOSTUNREACH', 'ENETDOWN'].indexOf(code) < 0) return false;
+      if (playbackRecovery.next({ native: engine }) !== 'refresh') return false;
+    }
     // The visible video may still be the previous episode at its end. Retry
     // the pending episode's saved position, never that old video's timestamp.
     var position = Math.max(0, Number(playback.position) || 0);

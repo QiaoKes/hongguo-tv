@@ -34,6 +34,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/aston314/hongguo-tv/core/internal/resolverwire"
 )
 
 const (
@@ -70,13 +72,14 @@ var miniReelCacheTokenRE = regexp.MustCompile(`^[a-f0-9]{24}$`)
 var miniReelCacheFileRE = regexp.MustCompile(`^[a-f0-9]{24}\.mp4$`)
 
 type miniReelOption struct {
-	URL      string
-	Key      []byte
-	Codec    string
-	Width    int
-	Height   int
-	Quality  string
-	Duration int
+	URL        string
+	BackupURLs []string
+	Key        []byte
+	Codec      string
+	Width      int
+	Height     int
+	Quality    string
+	Duration   int
 }
 
 type miniReelMediaJob struct {
@@ -1581,23 +1584,30 @@ func miniReelOptionsFromModel(optionModel map[string]any) []miniReelOption {
 		if miniReelIsByteVC2(codec) {
 			continue
 		}
-		rawURL := firstNonEmpty(miniReelToString(row["main_url"]), miniReelToString(row["backup_url"]))
-		if rawURL == "" {
-			switch backups := row["backup_url_list"].(type) {
-			case []any:
-				for _, backup := range backups {
-					if rawURL = miniReelToString(backup); rawURL != "" {
-						break
-					}
-				}
-			case []string:
-				if len(backups) > 0 {
-					rawURL = backups[0]
-				}
+		// Keep alternatives from the same row: they share codec, dimensions and key.
+		rawURLs := []string{miniReelToString(row["main_url"]), miniReelToString(row["backup_url"]), miniReelToString(row["backup_url_1"])}
+		switch backups := row["backup_url_list"].(type) {
+		case []any:
+			for _, backup := range backups {
+				rawURLs = append(rawURLs, miniReelToString(backup))
+			}
+		case []string:
+			rawURLs = append(rawURLs, backups...)
+		}
+		mediaURLs := make([]string, 0, 1+resolverwire.MaxBackupURLs)
+		seen := make(map[string]bool)
+		for _, raw := range rawURLs {
+			decoded := miniReelModelURL(raw, optionModel)
+			if !resolverwire.ValidMediaURL(decoded) || seen[decoded] {
+				continue
+			}
+			seen[decoded] = true
+			mediaURLs = append(mediaURLs, decoded)
+			if len(mediaURLs) == 1+resolverwire.MaxBackupURLs {
+				break
 			}
 		}
-		mediaURL := miniReelModelURL(rawURL, optionModel)
-		if !strings.HasPrefix(mediaURL, "https://") {
+		if len(mediaURLs) == 0 {
 			continue
 		}
 		key := []byte(nil)
@@ -1639,7 +1649,7 @@ func miniReelOptionsFromModel(optionModel map[string]any) []miniReelOption {
 		if height > 0 {
 			quality = strconv.Itoa(height) + "P"
 		}
-		options = append(options, miniReelOption{URL: mediaURL, Key: key, Codec: codec, Width: width, Height: height, Quality: quality, Duration: miniReelIntFromAny(optionModel["video_duration"])})
+		options = append(options, miniReelOption{URL: mediaURLs[0], BackupURLs: mediaURLs[1:], Key: key, Codec: codec, Width: width, Height: height, Quality: quality, Duration: miniReelIntFromAny(optionModel["video_duration"])})
 	}
 	return options
 }
@@ -1757,6 +1767,7 @@ func miniReelVideoTabOptionsWithClient(ctx context.Context, vid, endpoint string
 	}
 	defer resp.Body.Close()
 	diagnostic.HTTPStatus = &resp.StatusCode
+	diagnostic.Code = "VIDEO_TAB_HTTP"
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("MiniReel video_tab API HTTP %d", resp.StatusCode)
 	}

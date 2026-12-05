@@ -57,15 +57,32 @@ func miniReelSourceFallbackAllowed(err error) bool {
 	if err == nil {
 		return true
 	}
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+	if errors.Is(err, context.Canceled) {
 		return false
 	}
 	d := playbackPreparationDetails(err)
 	if d.BusinessCode != "" {
 		return false
 	}
+	// A request's own connection/read deadline is not cancellation of the
+	// preparation job. Its caller checks the owning context before advancing.
+	if d.NetworkReason != "" && d.NetworkReason != "cancelled" && d.NetworkReason != "tls" {
+		return true
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
 	if miniReelFreshFallbackRetryable(err) {
 		return true
+	}
+	if d.Stage == "video_tab" && (d.Code == "VIDEO_TAB_TRANSPORT" || d.Code == "VIDEO_TAB_READ") {
+		return true
+	}
+	if d.HTTPStatus != nil && (d.Stage == "video_tab" || d.Stage == "video_model" || d.Stage == "multi_video_model") {
+		status := *d.HTTPStatus
+		if status == 408 || status == 425 || status >= 500 && status <= 599 {
+			return true
+		}
 	}
 	switch d.Code {
 	case "VIDEO_MODEL_MISSING", "VIDEO_MODEL_LIST_EMPTY", "VIDEO_MODEL_JSON", "VIDEO_MODEL_NO_QUALITY", "DEVICE_REGISTER_FAILED", "DEVICE_REGISTER_READ":
@@ -141,20 +158,18 @@ func (s *miniReelSourceSequence) next(ctx context.Context) ([]miniReelOption, er
 		if provider == miniReelLegacyProvider {
 			limit = 14*time.Second - s.legacySpent
 			if limit <= 0 {
-				s.lastErr = context.DeadlineExceeded
 				continue
 			}
 		}
 		if provider == miniReelSingleProvider {
 			limit -= s.singleSpent
 			if limit <= 0 {
-				s.lastErr = context.DeadlineExceeded
 				continue
 			}
 		}
 		remaining := miniReelPlaybackRaceTimeout - s.spent
 		if remaining <= 0 {
-			return nil, context.DeadlineExceeded
+			return nil, s.timeoutError()
 		}
 		if limit > remaining {
 			limit = remaining
@@ -268,7 +283,17 @@ func (s *miniReelSourceSequence) next(ctx context.Context) ([]miniReelOption, er
 		}
 	}
 
+	if errors.Is(s.lastErr, context.DeadlineExceeded) && playbackPreparationDetails(s.lastErr).Code == "PLAYBACK_PREPARE_FAILED" {
+		return nil, s.timeoutError()
+	}
 	return nil, s.lastErr
+}
+
+func (s *miniReelSourceSequence) timeoutError() error {
+	elapsed := s.spent.Milliseconds()
+	return &playbackPreparationError{diagnostic: playbackPreparationDiagnostic{
+		Code: "VIDEO_SOURCE_TIMEOUT", Stage: "source_select", NetworkReason: "timeout", ElapsedMS: &elapsed,
+	}, cause: context.DeadlineExceeded}
 }
 
 // Capability limitations of Range keep their established full-download fallback.
@@ -312,7 +337,16 @@ func prepareMiniReelWithSources(ctx context.Context, job *miniReelMediaJob, seri
 			job.Err = wrapPlaybackPreparation(err, "source_select", "VIDEO_MODEL_NO_QUALITY")
 			return
 		}
-		err = prepare(option)
+		// Keep the selected rendition and key. Only a transient media failure
+		// moves to a backup supplied in that same upstream model.
+		for _, target := range miniReelMediaURLs(option) {
+			candidate := option
+			candidate.URL = target
+			err = prepare(candidate)
+			if err == nil || !miniReelMediaURLFallbackAllowed(ctx, err) {
+				break
+			}
+		}
 		if ctx.Err() != nil {
 			job.Err = ctx.Err()
 			return

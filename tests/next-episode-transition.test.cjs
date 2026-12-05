@@ -1420,3 +1420,69 @@ test('one healthy primary MPV binding retains the old frame without claiming the
     await f.c.libraryQueue;
   }
 });
+
+function enableAndroidPreparationRecovery(f) {
+  f.c.androidShell=true;
+  f.c.playbackRecovery=require('../core/cmd/hongguotv/ui/playback-recovery').create({maxAttempts:1});
+}
+function androidSourceTimeout(extra={}) {
+  return Object.assign(new Error('source selection budget exhausted'),{
+    code:'VIDEO_SOURCE_TIMEOUT',stage:'source_select',status:502,preparation:{network_reason:'timeout',elapsed_ms:30949},...extra
+  });
+}
+test('Android MPV retries source preparation once at the pending episode position with original auto-next semantics',async()=>{
+  for(const automatic of [false,true]) {
+    const f=fixture({engine:'mpv',native:true,sourceReplies:[androidSourceTimeout(),null]});enableAndroidPreparationRecovery(f);f.gate.resolve();
+    if(automatic)f.handlers.ended();else f.c.playFeedItem(0,2,17);
+    await settlePlayback(f,30);
+    assert.equal(f.resolverURLs.length,2);assert.equal(f.c.activePlayback.episode,2);
+    assert.equal(f.c.activePlayback.position,automatic?0:17,'old source at 120 seconds must not supply retry position');
+    assert.equal(f.c.activePlayback.timing.automatic_next,automatic);assert.equal(f.video.src,'/media/next.mp4');
+    assert.equal(f.c.playbackRecovery.attempts(),1);
+    for(const url of f.resolverURLs){const params=new URL(url,'http://local').searchParams;assert.equal(params.get('vid'),'222');assert.equal(params.get('mode'),'range');assert.equal(params.has('refresh'),false);}
+    assert(!f.calls.includes('status:暂时无法播放这集'));
+  }
+});
+test('Android MPV repeated source preparation failure stops after one fresh foreground request',async()=>{
+  const f=fixture({engine:'mpv',native:true,sourceReplies:[androidSourceTimeout(),androidSourceTimeout(),null]});enableAndroidPreparationRecovery(f);f.gate.resolve();
+  f.c.playFeedItem(0,2,0);await settlePlayback(f,30);
+  assert.equal(f.resolverURLs.length,2);assert(f.calls.includes('status:暂时无法播放这集'));
+  assert.equal(f.c.playbackRecovery.attempts(),1);
+});
+test('Android MPV permanent preparation failures and already-started playback cannot trigger automatic source restart',async()=>{
+  for(const error of [androidSourceTimeout({recoveryComplete:true}),
+    androidSourceTimeout({code:'VIDEO_MODEL_NO_QUALITY',stage:'multi_video_model'}),
+    androidSourceTimeout({code:'VIDEO_MODEL_HTTP',stage:'multi_video_model',preparation:{http_status:403}}),
+    androidSourceTimeout({code:'VIDEO_MODEL_HTTP',stage:'multi_video_model',preparation:{http_status:429}}),
+    androidSourceTimeout({code:'MEDIA_DECRYPT_FAILED',stage:'media_decrypt'})]){
+    const f=fixture({engine:'mpv',native:true,sourceReplies:[error,null]});enableAndroidPreparationRecovery(f);f.gate.resolve();
+    f.c.playFeedItem(0,2,0);await settlePlayback(f,20);assert.equal(f.resolverURLs.length,1);assert.equal(f.c.playbackRecovery.attempts(),0);
+  }
+  const f=fixture({engine:'mpv',native:true});enableAndroidPreparationRecovery(f);
+  assert.equal(f.c.recoverPlaybackPreparation(f.c.activePlayback,androidSourceTimeout(),f.c.feedGeneration),false);
+  assert.equal(f.c.playbackRecovery.next({native:'mpv'}),'stop');assert.equal(f.c.playbackRecovery.attempts(),0);
+});
+test('Android preparation recovery ignores stale ownership, generations, background, hidden pages and cancellation',()=>{
+  for(const changed of ['page','generation','playback-generation','account','hidden','background','abort','replaced']){
+    const f=fixture({engine:'mpv',native:true});enableAndroidPreparationRecovery(f);
+    const playback=f.c.activePlayback;playback.started=false;const error=androidSourceTimeout();
+    if(changed==='page')f.c.isPlaybackPage=()=>false;
+    if(changed==='generation')f.c.feedGeneration++;
+    if(changed==='playback-generation')playback.generation--;
+    if(changed==='account')f.c.accountEpoch++;
+    if(changed==='hidden')f.document.hidden=true;
+    if(changed==='background')f.c.applicationInBackground=true;
+    if(changed==='abort')error.name='AbortError';
+    if(changed==='replaced')f.c.activePlayback={...playback};
+    assert.equal(f.c.recoverPlaybackPreparation(playback,error,f.c.feedGeneration),false,changed);
+    assert.equal(f.c.playbackRecovery.attempts(),0);
+  }
+});
+test('a failed older pending source cannot retry after selecting another episode',async()=>{
+  const gate=deferred(),f=fixture({engine:'mpv',native:true});enableAndroidPreparationRecovery(f);f.gate.resolve();
+  f.c.fetchData=async url=>{f.resolverURLs.push(url);if(new URL(url,'http://local').searchParams.get('vid')==='222'){await gate.promise;throw androidSourceTimeout();}
+    return {path:'/media/episode3.mp4',quality:'720P'};};
+  f.c.playFeedItem(0,2,0);await settlePlayback(f);f.c.playFeedItem(0,3,0);await settlePlayback(f);
+  gate.resolve();await settlePlayback(f);
+  assert.equal(f.resolverURLs.length,2);assert.equal(f.video.src,'/media/episode3.mp4');assert.equal(f.c.activePlayback.episode,3);assert.equal(f.c.playbackRecovery.attempts(),0);
+});

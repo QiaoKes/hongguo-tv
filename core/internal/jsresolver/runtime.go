@@ -178,8 +178,7 @@ func (r *Resolver) Resolve(ctx context.Context, request resolverwire.Request) ([
 		return nil, errors.New("invalid JS resolver options")
 	}
 	for _, o := range result.Options {
-		u, err := url.Parse(o.URL)
-		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || len(o.URL) > 8192 || len(o.Key) > 128 || o.Width < 0 || o.Height < 0 || o.Duration < 0 || o.Quality == "" || o.Codec == "" {
+		if !o.ValidMediaURLs() || len(o.Key) > 128 || o.Width < 0 || o.Height < 0 || o.Duration < 0 || o.Quality == "" || o.Codec == "" {
 			return nil, errors.New("invalid JS media option")
 		}
 	}

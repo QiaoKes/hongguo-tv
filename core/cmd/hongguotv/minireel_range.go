@@ -32,6 +32,7 @@ var miniReelRangeRetryDelays = [...]time.Duration{300 * time.Millisecond, 700 * 
 // index. Media bytes stay upstream until the browser asks for them.
 type miniReelRangeSource struct {
 	URL         string
+	BackupURLs  []string
 	ETag        string
 	Length      int64
 	Prefix      []byte
@@ -83,7 +84,10 @@ func resolveMiniReelMediaRangeQualityMode(ctx context.Context, seriesID, vid, qu
 	if err == nil {
 		return result, nil
 	}
-	if !allowStandardFallback {
+	// A different reading mode cannot repair a failed model request. Leave
+	// source recovery to the single foreground retry instead of spending the
+	// same source budget again under a whole-file job.
+	if !allowStandardFallback || playbackPreparationDetails(err).Stage != "range_init" {
 		return nil, fmt.Errorf("按需读取准备失败: %w", err)
 	}
 	// Unsupported MP4 layouts, weak/missing validators, and upstream servers
@@ -134,7 +138,7 @@ func openMiniReelRangeSource(ctx context.Context, option miniReelOption, vid str
 		return nil, err
 	}
 	firstEnd := miniReelRangeProbeBytes - 1
-	response, err := miniReelDoRange(ctx, option.URL, 0, firstEnd, "")
+	response, err := miniReelDoRangeWithTimeout(ctx, option.URL, 0, firstEnd, "", miniReelRangeRequestTimeout)
 	if err != nil {
 		return nil, err
 	}
@@ -184,7 +188,8 @@ func openMiniReelRangeSource(ctx context.Context, option miniReelOption, vid str
 		return nil, err
 	}
 	source := &miniReelRangeSource{URL: option.URL, ETag: etag, Length: length, Prefix: prefix,
-		Samples: samples, Key: append([]byte(nil), option.Key...), VID: vid, Quality: option.Quality,
+		BackupURLs: append([]string(nil), option.BackupURLs...),
+		Samples:    samples, Key: append([]byte(nil), option.Key...), VID: vid, Quality: option.Quality,
 		Codec: option.Codec, CodecMode: codecMode, ContentType: contentType,
 		Width: option.Width, Height: option.Height}
 	return source, nil
@@ -194,7 +199,7 @@ func fetchMiniReelInitialPrefix(ctx context.Context, target, etag string, length
 	started := time.Now()
 	diagnostic := playbackPreparationDiagnostic{Code: "RANGE_INIT_TRANSPORT", Stage: "range_init"}
 	defer func() { err = finishPlaybackPreparation(err, diagnostic, started) }()
-	response, err := miniReelDoRange(ctx, target, 0, end-1, "")
+	response, err := miniReelDoRangeWithTimeout(ctx, target, 0, end-1, "", miniReelRangeRequestTimeout)
 	if err != nil {
 		return nil, err
 	}
@@ -354,7 +359,12 @@ func miniReelRangeMemorySize(source *miniReelRangeSource) int64 {
 	if source == nil {
 		return 0
 	}
-	size := int64(len(source.Prefix) + len(source.Key) + 128)
+	source.mu.RLock()
+	defer source.mu.RUnlock()
+	size := int64(len(source.Prefix) + len(source.Key) + len(source.URL) + 128)
+	for _, target := range source.BackupURLs {
+		size += int64(len(target))
+	}
 	for _, sample := range source.Samples {
 		size += 64 + int64(len(sample.IV))
 	}
@@ -402,6 +412,12 @@ func (source *miniReelRangeSource) fetch(ctx context.Context, start, end int64) 
 		} else if response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden ||
 			response.StatusCode == http.StatusNotFound || response.StatusCode == http.StatusGone {
 			response.Body.Close()
+			if source.useBackup(ctx, target) {
+				source.mu.RLock()
+				target = source.URL
+				source.mu.RUnlock()
+				continue
+			}
 			if refreshed {
 				return nil, fmt.Errorf("upstream Range HTTP %d after URL refresh", response.StatusCode)
 			}
@@ -463,6 +479,12 @@ func (source *miniReelRangeSource) fetch(ctx context.Context, start, end int64) 
 		if failures > miniReelRangeRetries {
 			break
 		}
+		if source.useBackup(ctx, target) {
+			source.mu.RLock()
+			target = source.URL
+			source.mu.RUnlock()
+			continue
+		}
 		delayIndex := failures - 1
 		if delayIndex >= len(miniReelRangeRetryDelays) {
 			delayIndex = len(miniReelRangeRetryDelays) - 1
@@ -492,6 +514,46 @@ func miniReelReadPartial(reader io.Reader, maxBytes int64) ([]byte, error) {
 
 func miniReelRangeStatusRetryable(status int) bool {
 	return status == http.StatusRequestTimeout || status == http.StatusTooEarly || status == http.StatusTooManyRequests || status >= 500
+}
+
+// A CDN change cannot change the active byte stream: verify both its strong
+// ETag and total length before continuing from a partially received offset.
+// Candidates are consumed once and shared across concurrent range requests.
+func (source *miniReelRangeSource) useBackup(ctx context.Context, failedURL string) bool {
+	source.refreshMu.Lock()
+	defer source.refreshMu.Unlock()
+	for ctx.Err() == nil {
+		source.mu.Lock()
+		if source.URL != failedURL {
+			source.mu.Unlock()
+			return true
+		}
+		if len(source.BackupURLs) == 0 {
+			source.mu.Unlock()
+			return false
+		}
+		target := source.BackupURLs[0]
+		source.BackupURLs = source.BackupURLs[1:]
+		source.mu.Unlock()
+		if target == failedURL {
+			continue
+		}
+		probe, err := miniReelDoRangeWithTimeout(ctx, target, 0, 0, "", miniReelRangeRequestTimeout)
+		if err != nil {
+			continue
+		}
+		start, end, total, ok := parseMiniReelContentRange(probe.Header.Get("Content-Range"))
+		matches := probe.StatusCode == http.StatusPartialContent && ok && start == 0 && end == 0 &&
+			total == source.Length && strings.TrimSpace(probe.Header.Get("ETag")) == source.ETag
+		probe.Body.Close()
+		if matches && ctx.Err() == nil {
+			source.mu.Lock()
+			source.URL = target
+			source.mu.Unlock()
+			return true
+		}
+	}
+	return false
 }
 
 func (source *miniReelRangeSource) refreshURL(ctx context.Context, failedURL string) error {
@@ -530,6 +592,7 @@ func (source *miniReelRangeSource) refreshURL(ctx context.Context, failedURL str
 	source.mu.Lock()
 	if source.URL == failedURL {
 		source.URL = selected.URL
+		source.BackupURLs = append([]string(nil), selected.BackupURLs...)
 	}
 	source.mu.Unlock()
 	return nil
