@@ -366,6 +366,13 @@ func (c *passportClient) cloudGzipJSON(ctx context.Context, path string, q url.V
 }
 
 func (c *passportClient) cloudJSONBody(ctx context.Context, path, method string, q url.Values, body []byte, contentType string, headers http.Header) (map[string]any, error) {
+	if path == "/novel/player/multi_video_detail/preload/v1" {
+		// Directory, engagement and library metadata share this player endpoint.
+		// Keep the required UA local; never mutate the shared account client.
+		preload := *c
+		preload.userAgent = miniReelMobileV5UA
+		c = &preload
+	}
 	p, err := c.requestWithSignatureHeaders(ctx, path, method, q, body, contentType, passportSignatureFull, headers)
 	if err != nil {
 		return nil, err

@@ -51,6 +51,10 @@ func TestEngagementReadProtocolAndMissingCommentFallback(t *testing.T) {
 		calls = append(calls, r.URL.Path)
 		switch r.URL.Path {
 		case "/novel/player/multi_video_detail/preload/v1":
+			if r.UserAgent() != miniReelMobileV5UA {
+				// The live endpoint returns an empty HTTP 200 for the account UA.
+				return
+			}
 			if r.Method != http.MethodPost {
 				t.Error("wrong preload method")
 			}
@@ -62,6 +66,9 @@ func TestEngagementReadProtocolAndMissingCommentFallback(t *testing.T) {
 			}
 			ioJSON(w, `{"code":0,"data":{"`+fixtureSeries+`":{"video_data":{"series_id_str":"`+fixtureSeries+`","followed_cnt":388000,"video_list":[{"vid":"`+fixtureVideo+`","digged_count":13000}]}}}}`)
 		case "/novel/commentapi/comment/list/" + fixtureVideo + "/v1/":
+			if r.UserAgent() != defaultHongguoUA {
+				t.Error("preload User-Agent leaked into comment requests")
+			}
 			if r.URL.Query().Get("book_id") != fixtureSeries {
 				t.Error("wrong comment series")
 			}
@@ -81,5 +88,8 @@ func TestEngagementReadProtocolAndMissingCommentFallback(t *testing.T) {
 	}
 	if len(calls) != 2 {
 		t.Fatalf("wrong requests: %v", calls)
+	}
+	if c.userAgent != "" {
+		t.Fatal("engagement mutated the shared account client")
 	}
 }

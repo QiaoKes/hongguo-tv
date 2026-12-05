@@ -48,9 +48,6 @@ func (c *hongguoClient) SeriesDetail(ctx context.Context, seriesID string) (Seri
 	// Public metadata uses an independent anonymous identity. Do not borrow
 	// account cookies or consume an identity belonging to playback resolution.
 	client := newPassportClient(accountSession{DeviceID: miniReelRandomID(), InstallID: miniReelRandomID(), Cookies: map[string]string{}})
-	// The preload endpoint returns HTTP 200 with no body for the account
-	// User-Agent. Use the existing player UA; account requests stay unchanged.
-	client.userAgent = miniReelMobileV5UA
 	client.base = c.apiBase
 	client.http.Transport = c.httpClient.Transport
 	payload, err := client.cloudJSON(ctx, "/novel/player/multi_video_detail/preload/v1", http.MethodPost, nil, map[string]any{
