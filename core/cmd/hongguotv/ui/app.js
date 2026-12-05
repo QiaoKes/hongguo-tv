@@ -10302,6 +10302,24 @@
       loadCatalog(uiText('nav.recommend', '推荐'));
     }
   }
+  function initPlayerClock() {
+    var clock = document.getElementById('player-clock');
+    var formatter = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+    var timer = 0;
+    function update() {
+      clearTimeout(timer);
+      if (document.hidden) return;
+      var now = new Date();
+      clock.textContent = formatter.format(now);
+      clock.dateTime = now.toISOString();
+      timer = setTimeout(update, 60000 - now.getTime() % 60000);
+    }
+    document.addEventListener('visibilitychange', update);
+    window.addEventListener('pageshow', update);
+    window.addEventListener('pagehide', function () { clearTimeout(timer); });
+    update();
+  }
+  initPlayerClock();
   updateWebOSAudioSettings();
   initRecommendationDirectionSettings();
   initRecommendationAutoCinemaSettings();
