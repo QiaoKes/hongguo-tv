@@ -45,19 +45,7 @@ func (c *hongguoClient) SeriesDetail(ctx context.Context, seriesID string) (Seri
 	if webErr == nil && completeSeriesDirectory(web.Drama) {
 		return web, nil
 	}
-	// Public metadata uses an independent anonymous identity. Do not borrow
-	// account cookies or consume an identity belonging to playback resolution.
-	client := newPassportClient(accountSession{DeviceID: miniReelRandomID(), InstallID: miniReelRandomID(), Cookies: map[string]string{}})
-	client.base = c.apiBase
-	client.http.Transport = c.httpClient.Transport
-	payload, err := client.cloudJSON(ctx, "/novel/player/multi_video_detail/preload/v1", http.MethodPost, nil, map[string]any{
-		"dr_scene": "preload", "series_id": seriesID,
-		"biz_param": map[string]any{"detail_page_version": 0, "disable_digg_stat": false, "disable_video_relate_book": false, "need_all_video_definition": false, "need_mp4_align": false, "source": 7, "use_os_player": false, "use_server_dns": false},
-	})
-	if err != nil {
-		return SeriesDetailResult{}, err
-	}
-	app, err := parseAppSeriesDirectory(payload, seriesID)
+	app, err := c.appSeriesDirectory(ctx, seriesID)
 	if err != nil {
 		return SeriesDetailResult{}, err
 	}
@@ -81,6 +69,76 @@ func (c *hongguoClient) SeriesDetail(ctx context.Context, seriesID string) (Seri
 		return web, nil
 	}
 	return app, nil
+}
+
+func (c *hongguoClient) appSeriesDirectory(ctx context.Context, seriesID string) (SeriesDetailResult, error) {
+	// Public metadata owns an anonymous identity, separate from account and
+	// playback identities. Never replay account cookies on another host.
+	client := newPassportClient(accountSession{DeviceID: miniReelRandomID(), InstallID: miniReelRandomID(), Cookies: map[string]string{}})
+	client.http.Transport = c.httpClient.Transport
+	read := func(ctx context.Context, base string) (SeriesDetailResult, error) {
+		requestClient := *client
+		requestClient.base = base
+		payload, err := requestClient.cloudJSON(ctx, "/novel/player/multi_video_detail/preload/v1", http.MethodPost, nil, map[string]any{
+			"dr_scene": "preload", "series_id": seriesID,
+			"biz_param": map[string]any{"detail_page_version": 0, "disable_digg_stat": false, "disable_video_relate_book": false, "need_all_video_definition": false, "need_mp4_align": false, "source": 7, "use_os_player": false, "use_server_dns": false},
+		})
+		if err != nil {
+			return SeriesDetailResult{}, err
+		}
+		return parseAppSeriesDirectory(payload, seriesID)
+	}
+	if c.apiBase != defaultHongguoAPI {
+		return read(ctx, c.apiBase)
+	}
+	// The api5 CDN can be unreachable while api3 is healthy. Hedge this one
+	// anonymous read after a short grace period; only a complete, exact-series
+	// directory may win. A fast primary still makes just one request.
+	raceCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	type result struct {
+		detail SeriesDetailResult
+		err    error
+	}
+	results := make(chan result, 2)
+	start := func(base string) {
+		go func() {
+			detail, err := read(raceCtx, base)
+			results <- result{detail: detail, err: err}
+		}()
+	}
+	start(c.apiBase)
+	timer := time.NewTimer(350 * time.Millisecond)
+	defer timer.Stop()
+	pending, alternateStarted := 1, false
+	startAlternate := func() {
+		if alternateStarted || raceCtx.Err() != nil {
+			return
+		}
+		alternateStarted = true
+		pending++
+		start("https://api3-normal-sinfonlineb.fqnovel.com")
+	}
+	var lastErr error
+	for pending > 0 {
+		select {
+		case <-ctx.Done():
+			return SeriesDetailResult{}, ctx.Err()
+		case <-timer.C:
+			startAlternate()
+		case item := <-results:
+			pending--
+			if ctx.Err() != nil {
+				return SeriesDetailResult{}, ctx.Err()
+			}
+			if item.err == nil {
+				return item.detail, nil
+			}
+			lastErr = item.err
+			startAlternate()
+		}
+	}
+	return SeriesDetailResult{}, lastErr
 }
 
 func parseAppSeriesDirectory(payload map[string]any, seriesID string) (SeriesDetailResult, error) {

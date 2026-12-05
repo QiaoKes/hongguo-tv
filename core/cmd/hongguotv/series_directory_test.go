@@ -282,3 +282,103 @@ func TestSeriesDirectoryCancellationStopsFallback(t *testing.T) {
 		})
 	}
 }
+
+func TestSeriesDirectoryProductionRouteRecovery(t *testing.T) {
+	for _, mode := range []string{"healthy", "stalled", "incomplete", "both-invalid"} {
+		t.Run(mode, func(t *testing.T) {
+			payload, _ := json.Marshal(directoryFixture(t))
+			var primary, alternate atomic.Int32
+			cancelled := make(chan struct{}, 1)
+			c := newHongguoClient()
+			c.httpClient.Transport = miniReelTestRoundTripper(func(r *http.Request) (*http.Response, error) {
+				if r.URL.Path != "/novel/player/multi_video_detail/preload/v1" || r.Header.Get("Cookie") != "" || r.Header.Get("X-Tt-Token") != "" || r.UserAgent() != miniReelMobileV5UA {
+					t.Error("directory route changed protocol or leaked credentials")
+				}
+				body := string(payload)
+				switch r.URL.Host {
+				case "api5-normal-sinfonlineb.fqnovel.com":
+					primary.Add(1)
+					if mode == "stalled" {
+						<-r.Context().Done()
+						cancelled <- struct{}{}
+						return nil, r.Context().Err()
+					}
+					if mode != "healthy" {
+						body = `{"code":0,"data":{}}`
+					}
+				case "api3-normal-sinfonlineb.fqnovel.com":
+					alternate.Add(1)
+					if mode == "both-invalid" {
+						body = `{"code":0,"data":{}}`
+					}
+				default:
+					t.Errorf("unexpected directory host %s", r.URL.Host)
+				}
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
+			})
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			detail, err := c.appSeriesDirectory(ctx, directoryFixtureID)
+			if mode == "both-invalid" {
+				if err == nil || len(detail.VidList) != 0 {
+					t.Fatal("accepted an incomplete directory")
+				}
+			} else if err != nil || len(detail.VidList) != 5 || detail.VidList[3] != "9000000000000000014" {
+				t.Fatalf("directory recovery failed: count=%d err=%v", len(detail.VidList), err)
+			}
+			wantAlternate := int32(1)
+			if mode == "healthy" {
+				wantAlternate = 0
+			}
+			if primary.Load() != 1 || alternate.Load() != wantAlternate {
+				t.Fatalf("unbounded or unnecessary requests: primary=%d alternate=%d", primary.Load(), alternate.Load())
+			}
+			if mode == "stalled" {
+				select {
+				case <-cancelled:
+				case <-time.After(time.Second):
+					t.Fatal("winning route left stalled request running")
+				}
+			}
+		})
+	}
+}
+
+func TestSeriesDirectoryProductionCancellation(t *testing.T) {
+	started := make(chan struct{}, 2)
+	stopped := make(chan struct{}, 2)
+	c := newHongguoClient()
+	c.httpClient.Transport = miniReelTestRoundTripper(func(r *http.Request) (*http.Response, error) {
+		started <- struct{}{}
+		<-r.Context().Done()
+		stopped <- struct{}{}
+		return nil, r.Context().Err()
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { _, err := c.appSeriesDirectory(ctx, directoryFixtureID); done <- err }()
+	for i := 0; i < 2; i++ {
+		select {
+		case <-started:
+		case <-time.After(time.Second):
+			t.Fatal("bounded alternate did not start")
+		}
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatal("cancellation was replaced by a route error", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("cancelled directory did not return")
+	}
+	for i := 0; i < 2; i++ {
+		select {
+		case <-stopped:
+		case <-time.After(time.Second):
+			t.Fatal("cancelled directory left a request running")
+		}
+	}
+}
