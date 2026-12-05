@@ -81,7 +81,7 @@ function startup({ page, home = '', bridgeError = false, accountReady = true, mi
   const homeStart = app.indexOf('  function openHomeProgram(');
   const homeEnd = app.indexOf('\n  window.HongguoTV =', homeStart);
   const start = app.indexOf('  function openStartupPage(');
-  const end = app.indexOf('\n  updateWebOSAudioSettings();', start);
+  const end = app.indexOf('\n  function initPlayerClock(', start);
   assert.ok(homeStart >= 0 && homeEnd > homeStart && start >= 0 && end > start);
   vm.runInContext(app.slice(homeStart, homeEnd) + app.slice(start, end), c);
   c.window.HongguoTV = { openHomeProgram: c.openHomeProgram };
