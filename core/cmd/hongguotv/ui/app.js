@@ -9743,6 +9743,7 @@
   document.querySelectorAll('.account-input').forEach(function (field) { if (!desktopShell) field.addEventListener('click', function () { openAccountKeypad(field); }); });
 
   engagement = window.HongguoEngagement.create({
+    canRetry: function () { return !applicationHidden() && !applicationInBackground; },
     request: function (target) {
       var controller = new AbortController();
       return { abort: function () { controller.abort(); }, promise: fetchData('/api/v1/player/stats?' + new URLSearchParams(target), { signal: controller.signal }) };
@@ -9759,6 +9760,13 @@
       });
     }
   });
+
+  function refreshEngagement() {
+    if (applicationHidden() || applicationInBackground || !activePlayback || !featuredItem || activePlayback.item.series_id !== featuredItem.series_id) return;
+    engagement.select({ series_id: featuredItem.series_id, vid: activePlayback.vid });
+  }
+  window.addEventListener('online', refreshEngagement);
+  document.addEventListener('visibilitychange', refreshEngagement);
 
   smsVerification = window.HongguoSMSVerification.create({
     canPoll: function () { return pageMode() === 'account' && !applicationHidden(); },

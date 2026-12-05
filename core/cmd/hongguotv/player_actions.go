@@ -190,7 +190,11 @@ func (c *passportClient) Replies(ctx context.Context, q url.Values) (DiscussionR
 	if !ok {
 		return DiscussionResult{}, errors.New("回复列表格式无效")
 	}
-	out := DiscussionResult{Items: []DiscussionItem{}, HasMore: asBool(info["has_more"]), NextCursor: asString(info["cursor"]), Total: asInt(info["total"])}
+	total, err := discussionTotal(info)
+	if err != nil {
+		return DiscussionResult{}, err
+	}
+	out := DiscussionResult{Items: []DiscussionItem{}, HasMore: asBool(info["has_more"]), NextCursor: asString(info["cursor"]), Total: total}
 	for _, value := range rows {
 		row, _ := asMap(value)
 		if reply, ok := asMap(row["reply"]); ok {

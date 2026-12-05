@@ -29,6 +29,14 @@ type DiscussionResult struct {
 	WindowEnd  int64            `json:"window_end,omitempty"`
 }
 
+func discussionTotal(info map[string]any) (int, error) {
+	total := engagementCount(info["total"])
+	if total == nil || int64(int(*total)) != *total {
+		return 0, errors.New("评论响应缺少有效总数")
+	}
+	return int(*total), nil
+}
+
 func (c *passportClient) Discussion(ctx context.Context, q url.Values, danmaku bool) (DiscussionResult, error) {
 	series, vid := q.Get("series_id"), q.Get("vid")
 	if !validID(series) || !validID(vid) || series == "0" || vid == "0" {
@@ -71,7 +79,11 @@ func (c *passportClient) Discussion(ctx context.Context, q url.Values, danmaku b
 	if !ok {
 		return DiscussionResult{}, errors.New("评论响应缺少分页信息")
 	}
-	out := DiscussionResult{Items: []DiscussionItem{}, HasMore: asBool(info["has_more"]), NextCursor: asString(info["cursor"]), Total: asInt(info["total"])}
+	total, e := discussionTotal(info)
+	if e != nil {
+		return DiscussionResult{}, e
+	}
+	out := DiscussionResult{Items: []DiscussionItem{}, HasMore: asBool(info["has_more"]), NextCursor: asString(info["cursor"]), Total: total}
 	rows, ok := d["data_list"].([]any)
 	if !ok {
 		return DiscussionResult{}, errors.New("评论列表格式无效")

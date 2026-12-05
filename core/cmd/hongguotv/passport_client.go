@@ -147,8 +147,15 @@ func (c *passportClient) requestWithSignatureHeaders(ctx context.Context, path, 
 	if resp.StatusCode != 200 {
 		return nil, newPassportHTTPError(resp)
 	}
-	b, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20+1))
-	if err != nil || len(b) > 4<<20 {
+	limit := int64(4 << 20)
+	switch path {
+	case "/reading/bookapi/bookmall/tab/v", "/reading/bookapi/bookmall/cell/change/v", "/reading/bookapi/bookmall/cell/change/v1/":
+		// Recommendation cells include embedded video models. Real comic feed
+		// pages exceed 4 MiB; keep the larger cap local to these list reads.
+		limit = 16 << 20
+	}
+	b, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil || int64(len(b)) > limit {
 		return nil, errors.New("红果账号响应读取失败")
 	}
 	if len(b) == 0 {

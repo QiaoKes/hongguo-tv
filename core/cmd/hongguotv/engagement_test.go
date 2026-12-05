@@ -45,6 +45,23 @@ func TestEpisodeCoverRequiresHTTPSURL(t *testing.T) {
 	}
 }
 
+func TestEngagementRejectsConflictingSeriesIdentities(t *testing.T) {
+	for _, where := range []string{"video", "episode"} {
+		t.Run(where, func(t *testing.T) {
+			row := map[string]any{"vid": fixtureVideo, "series_id_str": fixtureSeries, "digged_count": 7}
+			video := map[string]any{"series_id_str": fixtureSeries, "video_list": []any{row}}
+			if where == "video" {
+				video["series_id"] = "99999"
+			} else {
+				row["series_id"] = "99999"
+			}
+			if _, err := engagementFromVideo(fixtureSeries, fixtureVideo, video); err == nil {
+				t.Fatal("conflicting series identity accepted")
+			}
+		})
+	}
+}
+
 func TestEngagementReadProtocolAndMissingCommentFallback(t *testing.T) {
 	calls := []string{}
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -91,5 +108,108 @@ func TestEngagementReadProtocolAndMissingCommentFallback(t *testing.T) {
 	}
 	if c.userAgent != "" {
 		t.Fatal("engagement mutated the shared account client")
+	}
+}
+
+func TestEngagementMissingDiscussionTotalDoesNotInventZero(t *testing.T) {
+	c, close := listFixtureClient(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/novel/player/multi_video_detail/preload/v1" {
+			ioJSON(w, `{"code":0,"data":{"`+fixtureSeries+`":{"video_data":{"series_id_str":"`+fixtureSeries+`","followed_cnt":2,"video_list":[{"vid":"`+fixtureVideo+`","digged_count":0}]}}}}`)
+		} else {
+			ioJSON(w, `{"code":0,"data":{"common_list_info":{},"data_list":[]}}`)
+		}
+	})
+	defer close()
+	out, err := c.Engagement(context.Background(), fixtureSeries, fixtureVideo)
+	if err != nil || out.Likes == nil || *out.Likes != 0 || out.Favorites == nil || *out.Favorites != 2 || out.Comments != nil {
+		t.Fatalf("missing comment total was reported as zero: %+v %v", out, err)
+	}
+}
+
+func TestEngagementCreatorAlbumUsesVerifiedUploadStatistics(t *testing.T) {
+	const uploadID = "7699812380099742744"
+	for _, mode := range []string{"counts", "comment-fallback", "not-member", "wrong-album", "conflicting-album", "wrong-upload", "wrong-type"} {
+		t.Run(mode, func(t *testing.T) {
+			vid := uploadID
+			if mode == "not-member" {
+				vid = "99999"
+			}
+			reads, uploadReads := 0, 0
+			album := creatorAlbumFixture(t)
+			c, close := listFixtureClient(func(w http.ResponseWriter, r *http.Request) {
+				reads++
+				switch r.URL.Path {
+				case "/novel/player/album_detail/v1/":
+					if r.UserAgent() != defaultHongguoUA {
+						t.Error("album request inherited preload UA")
+					}
+					json.NewEncoder(w).Encode(album)
+				case "/novel/player/multi_video_detail/preload/v1":
+					if r.UserAgent() != miniReelMobileV5UA {
+						t.Error("upload metadata missed preload UA")
+					}
+					var body struct {
+						SeriesID string `json:"series_id"`
+					}
+					json.NewDecoder(r.Body).Decode(&body)
+					id := body.SeriesID
+					video := map[string]any{"series_id_str": id, "content_type": "1003", "followed_cnt": 42}
+					if id == fixtureAlbumID {
+						if mode == "conflicting-album" {
+							video["series_id"] = "99999"
+						}
+						if mode == "wrong-album" {
+							video["series_id_str"] = "99999"
+						}
+					} else {
+						uploadReads++
+						if id != uploadID {
+							t.Error("requested non-member upload")
+						}
+						video["content_type"], video["followed_cnt"] = "1001", 901
+						row := map[string]any{"vid": id, "digged_count": 7, "comment_count": 9}
+						if mode == "comment-fallback" {
+							delete(row, "comment_count")
+						}
+						if mode == "wrong-upload" {
+							video["series_id_str"] = "99999"
+						}
+						if mode == "wrong-type" {
+							video["content_type"] = "1004"
+						}
+						video["video_list"] = []any{row}
+					}
+					json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{id: map[string]any{"video_data": video}}})
+				case "/novel/commentapi/comment/list/" + uploadID + "/v1/":
+					if r.URL.Query().Get("book_id") != uploadID {
+						t.Error("comment fallback used catalogue ID")
+					}
+					ioJSON(w, `{"code":0,"data":{"common_list_info":{"total":9},"data_list":[]}}`)
+				default:
+					t.Error("unexpected statistics request")
+				}
+			})
+			defer close()
+			out, err := c.Engagement(context.Background(), fixtureAlbumID, vid)
+			if mode != "counts" && mode != "comment-fallback" {
+				if err == nil {
+					t.Fatal("unverified upload statistics accepted")
+				}
+				if (mode == "not-member" || mode == "wrong-album" || mode == "conflicting-album") && uploadReads != 0 {
+					t.Fatal("unverified membership triggered upload read")
+				}
+				return
+			}
+			if err != nil || out.SeriesID != fixtureAlbumID || out.VideoID != vid || out.Likes == nil || *out.Likes != 7 || out.Comments == nil || *out.Comments != 9 || out.Favorites == nil || *out.Favorites != 42 || out.Metadata == nil || out.Metadata.ContentType != "1003" {
+				t.Fatalf("wrong album/upload statistics: %+v err=%v", out, err)
+			}
+			wantReads := 3
+			if mode == "comment-fallback" {
+				wantReads = 4
+			}
+			if reads != wantReads {
+				t.Fatalf("unexpected extra reads: %d", reads)
+			}
+		})
 	}
 }

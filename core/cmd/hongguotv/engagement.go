@@ -63,10 +63,21 @@ func engagementCount(value any) *int64 {
 	return &n
 }
 
+func engagementSeriesMatches(video map[string]any, series string) bool {
+	if firstNonEmpty(video["series_id_str"], video["series_id"]) != series {
+		return false
+	}
+	for _, field := range []string{"series_id_str", "series_id"} {
+		if id := asString(video[field]); id != "" && id != series {
+			return false
+		}
+	}
+	return true
+}
+
 func engagementFromVideo(series, vid string, video map[string]any) (Engagement, error) {
 	out := Engagement{SeriesID: series, VideoID: vid}
-	identity := firstNonEmpty(asString(video["series_id_str"]), asString(video["series_id"]))
-	if identity != series {
+	if !engagementSeriesMatches(video, series) {
 		return out, errors.New("短剧统计身份不一致")
 	}
 	out.Favorites = engagementCount(video["followed_cnt"])
@@ -81,8 +92,10 @@ func engagementFromVideo(series, vid string, video map[string]any) (Engagement, 
 		if asString(row["vid"]) != vid {
 			continue
 		}
-		if id := asString(row["series_id"]); id != "" && id != series {
-			return out, errors.New("集统计身份不一致")
+		for _, field := range []string{"series_id", "series_id_str"} {
+			if id := asString(row[field]); id != "" && id != series {
+				return out, errors.New("集统计身份不一致")
+			}
 		}
 		out.Likes = engagementCount(row["digged_count"])
 		out.Comments = engagementCount(row["comment_count"])
@@ -96,24 +109,25 @@ func (c *passportClient) Engagement(ctx context.Context, series, vid string) (En
 	if !validID(series) || !validID(vid) || series == "0" || vid == "0" {
 		return Engagement{}, errors.New("短剧或视频 ID 无效")
 	}
-	p, err := c.cloudJSON(ctx, "/novel/player/multi_video_detail/preload/v1", http.MethodPost, nil, map[string]any{
-		"dr_scene": "preload", "series_id": series,
-		"biz_param": map[string]any{"detail_page_version": 0, "disable_digg_stat": false, "disable_video_relate_book": false, "need_all_video_definition": false, "need_mp4_align": false, "source": 7, "use_os_player": false, "use_server_dns": false},
-	})
+	video, err := c.engagementVideo(ctx, series)
 	if err != nil {
 		return Engagement{}, err
 	}
-	data, _ := asMap(p["data"])
-	row, _ := asMap(data[series])
-	video, _ := asMap(row["video_data"])
 	out, err := engagementFromVideo(series, vid, video)
+	commentSeries := series
+	if err != nil && asString(video["content_type"]) == creatorAlbumContentType && engagementSeriesMatches(video, series) {
+		// An album is a catalogue, while each upload owns its own statistics.
+		// Verify membership using its complete directory before changing IDs.
+		err = c.albumEngagement(ctx, series, vid, &out)
+		commentSeries = vid
+	}
 	if err != nil {
 		return out, err
 	}
 	if out.Comments == nil {
 		// Some episode rows omit comment_count. Use the existing current-VID
 		// discussion protocol rather than reusing the first episode's count.
-		discussion, e := c.Discussion(ctx, url.Values{"series_id": {series}, "vid": {vid}}, false)
+		discussion, e := c.Discussion(ctx, url.Values{"series_id": {commentSeries}, "vid": {vid}}, false)
 		if e == nil {
 			n := int64(discussion.Total)
 			if n >= 0 {
@@ -122,6 +136,53 @@ func (c *passportClient) Engagement(ctx context.Context, series, vid string) (En
 		}
 	}
 	return out, nil
+}
+
+func (c *passportClient) engagementVideo(ctx context.Context, series string) (map[string]any, error) {
+	p, err := c.cloudJSON(ctx, "/novel/player/multi_video_detail/preload/v1", http.MethodPost, nil, map[string]any{
+		"dr_scene": "preload", "series_id": series,
+		"biz_param": map[string]any{"detail_page_version": 0, "disable_digg_stat": false, "disable_video_relate_book": false, "need_all_video_definition": false, "need_mp4_align": false, "source": 7, "use_os_player": false, "use_server_dns": false},
+	})
+	if err != nil {
+		return nil, err
+	}
+	data, _ := asMap(p["data"])
+	row, _ := asMap(data[series])
+	video, _ := asMap(row["video_data"])
+	return video, nil
+}
+
+func (c *passportClient) albumEngagement(ctx context.Context, series, vid string, out *Engagement) error {
+	p, err := c.cloudJSON(ctx, "/novel/player/album_detail/v1/", http.MethodPost, nil, map[string]any{
+		"album_id": series, "series_ids": []int64{}, "need_video_detail_info": true,
+		"biz_param": map[string]any{"video_platform": 3},
+	})
+	if err != nil {
+		return err
+	}
+	album, err := parseCreatorAlbum(p, series)
+	if err != nil {
+		return err
+	}
+	for _, episode := range album.Episodes {
+		if episode.VideoID != vid {
+			continue
+		}
+		video, err := c.engagementVideo(ctx, vid)
+		if err != nil {
+			return err
+		}
+		if asString(video["content_type"]) != "1001" {
+			return errors.New("合集上传视频类型不一致")
+		}
+		upload, err := engagementFromVideo(vid, vid, video)
+		if err != nil {
+			return err
+		}
+		out.Likes, out.Comments, out.EpisodeCover = upload.Likes, upload.Comments, upload.EpisodeCover
+		return nil
+	}
+	return errors.New("当前视频不在合集目录中")
 }
 
 func (s *server) engagement(w http.ResponseWriter, r *http.Request) {

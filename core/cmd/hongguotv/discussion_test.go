@@ -2,10 +2,51 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"testing"
 )
+
+func TestDiscussionAndRepliesRejectMissingOrInvalidTotals(t *testing.T) {
+	for _, total := range []any{nil, "bad", -1, 1.5, json.Number("9007199254740992")} {
+		for _, replies := range []bool{false, true} {
+			c, close := listFixtureClient(func(w http.ResponseWriter, r *http.Request) {
+				info := map[string]any{"has_more": false, "cursor": "0"}
+				if total != nil {
+					info["total"] = total
+				}
+				data := map[string]any{"common_list_info": info, "data_list": []any{}}
+				if replies {
+					data = map[string]any{"comment_list_info": info, "reply_list": []any{}}
+				}
+				json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": data})
+			})
+			q := url.Values{"series_id": {fixtureSeries}, "vid": {fixtureVideo}, "comment_id": {"12345"}}
+			var err error
+			if replies {
+				_, err = c.Replies(context.Background(), q)
+			} else {
+				_, err = c.Discussion(context.Background(), q, false)
+			}
+			close()
+			if err == nil {
+				t.Fatalf("invalid total was accepted as a real zero: %v replies=%t", total, replies)
+			}
+		}
+	}
+}
+
+func TestDiscussionKeepsExplicitZeroTotal(t *testing.T) {
+	c, close := listFixtureClient(func(w http.ResponseWriter, r *http.Request) {
+		ioJSON(w, `{"code":0,"data":{"common_list_info":{"total":0,"has_more":false},"data_list":[]}}`)
+	})
+	defer close()
+	out, err := c.Discussion(context.Background(), url.Values{"series_id": {fixtureSeries}, "vid": {fixtureVideo}}, false)
+	if err != nil || out.Total != 0 {
+		t.Fatalf("valid empty comments rejected: %+v %v", out, err)
+	}
+}
 
 func TestDiscussionVideoPathAndOpaqueCursor(t *testing.T) {
 	c, close := listFixtureClient(func(w http.ResponseWriter, r *http.Request) {
