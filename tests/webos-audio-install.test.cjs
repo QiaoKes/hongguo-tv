@@ -114,7 +114,8 @@ function pageFixture(f,webosShell=true){
  c.window.HongguoDesktop={platform:'preview'};
  vm.runInNewContext(source.slice(source.indexOf('  function hasDesktopFullscreenWindow('),source.indexOf('  function setCinema(')),c);
  vm.runInNewContext(source.slice(a,source.indexOf('  function updatePlaybackControls(',a)),c);
- const settings=source.indexOf('  var webosAudio = webosShell');vm.runInNewContext(source.slice(settings,source.indexOf('  var licenses =',settings)),c);
+ // This fixture exercises audio settings without starting the player clock.
+ const settings=source.indexOf('  var webosAudio = webosShell');vm.runInNewContext(source.slice(settings,source.indexOf('  var licenses =',settings)).replace('  initPlayerClock();',''),c);
  const listener=source.indexOf("  media.addEventListener('webosaudioenabledchange'");vm.runInNewContext(source.slice(listener,source.indexOf("  media.addEventListener('ratechange'",listener)),c);
  return {c,elements,speed,get saved(){return saved;},get updates(){return updates;},get focus(){return focus;},get closed(){return closed;}};
 }
