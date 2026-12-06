@@ -99,7 +99,7 @@ test('stacked statistics focus follows the vertical layout and supports empty pr
  const preferences=[0,1,2].map(i=>({hasAttribute:k=>k==='data-stat-preference',index:i,
   getBoundingClientRect:()=>({left:0,top:i*60,width:300,height:30})}));
  const context=vm.createContext({firstVisible:s=>targets[s]||null,activeSidebar:()=>sidebar,
-  focusables:s=>s==='[data-stat-day]'?days:preferences});
+  document:{querySelectorAll:s=>s==='[data-stat-day]'?days:preferences},focusVisible:()=>true,focusables:s=>s==='[data-stat-day]'?days:preferences});
  vm.runInContext(source.slice(source.indexOf('  function moveGrid('),source.indexOf('  function moveModalFrom('))+
   'function route(current,direction){var zone="watchStatistics";'+block+'}',context);
  assert.equal(context.route(back,'right'),reset);assert.equal(context.route(reset,'left'),back);

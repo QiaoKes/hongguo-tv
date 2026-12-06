@@ -55,6 +55,9 @@ public final class MpvPlayerBridge implements SurfaceHolder.Callback {
     private double volume = 1, speed = 1;
     private boolean muted = true;
     private float left, top, width, height;
+    private volatile long diagnosticRequestedAt;
+    private long diagnosticUpdatedAt;
+    private String diagnosticSession = "";
     private volatile String diagnostic = "{\"engine\":\"mpv\"}";
 
     private interface SessionAction { void run(Session target); }
@@ -137,7 +140,10 @@ public final class MpvPlayerBridge implements SurfaceHolder.Callback {
                     && target.surfaceEpoch == epoch && surfaceEpoch == epoch && playerSurfaceAttached);
         });
     }
-    @JavascriptInterface public String diagnostics() { return diagnostic; }
+    @JavascriptInterface public String diagnostics() {
+        diagnosticRequestedAt = SystemClock.uptimeMillis();
+        return diagnostic;
+    }
     @JavascriptInterface public void requestDiagnosticSample(String diagnosticId) {
         // The WebView requests a snapshot only when opening/refreshing the
         // diagnostics panel. Never enable trace on the normal progress timer.
@@ -857,7 +863,7 @@ public final class MpvPlayerBridge implements SurfaceHolder.Callback {
                     reportProgress(target);
                     checkDecodeStall(target);
                 }
-                else updateDiagnostic(target, null);
+                else updatePeriodicDiagnostic(target);
             });
             handler.postDelayed(this, 500);
         }
@@ -867,9 +873,17 @@ public final class MpvPlayerBridge implements SurfaceHolder.Callback {
         Double position = target.player.getPropertyDouble("time-pos"), duration = target.player.getPropertyDouble("duration");
         if (position != null && finite(position)) target.position = Math.max(0, Math.round(position * 1000));
         if (duration != null && finite(duration)) target.duration = Math.max(0, Math.round(duration * 1000));
-        updateDiagnostic(target, null);
+        updatePeriodicDiagnostic(target);
         if (eventSink != null) eventSink.progress(target.id, target.position, target.duration);
         else web.evaluateJavascript("window.HongguoNativePlayback&&window.HongguoNativePlayback.progress(" + JSONObject.quote(target.id) + "," + target.position + "," + target.duration + ")", null);
+    }
+    private void updatePeriodicDiagnostic(Session target) {
+        long now = SystemClock.uptimeMillis();
+        // Keep progress and recovery at 500ms. Full diagnostics remain fresh while
+        // consumed; state transitions bypass this idle sampling limit entirely.
+        if (MpvDiagnosticCadence.due(now, diagnosticUpdatedAt, diagnosticRequestedAt, target.id.equals(diagnosticSession))) {
+            updateDiagnostic(target, null);
+        }
     }
     private void updateDiagnostic(Session target, JSONObject detail) {
         try {
@@ -947,6 +961,8 @@ public final class MpvPlayerBridge implements SurfaceHolder.Callback {
             }
             if (!target.errorKind.isEmpty()) fields.put("error_kind", target.errorKind).put("error_code", target.errorCode);
             diagnostic = fields.toString();
+            diagnosticSession = target.id;
+            diagnosticUpdatedAt = SystemClock.uptimeMillis();
         } catch (Exception ignored) {}
     }
     private static String property(MPVLib player, String name) {

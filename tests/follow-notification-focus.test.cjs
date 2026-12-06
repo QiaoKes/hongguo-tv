@@ -101,6 +101,7 @@ function fixture(count = 3, options = {}) {
     },
     window: { getComputedStyle: () => ({ display: 'block', visibility: 'visible' }) },
     firstVisible: selector => nodes.find(n => visible(n) && matches(n, selector)) || null,
+    focusVisible: visible,
     focusables: selector => nodes.filter(n => visible(n) && matches(n, selector)),
     zoneSelectors: {
       followTabs: '.follow-tab', followActions: '.follow-action',

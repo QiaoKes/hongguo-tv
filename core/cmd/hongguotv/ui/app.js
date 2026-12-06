@@ -747,8 +747,11 @@
     // Hidden subpages have zero-sized cards, which look like a visible tail.
     // Never drain their remaining pages while another view owns the screen.
     if (!pager.container.getClientRects().length) return;
-    var cards = pager.container.querySelectorAll(pager.selector);
-    var last = cards[cards.length - 1];
+    var last = null;
+    for (var child = pager.container.lastElementChild; child && !last; child = child.previousElementSibling) {
+      var nested = child.querySelectorAll(pager.selector);
+      last = nested[nested.length - 1] || (child.matches(pager.selector) ? child : null);
+    }
     if (!last) { pager.load(); return; }
     var bottom = discussionOpen ? document.getElementById('discussion-scroll').getBoundingClientRect().bottom : mainSurface.getBoundingClientRect().bottom;
     var page = pager.container.closest('.page-workspace');
@@ -1247,7 +1250,12 @@
   }
 
   function firstVisible(selector) {
-    return focusables(selector)[0] || null;
+    // Stop layout/style checks at the first eligible target, preserving DOM order.
+    var items = document.querySelectorAll(selector || focusSelector);
+    for (var i = 0; i < items.length; i++) {
+      if (focusVisible(items[i])) return items[i];
+    }
+    return null;
   }
 
   function markFocus(element) {
@@ -1592,13 +1600,15 @@
   function moveGrid(selector, current, direction) {
     var currentRect = current && current.getBoundingClientRect ? current.getBoundingClientRect() : null;
     if (!currentRect) return null;
-    var candidates = focusables(selector).filter(function (node) { return node !== current; });
+    // Read current geometry; only resolve visibility for candidates that can win.
+    var candidates = document.querySelectorAll(selector);
     var currentX = currentRect.left + currentRect.width / 2;
     var currentY = currentRect.top + currentRect.height / 2;
     var vertical = direction === 'up' || direction === 'down';
     var best = null;
     var bestScore = Infinity;
-    candidates.forEach(function (node) {
+    Array.prototype.forEach.call(candidates, function (node) {
+      if (node === current || node.disabled) return;
       var rect = node.getBoundingClientRect();
       var x = rect.left + rect.width / 2;
       var y = rect.top + rect.height / 2;
@@ -1607,12 +1617,12 @@
       if (!vertical) {
         if (Math.abs(y - currentY) > 16) return;
         var columnDelta = direction === 'right' ? x - currentX : currentX - x;
-        if (columnDelta > 8 && columnDelta < bestScore) { bestScore = columnDelta; best = node; }
+        if (columnDelta > 8 && columnDelta < bestScore && focusVisible(node)) { bestScore = columnDelta; best = node; }
         return;
       }
       var horizontal = Math.abs(x - currentX);
       var score = rowDelta * 100 + horizontal;
-      if (score < bestScore) { bestScore = score; best = node; }
+      if (score < bestScore && focusVisible(node)) { bestScore = score; best = node; }
     });
     return best;
   }
@@ -3991,11 +4001,12 @@
   }
 
   function renderLibrary(restoring) {
+    function writeText(node, value) { if (node.textContent !== String(value)) node.textContent = value; }
     var kind = pageMode();
     if (!isLibraryPage()) return;
     document.getElementById('library-statistics').classList.toggle('is-hidden', kind !== 'history' || libraryEditing);
     var label = ({ history: uiText('ui.history', '历史'), favorites: uiText('ui.favorite', '收藏'), likes: uiText('ui.likes', '点赞') })[kind];
-    document.getElementById('library-title').textContent = kind === 'history' ? uiText('ui.watchHistory', '观看历史') : label;
+    writeText(document.getElementById('library-title'), kind === 'history' ? uiText('ui.watchHistory', '观看历史') : label);
     var libraryTabs = document.getElementById('library-tabs');
     if (libraryTabs) {
       var libraryTabbed = kind === 'favorites' || kind === 'likes';
@@ -4007,7 +4018,7 @@
       });
     }
     var storageLabel = libraryData.owner_id ? uiText('ui.accountCloud', '当前账号 · 云同步') : uiText('ui.localOnly', '保存在本机');
-    document.getElementById('library-hint').textContent = storageLabel + (kind === 'history' ? uiText('ui.autoSaveProgress', ' · 自动记住集数和进度') : '');
+    writeText(document.getElementById('library-hint'), storageLabel + (kind === 'history' ? uiText('ui.autoSaveProgress', ' · 自动记住集数和进度') : ''));
     var filter = kind === 'history' ? historyFilter : 'all';
     document.getElementById('history-filters').classList.toggle('is-hidden', kind !== 'history');
     document.getElementById('library-type-filters').classList.toggle('is-hidden', kind === 'history');
@@ -4070,27 +4081,36 @@
       tile.__entry = entry;
       keep[id] = true;
       var card = tile.querySelector('.library-card');
-      if (card.querySelector('img').alt !== entry.drama.title) setCover(card.querySelector('img'), entry.drama);
-      updatePosterSeason(card.querySelector('.drama-poster'), entry.drama);
-      var likeBadge = card.querySelector('.library-card-like-badge');
+      var refs = tile.__renderRefs || (tile.__renderRefs = Object.create(null));
+      function cardPart(selector) { return refs[selector] || (refs[selector] = card.querySelector(selector)); }
+      if (cardPart('img').alt !== entry.drama.title) setCover(cardPart('img'), entry.drama);
+      updatePosterSeason(cardPart('.drama-poster'), entry.drama);
+      var likeBadge = cardPart('.library-card-like-badge');
       likeBadge.classList.toggle('is-hidden', kind !== 'likes');
       if (kind === 'likes') likeBadge.textContent = likedEpisodeSummary(entry, entry.drama);
-      setContentText(card.querySelector('.library-card-title'), entry.drama.title);
-      card.querySelector('.library-card-meta').textContent = entry.last_played_at ? libraryFinished(entry) ? uiText('ui.watchedAll', '已看完 · 全{count}集', { count: entry.drama.episode_count }) : uiText('ui.continueEpisode', '继续第{episode}集', { episode: resumeEpisode(entry, entry.drama) }) + (!entry.completed && entry.position ? ' · ' + clockText(entry.position) : '') : entry.drama.episode_count ? uiText('content.episodeCount', '全{count}集', { count: entry.drama.episode_count }) : uiText('ui.startFirstEpisode', '从第一集播放');
-      card.querySelector('.library-card-time').textContent = new Date(libraryTime(entry, kind)).toLocaleDateString();
-      card.querySelector('.library-progress').classList.toggle('is-hidden', !entry.last_played_at || !entry.duration);
-      card.querySelector('.library-progress > span').style.width = Math.min(100, entry.duration ? entry.position / entry.duration * 100 : 0) + '%';
+      setContentText(cardPart('.library-card-title'), entry.drama.title);
+      writeText(cardPart('.library-card-meta'), entry.last_played_at ? libraryFinished(entry) ? uiText('ui.watchedAll', '已看完 · 全{count}集', { count: entry.drama.episode_count }) : uiText('ui.continueEpisode', '继续第{episode}集', { episode: resumeEpisode(entry, entry.drama) }) + (!entry.completed && entry.position ? ' · ' + clockText(entry.position) : '') : entry.drama.episode_count ? uiText('content.episodeCount', '全{count}集', { count: entry.drama.episode_count }) : uiText('ui.startFirstEpisode', '从第一集播放'));
+      var dateValue = libraryTime(entry, kind);
+      if (tile.__dateValue !== dateValue) {
+        tile.__dateValue = dateValue;
+        tile.__dateText = new Date(dateValue).toLocaleDateString();
+      }
+      writeText(cardPart('.library-card-time'), tile.__dateText);
+      cardPart('.library-progress').classList.toggle('is-hidden', !entry.last_played_at || !entry.duration);
+      var progressWidth = Math.min(100, entry.duration ? entry.position / entry.duration * 100 : 0) + '%';
+      var progressFill = cardPart('.library-progress > span');
+      if (progressFill.style.width !== progressWidth) progressFill.style.width = progressWidth;
       tile.querySelector('.library-remove').classList.toggle('is-hidden', !libraryEditing);
       if (grid.children[index] !== tile) grid.insertBefore(tile, grid.children[index] || null);
     });
     Array.prototype.slice.call(grid.children).forEach(function (tile) { if (!keep[tile.dataset.seriesId]) tile.remove(); });
-    document.getElementById('library-count').textContent = totalEntries ? uiText('ui.libraryCount', '{total} 部 · 已显示 {shown} 部', { total: totalEntries, shown: entries.length }) : '';
-    document.getElementById('library-manage').textContent = libraryError ? uiText('common.retry', '重试') : libraryEditing ? uiText('ui.done', '完成') : uiText('ui.manage', '管理');
+    writeText(document.getElementById('library-count'), totalEntries ? uiText('ui.libraryCount', '{total} 部 · 已显示 {shown} 部', { total: totalEntries, shown: entries.length }) : '');
+    writeText(document.getElementById('library-manage'), libraryError ? uiText('common.retry', '重试') : libraryEditing ? uiText('ui.done', '完成') : uiText('ui.manage', '管理'));
     document.getElementById('library-manage').disabled = !libraryError && !entries.length;
     document.getElementById('library-clear').disabled = !entries.length;
     document.getElementById('library-empty').classList.toggle('is-hidden', entries.length > 0);
-    document.getElementById('library-empty-title').textContent = libraryError ? uiText('ui.libraryReadFailed', '读取本机记录失败') : !libraryLoaded ? uiText('ui.readingLocalLibrary', '正在读取本机记录…') : kind === 'history' ? filter === 'finished' ? uiText('ui.noFinished', '还没有已看完的短剧') : filter === 'unfinished' ? uiText('ui.noUnfinished', '没有未看完的短剧') : uiText('ui.noHistory', '还没有观看记录') : uiText('ui.noLibraryItems', '还没有{label}的短剧', { label: label });
-    document.getElementById('library-empty-copy').textContent = libraryError || (kind === 'history' ? filter === 'finished' ? uiText('ui.libraryFinishedHint', '看到最后一集的短剧会显示在这里') : filter === 'unfinished' ? uiText('ui.libraryUnfinishedHint', '可以切换到“全部”查看观看记录') : uiText('ui.libraryStartHint', '开始播放后，会自动保存集数和进度') : uiText('ui.libraryActionHint', '在播放页点{label}，以后可从这里继续观看', { label: label }));
+    writeText(document.getElementById('library-empty-title'), libraryError ? uiText('ui.libraryReadFailed', '读取本机记录失败') : !libraryLoaded ? uiText('ui.readingLocalLibrary', '正在读取本机记录…') : kind === 'history' ? filter === 'finished' ? uiText('ui.noFinished', '还没有已看完的短剧') : filter === 'unfinished' ? uiText('ui.noUnfinished', '没有未看完的短剧') : uiText('ui.noHistory', '还没有观看记录') : uiText('ui.noLibraryItems', '还没有{label}的短剧', { label: label }));
+    writeText(document.getElementById('library-empty-copy'), libraryError || (kind === 'history' ? filter === 'finished' ? uiText('ui.libraryFinishedHint', '看到最后一集的短剧会显示在这里') : filter === 'unfinished' ? uiText('ui.libraryUnfinishedHint', '可以切换到“全部”查看观看记录') : uiText('ui.libraryStartHint', '开始播放后，会自动保存集数和进度') : uiText('ui.libraryActionHint', '在播放页点{label}，以后可从这里继续观看', { label: label })));
     if (currentTile && !document.contains(current)) {
       var cards = focusables('.library-card');
       goFocus(cards[Math.min(priorIndex, cards.length - 1)] || firstVisible('.history-filter.is-active') || firstVisible('[data-action="library-discover"]'));
@@ -4200,6 +4220,7 @@
     if (!wasInitialized) startPendingAccountHomeProgram();
   }
   function renderAccount() {
+    function writeText(node, value) { if (node.textContent !== String(value)) node.textContent = value; }
     var data = accountData || { phase: 'phone', logged_in: false, sync: { state: 'local' } };
     if (accountKeypadOpen() && (data.logged_in || data.phase !== accountKeypadPhase || accountBusy)) numericKeypad.close('context');
     var logged = !!data.logged_in;
@@ -4221,10 +4242,10 @@
     document.querySelectorAll('#account-page .account-action').forEach(function (node) { node.disabled = accountBusy; });
     document.getElementById('account-cancel').disabled = false;
     document.getElementById('account-verify').disabled = accountBusy || mfaExpired || verification.state === 'waiting';
-    document.getElementById('account-verify').textContent = verification.state === 'waiting' ? uiText('ui.waitingConfirm', '等待确认…') : verification.state === 'timeout' ? uiText('ui.queryAgain', '再次查询') : uiText('ui.sent', '我已发送');
-    document.getElementById('account-cancel').textContent = mfaExpired ? uiText('ui.getCodeAgain', '重新获取验证码') : uiText('ui.cancelVerification', '取消验证');
-    document.getElementById('account-mfa-session').textContent = mfaExpired ? uiText('ui.verificationExpired', '本机验证等待时间已结束，请重新获取验证码。') : mfa && data.mfa_expires_at ? uiText('ui.verificationRemaining', '本机验证等待剩余 {value}，红果也可能提前要求重新验证。', { value: clockText(Math.ceil((data.mfa_expires_at - Date.now()) / 1000)) }) : '';
-    document.getElementById('account-mfa-wait').textContent = verification.state === 'waiting' ? uiText('ui.smsWaiting', '正在等待短信确认 · 本轮剩余 {value} 秒', { value: verification.remaining }) : verification.state === 'timeout' ? uiText('ui.smsWaitEnded', '本轮等待已结束。会话仍有效时可以再次查询，无需重复发送短信。') : '';
+    writeText(document.getElementById('account-verify'), verification.state === 'waiting' ? uiText('ui.waitingConfirm', '等待确认…') : verification.state === 'timeout' ? uiText('ui.queryAgain', '再次查询') : uiText('ui.sent', '我已发送'));
+    writeText(document.getElementById('account-cancel'), mfaExpired ? uiText('ui.getCodeAgain', '重新获取验证码') : uiText('ui.cancelVerification', '取消验证'));
+    writeText(document.getElementById('account-mfa-session'), mfaExpired ? uiText('ui.verificationExpired', '本机验证等待时间已结束，请重新获取验证码。') : mfa && data.mfa_expires_at ? uiText('ui.verificationRemaining', '本机验证等待剩余 {value}，红果也可能提前要求重新验证。', { value: clockText(Math.ceil((data.mfa_expires_at - Date.now()) / 1000)) }) : '');
+    writeText(document.getElementById('account-mfa-wait'), verification.state === 'waiting' ? uiText('ui.smsWaiting', '正在等待短信确认 · 本轮剩余 {value} 秒', { value: verification.remaining }) : verification.state === 'timeout' ? uiText('ui.smsWaitEnded', '本轮等待已结束。会话仍有效时可以再次查询，无需重复发送短信。') : '');
     document.getElementById('account-change-phone').disabled = false;
     var remaining = Math.max(0, Math.ceil((accountCountdownUntil - Date.now()) / 1000));
     var send = document.getElementById('account-send-code');
@@ -4233,13 +4254,13 @@
     document.getElementById('account-sync').disabled = !logged || accountBusy || data.sync && data.sync.state === 'syncing';
     var guestHistory = data.guest_history || {};
     document.getElementById('account-import-history').disabled = !logged || accountBusy || !(guestHistory.available > 0);
-    document.getElementById('account-import-detail').textContent = !logged ? uiText('ui.mergeLocalHistory', '登录后可将本机观看历史合并到当前账号。') : guestHistory.available > 0 ? uiText('ui.mergeAvailable', '有 {value} 部登录前观看的短剧可合并。', { value: guestHistory.available }) : guestHistory.total > 0 ? uiText('ui.mergeNone', '没有待合并的新记录；已合并、删除或较旧的进度不会重复加入。') : uiText('ui.noGuestHistory', '本机暂无登录前的观看历史。');
+    writeText(document.getElementById('account-import-detail'), !logged ? uiText('ui.mergeLocalHistory', '登录后可将本机观看历史合并到当前账号。') : guestHistory.available > 0 ? uiText('ui.mergeAvailable', '有 {value} 部登录前观看的短剧可合并。', { value: guestHistory.available }) : guestHistory.total > 0 ? uiText('ui.mergeNone', '没有待合并的新记录；已合并、删除或较旧的进度不会重复加入。') : uiText('ui.noGuestHistory', '本机暂无登录前的观看历史。'));
     if (logged) {
-      document.getElementById('account-name').textContent = data.profile.name;
-      document.getElementById('account-phone-mask').textContent = data.profile.phone || '';
+      writeText(document.getElementById('account-name'), data.profile.name);
+      writeText(document.getElementById('account-phone-mask'), data.profile.phone || '');
     }
-    document.getElementById('account-sms-number').textContent = data.sms_number || '';
-    document.getElementById('account-sms-content').textContent = data.sms_content || '';
+    writeText(document.getElementById('account-sms-number'), data.sms_number || '');
+    writeText(document.getElementById('account-sms-content'), data.sms_content || '');
     var smsImage = document.getElementById('account-sms-qr-image');
     var smsQR = !desktopShell && mfa && !mfaExpired && /^data:image\/png;base64,/.test(data.sms_qr || '') ? data.sms_qr : '';
     if (smsImage.getAttribute('src') !== smsQR) {
@@ -4251,17 +4272,18 @@
     if (supportModalOpen && supportReturnFocus && supportReturnFocus.id === 'account-sms-qr' && !smsQR) closeSupportQR();
     var sync = data.sync || {};
     var syncLabel = !logged ? uiText('ui.notLoggedInLocal', '未登录 · 记录保存在本机') : ({ syncing: uiText('ui.syncing', '正在同步…'), pending: uiText('ui.syncPending', '等待同步'), error: uiText('ui.syncIncomplete', '同步暂未完成'), idle: sync.last_sync ? uiText('ui.synced', '已同步') : uiText('ui.notSynced', '尚未同步') })[sync.state] || uiText('ui.syncPending', '等待同步');
-    document.getElementById('account-sync-state').textContent = syncLabel;
-    document.getElementById('account-sync-detail').textContent = sync.error ? localizedError(sync.error, 'ui.syncIncomplete', '同步暂未完成') : (logged ? (sync.pending ? uiText('ui.pendingRecords', '{value} 项记录待同步。', { value: sync.pending }) : uiText('ui.autoSync', '收藏、点赞与观看进度会自动同步。')) + (sync.last_sync ? uiText('ui.lastSync', ' 最近同步：{value}', { value: new Date(sync.last_sync).toLocaleTimeString() }) : '') : uiText('ui.loginSyncCopy', '收藏、点赞、观看历史和播放进度会与红果账号同步。'));
+    writeText(document.getElementById('account-sync-state'), syncLabel);
+    writeText(document.getElementById('account-sync-detail'), sync.error ? localizedError(sync.error, 'ui.syncIncomplete', '同步暂未完成') : (logged ? (sync.pending ? uiText('ui.pendingRecords', '{value} 项记录待同步。', { value: sync.pending }) : uiText('ui.autoSync', '收藏、点赞与观看进度会自动同步。')) + (sync.last_sync ? uiText('ui.lastSync', ' 最近同步：{value}', { value: new Date(sync.last_sync).toLocaleTimeString() }) : '') : uiText('ui.loginSyncCopy', '收藏、点赞、观看历史和播放进度会与红果账号同步。')));
     renderAccountQR();
     renderAccountMessages(data, canSubmitAppCode);
-    document.querySelector('.side-item[data-page="account"] span:last-child').textContent = uiText('nav.account', '我的');
-    if (pageMode() === 'account') document.getElementById('page-context').textContent = uiText('nav.account', '我的');
+    writeText(document.querySelector('.side-item[data-page="account"] span:last-child'), uiText('nav.account', '我的'));
+    if (pageMode() === 'account') writeText(document.getElementById('page-context'), uiText('nav.account', '我的'));
     var current = document.activeElement;
     if (!accountKeypadOpen() && !accountBusy && pageMode() === 'account' && current && current.closest('#account-keypad-modal')) goFocus(firstContentFocus());
-    if (!accountBusy && !confirmOpen && pageMode() === 'account' && current && /accountInputs|accountActions/.test(zoneOf(current)) && focusables().indexOf(current) < 0) goFocus(firstContentFocus());
+    if (!accountBusy && !confirmOpen && pageMode() === 'account' && current && /accountInputs|accountActions/.test(zoneOf(current)) && !isFocusTarget(current)) goFocus(firstContentFocus());
   }
   function renderAccountQR() {
+    function writeText(node, value) { if (node.textContent !== String(value)) node.textContent = value; }
     var data = accountData || {}, qr = accountQR ? accountQR.snapshot() : { active: false };
     var available = !!data.qr_login_available && !data.logged_in;
     var visible = available && accountLoginMethod === 'qr';
@@ -4277,9 +4299,9 @@
     if (image.getAttribute('src') !== source) { if (source) image.src = source; else image.removeAttribute('src'); }
     image.classList.toggle('is-hidden', !source);
     var keys = { idle: 'qrPreparing', preparing: 'qrPreparing', pending: 'qrPending', scanned: 'qrScanned', processing: 'qrProcessing', expired: 'qrExpired', cancelled: 'qrCancelled', failed: 'qrFailed', signed_in: 'qrSignedIn' };
-    document.getElementById('account-login-qr-status').textContent = visible ? uiText('account.' + (qr.error && qr.state !== 'failed' ? 'qrNetwork' : keys[qr.state] || 'qrPending')) : '';
+    writeText(document.getElementById('account-login-qr-status'), visible ? uiText('account.' + (qr.error && qr.state !== 'failed' ? 'qrNetwork' : keys[qr.state] || 'qrPending')) : '');
     var seconds = Math.max(0, Math.ceil(((qr.expires_at || 0) - Date.now()) / 1000));
-    document.getElementById('account-login-qr-expiry').textContent = visible && seconds && ['pending', 'scanned'].indexOf(qr.state) >= 0 ? uiText('account.qrExpiry', '', { value: seconds }) : '';
+    writeText(document.getElementById('account-login-qr-expiry'), visible && seconds && ['pending', 'scanned'].indexOf(qr.state) >= 0 ? uiText('account.qrExpiry', '', { value: seconds }) : '');
     document.getElementById('account-qr-cancel').disabled = false;
     document.getElementById('account-qr-refresh').disabled = false;
   }

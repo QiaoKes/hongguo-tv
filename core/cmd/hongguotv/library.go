@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -107,11 +109,32 @@ func (s *libraryStore) snapshot() LibraryData {
 }
 
 func cloneLibrary(data LibraryData) LibraryData {
-	// Drama contains slices; a serialized copy prevents callers sharing them.
-	body, _ := json.Marshal(data)
-	var copy LibraryData
-	_ = json.Unmarshal(body, &copy)
-	return copy
+	// Copy reference fields explicitly; snapshots must never share mutable storage.
+	result := data
+	result.Entries = slices.Clone(data.Entries)
+	for i := range result.Entries {
+		result.Entries[i] = cloneLibraryEntry(result.Entries[i])
+	}
+	if data.Cloud != nil {
+		cloud := *data.Cloud
+		cloud.Hidden = maps.Clone(cloud.Hidden)
+		cloud.GuestHistory = maps.Clone(cloud.GuestHistory)
+		cloud.Pending = slices.Clone(cloud.Pending)
+		for i := range cloud.Pending {
+			cloud.Pending[i].Entry = cloneLibraryEntry(cloud.Pending[i].Entry)
+		}
+		result.Cloud = &cloud
+	}
+	return result
+}
+
+func cloneLibraryEntry(entry LibraryEntry) LibraryEntry {
+	entry.LikedVideos = slices.Clone(entry.LikedVideos)
+	entry.Drama.VidList = slices.Clone(entry.Drama.VidList)
+	entry.Drama.Tags = slices.Clone(entry.Drama.Tags)
+	entry.Drama.StatusTags = slices.Clone(entry.Drama.StatusTags)
+	entry.Drama.Episodes = slices.Clone(entry.Drama.Episodes)
+	return entry
 }
 
 func clearLibraryKind(entry *LibraryEntry, kind string) {

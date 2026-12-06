@@ -125,3 +125,52 @@ test('focusin followed by goFocus paint does not remove and re-add the same high
   c.paintFocus(null);
   assert.equal(f.items[1].classList.contains('is-focused'), false, 'pointer leave still clears its highlight');
 });
+
+test('firstVisible short-circuits layout reads and rechecks changing availability', () => {
+  const f = fixture(400), c = f.context;
+  const before = f.reads.sidebar;
+  assert.equal(c.firstVisible('.side-item, .watching-return'), f.items[0]);
+  assert.equal(f.reads.sidebar - before, 2);
+  assert.equal(f.reads.content, 0);
+  f.items[0].disabled = true;
+  assert.equal(c.firstVisible('.side-item, .watching-return'), f.items[1]);
+  f.items.forEach(item => { item.visible = false; });
+  assert.equal(c.firstVisible('.side-item, .watching-return'), null);
+});
+
+test('grid pruning preserves exhaustive geometry results after resize and visibility changes', () => {
+  const f = fixture(400), c = f.context;
+  let columns = 5, checks = 0;
+  f.cards.forEach((node, i) => {
+    node.getBoundingClientRect = () => ({left:(i % columns)*120,top:Math.floor(i/columns)*180,width:100,height:160});
+  });
+  c.document.querySelectorAll = () => f.cards;
+  const eligible = c.focusVisible;
+  c.focusVisible = node => { checks++; return eligible(node); };
+  vm.runInContext(slice('moveGrid', 'moveModalFrom'), c);
+  function reference(current, direction) {
+    const r=current.getBoundingClientRect(), cx=r.left+r.width/2, cy=r.top+r.height/2;
+    let best=null, score=Infinity;
+    for (const node of f.cards) {
+      if(node===current || !eligible(node)) continue;
+      const q=node.getBoundingClientRect(), x=q.left+q.width/2, y=q.top+q.height/2;
+      if(direction==='up'||direction==='down') {
+        const d=direction==='down'?y-cy:cy-y, s=d*100+Math.abs(x-cx);
+        if(d>16 && s<score) {best=node;score=s;}
+      } else {
+        const d=direction==='right'?x-cx:cx-x;
+        if(Math.abs(y-cy)<=16 && d>8 && d<score) {best=node;score=d;}
+      }
+    }
+    return best;
+  }
+  for(columns of [5,3,1]) {
+    f.cards[6].visible=false;f.cards[7].disabled=true;
+    for(const index of [0,5,40,399]) for(const direction of ['up','down','left','right']) {
+      assert.equal(c.moveGrid('.library-card',f.cards[index],direction),reference(f.cards[index],direction));
+    }
+  }
+  columns=5;checks=0;
+  c.moveGrid('.library-card',f.cards[0],'right');
+  assert.equal(checks,1,'only the winning neighbor needs visibility/style checks');
+});

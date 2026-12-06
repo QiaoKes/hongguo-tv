@@ -15,7 +15,7 @@ test('statistics never drain the hidden history pager and history pagination res
     load: () => { loads++; },
     container: {
       getClientRects: () => visible ? [{}] : [],
-      querySelectorAll: () => [{getBoundingClientRect: () => ({bottom: visible ? 500 : 0})}],
+      lastElementChild: {querySelectorAll: () => [], matches: () => true, getBoundingClientRect: () => ({bottom: visible ? 500 : 0})},
       closest: () => null
     }
   };
@@ -96,6 +96,7 @@ test('genre navigation follows four, two or one columns after resizing and keeps
     getBoundingClientRect: () => ({left:index % columns * 220,top:Math.floor(index / columns) * 56,width:196,height:34})
   }));
   const context = vm.createContext({
+    document: {querySelectorAll: () => items}, focusVisible: () => true,
     focusables: () => items,
     firstVisible: selector => selector === '[data-stat-kind][aria-pressed="true"]' ? kind : null,
     activeSidebar: () => sidebar
