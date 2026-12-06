@@ -85,8 +85,9 @@ type CategoryRequest struct {
 }
 
 type CategoryFilterOption struct {
-	ID    string `json:"id"`
-	Label string `json:"label"`
+	Selected bool   `json:"selected,omitempty"`
+	ID       string `json:"id"`
+	Label    string `json:"label"`
 }
 
 type CategoryFilterRow struct {

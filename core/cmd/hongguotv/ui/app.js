@@ -344,7 +344,7 @@
   var calendarDate = '';
   var calendarSchema = null;
   var rankOptions = [];
-  var rankSelection = { rank: 'all', rank_sub: 'ranklist_hot_play_sc', rank_panel: '' };
+  var rankSelection = { rank: 'all', rank_sub: 'ranklist_hot_play_sc', rank_panel: '', rank_background: '' };
   var rankFilterOpen = false;
   var rankDraftSelection = null;
   var actorWorksOpen = false;
@@ -700,7 +700,7 @@
     });
     pager.container = searchResults; pager.selector = '.search-result-card'; pager.statusID = 'search-pagination'; return pager;
   })();
-  var rankPager = createListPager('/api/v1/lists/rank', rankList, '.rank-row', 'rank-pagination', renderRank, function (data, pager) { if (!pager.loaded) renderRankSelectors(data.ranks); });
+  var rankPager = createListPager('/api/v1/lists/rank', rankList, '.rank-row', 'rank-pagination', renderRank, function (data, pager) { if (!pager.loaded) { renderRankSelectors(data.ranks); pager.params.rank_background = rankSelection.rank_background || ''; } });
   var newPager = createListPager('/api/v1/lists/new', newGrid, '.new-card', 'new-pagination', renderNew);
   var calendarPager = createListPager('/api/v1/lists/calendar', calendarList, '.calendar-row', 'calendar-pagination', function (items, append) { renderPublications(items, append, false); }, function (data) { renderCalendarDays(data.calendar); });
   var reservationPager = createListPager('/api/v1/lists/reservations', document.getElementById('reservation-list'), '.reservation-row', 'reservation-pagination', function (items, append) { renderPublications(items, append, true); }, reservationMetadata);
@@ -6978,7 +6978,17 @@
         return false;
       });
     }
+    var background = rankBackgroundSelection(sub, rankSelection.rank_background);
+    if (background) labels.push(background.label);
     return labels.join(' · ') || uiText('ui.allRank', '全部榜单');
+  }
+
+  function rankBackgroundOptions(sub) {
+    return (sub && sub.background || []).reduce(function (items, group) { return items.concat(group.options || []); }, []);
+  }
+  function rankBackgroundSelection(sub, value) {
+    var options = rankBackgroundOptions(sub);
+    return options.filter(function (option) { return option.id === value; })[0] || options.filter(function (option) { return option.selected; })[0] || null;
   }
 
   function rankFiltersCanCollapse(sub) {
@@ -7066,6 +7076,8 @@
     var children = active.children || [];
     var sub = children.filter(function (x) { return x.id === rankSelection.rank_sub; })[0] || children.filter(function (x) { return x.selected; })[0] || children[0];
     if (sub) rankSelection.rank_sub = sub.id;
+    var background = rankBackgroundSelection(sub, rankSelection.rank_background);
+    rankSelection.rank_background = background ? background.id : '';
     var collapsibleFilters = updateRankFilterPanel(sub);
     function button(option, cls, selected, target, handler) {
       var node = document.createElement('button'); node.className = cls + (selected ? ' is-active' : '');
@@ -7077,18 +7089,30 @@
     }
     data.forEach(function (option) {
       button(option, 'rank-tab', option === active, root, function () {
-        rankSelection = { rank: option.id, rank_sub: '', rank_panel: '' };
+        rankSelection = { rank: option.id, rank_sub: '', rank_panel: '', rank_background: '' };
         var child = (option.children || []).filter(function (x) { return /hot_play/i.test(String(x.id || '')); })[0] || (option.children || [])[0];
         if (child) rankSelection.rank_sub = child.id;
         renderRankSelectors(rankOptions); loadRank();
       });
     });
-    children.forEach(function (option) { button(option, 'rank-subtab', option === sub, subnav, function () { rankSelection.rank_sub = option.id; rankSelection.rank_panel = ''; renderRankSelectors(rankOptions); loadRank(); }); });
+    children.forEach(function (option) { button(option, 'rank-subtab', option === sub, subnav, function () { rankSelection.rank_sub = option.id; rankSelection.rank_panel = ''; rankSelection.rank_background = ''; renderRankSelectors(rankOptions); loadRank(); }); });
     (sub && sub.panels || []).forEach(function (group) {
       var line = document.createElement('div'); line.className = 'rank-panel-row';
       var label = document.createElement('span'); label.textContent = rankOptionLabel({ id: group.type, label: group.label }); line.appendChild(label);
       var options = document.createElement('div'); options.className = 'rank-panel-options'; line.appendChild(options);
       group.options.forEach(function (option) { button(option, 'rank-panel', option.id === rankSelection.rank_panel, options, function () { rankSelection.rank_panel = option.id; renderRankSelectors(rankOptions); loadRank(); }); });
+      panels.appendChild(line);
+    });
+    (sub && sub.background || []).forEach(function (group) {
+      var line = document.createElement('div'); line.className = 'rank-panel-row';
+      var label = document.createElement('span'); label.textContent = group.label; line.appendChild(label);
+      var options = document.createElement('div'); options.className = 'rank-panel-options'; line.appendChild(options);
+      (group.options || []).forEach(function (option) {
+        button(option, 'rank-panel', option.id === rankSelection.rank_background, options, function () {
+          rankSelection.rank_background = option.id; rankSelection.rank_panel = '';
+          renderRankSelectors(rankOptions); loadRank();
+        });
+      });
       panels.appendChild(line);
     });
     var filterState = document.getElementById('rank-filter-state');
@@ -7111,9 +7135,24 @@
       (group.children || []).forEach(function (option) {
         var button = document.createElement('button'); button.className = 'rank-filter-option'; button.dataset.focus = 'rank-filter-' + option.id; button.textContent = rankOptionLabel(option);
         button.classList.toggle('is-selected', option.id === rankDraftSelection.rank_sub);
-        button.addEventListener('click', function () { rankDraftSelection.rank = group.id; rankDraftSelection.rank_sub = option.id; rankDraftSelection.rank_panel = ''; root.querySelectorAll('.rank-filter-option').forEach(function (node) { node.classList.remove('is-selected'); }); button.classList.add('is-selected'); });
+        button.addEventListener('click', function () { rankDraftSelection.rank = group.id; rankDraftSelection.rank_sub = option.id; rankDraftSelection.rank_panel = ''; rankDraftSelection.rank_background = ''; root.querySelectorAll('.rank-filter-option').forEach(function (node) { node.classList.remove('is-selected'); }); button.classList.add('is-selected'); });
         root.appendChild(button);
-        (option.panels || []).forEach(function (panel) { (panel.options || []).forEach(function (panelOption) { var child = document.createElement('button'); child.className = 'rank-filter-option rank-filter-detail'; child.dataset.focus = 'rank-filter-' + panelOption.id; child.textContent = rankOptionLabel({ id: panel.type, label: panel.label }) + '：' + rankOptionLabel(panelOption); child.classList.toggle('is-selected', panelOption.id === rankDraftSelection.rank_panel); child.addEventListener('click', function () { rankDraftSelection.rank = group.id; rankDraftSelection.rank_sub = option.id; rankDraftSelection.rank_panel = panelOption.id; root.querySelectorAll('.rank-filter-option').forEach(function (node) { node.classList.remove('is-selected'); }); child.classList.add('is-selected'); }); root.appendChild(child); }); });
+        (option.background || []).forEach(function (backgroundGroup) {
+          (backgroundGroup.options || []).forEach(function (background) {
+            var child = document.createElement('button'); child.className = 'rank-filter-option rank-filter-detail';
+            child.dataset.focus = 'rank-filter-' + option.id + '-' + background.id;
+            child.textContent = backgroundGroup.label + '：' + background.label;
+            child.classList.toggle('is-selected', rankDraftSelection.rank_sub === option.id && rankDraftSelection.rank_background === background.id);
+            child.addEventListener('click', function () {
+              rankDraftSelection.rank = group.id; rankDraftSelection.rank_sub = option.id;
+              rankDraftSelection.rank_background = background.id; rankDraftSelection.rank_panel = '';
+              root.querySelectorAll('.rank-filter-option').forEach(function (node) { node.classList.remove('is-selected'); });
+              child.classList.add('is-selected');
+            });
+            root.appendChild(child);
+          });
+        });
+        (option.panels || []).forEach(function (panel) { (panel.options || []).forEach(function (panelOption) { var child = document.createElement('button'); child.className = 'rank-filter-option rank-filter-detail'; child.dataset.focus = 'rank-filter-' + panelOption.id; child.textContent = rankOptionLabel({ id: panel.type, label: panel.label }) + '：' + rankOptionLabel(panelOption); child.classList.toggle('is-selected', panelOption.id === rankDraftSelection.rank_panel); child.addEventListener('click', function () { rankDraftSelection.rank = group.id; rankDraftSelection.rank_sub = option.id; rankDraftSelection.rank_panel = panelOption.id; rankDraftSelection.rank_background = ''; root.querySelectorAll('.rank-filter-option').forEach(function (node) { node.classList.remove('is-selected'); }); child.classList.add('is-selected'); }); root.appendChild(child); }); });
       });
     });
     document.getElementById('rank-filter-modal').classList.remove('is-hidden'); document.getElementById('rank-filter-modal').setAttribute('aria-hidden', 'false');

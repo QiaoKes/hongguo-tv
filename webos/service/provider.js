@@ -1787,21 +1787,29 @@
     var outer = selector && selector.outer_row || {};
     return (outer.items || []).map(function (row) {
       var item = { id: first(row.selector_item_id), label: first(row.show_name), selected: !!row.is_selected, children: rankOptions(row.sub_cell_selector), panels: [] };
-      var panelRows = row.panel_selector && row.panel_selector.inner_rows || [];
-      item.panels = panelRows.map(function (panel) { return { type: first(panel.type), label: first(panel.row_name), options: (panel.items || []).map(function (option) { return { id: first(option.selector_item_id), label: first(option.show_name) }; }).filter(function (option) { return option.label; }) }; });
+      function filters(selector, background) {
+        return (selector && selector.inner_rows || []).map(function (panel) { return { type: first(panel.type), label: first(panel.row_name), options: (panel.items || []).map(function (option) { return { id: first(option.selector_item_id), label: background ? first(option.outer_text, option.show_name) : first(option.show_name), selected: !!option.is_selected }; }).filter(function (option) { return option.label; }) }; });
+      }
+      item.panels = filters(row.panel_selector, false);
+      item.background = filters(row.background_selector, true);
       return item;
     }).filter(function (item) { return item.label; });
   }
   function rank(query) {
     query = query || {};
     var offset = Number(query.offset) || 0;
-    var params = { tab_type: offset > 0 ? '18' : '26', client_req_type: '2', client_template: '2', background_selected_items: '', category_id: '0', limit: '20', cell_sub_id: '0', gender: '2', cell_id: '7470092475068071998', selected_items: query.rank || '', sub_selected_items: query.rank_sub || '', panel_selected_items: query.rank_panel || '', offset: String(offset), session_id: query.session_id || '', filter_ids: query.shown || '', unlimited_selector_change_type: '0' };
+    var params = { tab_type: offset > 0 ? '18' : '26', client_req_type: '2', client_template: '2', background_selected_items: query.rank_background || '', category_id: '0', limit: '20', cell_sub_id: '0', gender: '2', cell_id: '7470092475068071998', selected_items: query.rank || '', sub_selected_items: query.rank_sub || '', panel_selected_items: query.rank_panel || '', offset: String(offset), session_id: query.session_id || '', filter_ids: query.shown || '', unlimited_selector_change_type: '0' };
     return signedJSON('/reading/bookapi/bookmall/cell/change/v', 'GET', params, null).then(function (payload) {
       var data = payload && payload.data || {}; var view = data.cell_view || {}; var items = [];
       (view.cell_data || []).forEach(function (cell) {
         var videos = cell && cell.video_data;
         if (videos && !Array.isArray(videos)) videos = [videos];
-        (videos || []).forEach(function (video) { var item = normalize(video); if (item) items.push(item); });
+        (videos || []).forEach(function (video) {
+          var item = normalize(video); if (!item) return;
+          var metric = video.rec_text_item && video.rec_text_item.RecommendText;
+          if (metric) { item.heat = metric; if (/^\d+(?:\.\d+)?分$/.test(metric)) item.score = metric.slice(0, -1); }
+          items.push(item);
+        });
         (cell && cell.ugc_user_data || []).forEach(function (actor) {
           var user = actor.user_info || {}; var base = user.base_info || {}; var id = first(base.actor_id_str, base.actor_id);
           if (!validID(id)) return;

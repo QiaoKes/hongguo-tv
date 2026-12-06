@@ -40,11 +40,12 @@ type FeedParseDiagnostics struct {
 	Filtered    int `json:"filtered"`
 }
 type RankOption struct {
-	ID       string              `json:"id"`
-	Label    string              `json:"label"`
-	Selected bool                `json:"selected,omitempty"`
-	Children []RankOption        `json:"children,omitempty"`
-	Panels   []CategoryFilterRow `json:"panels,omitempty"`
+	ID         string              `json:"id"`
+	Label      string              `json:"label"`
+	Selected   bool                `json:"selected,omitempty"`
+	Children   []RankOption        `json:"children,omitempty"`
+	Panels     []CategoryFilterRow `json:"panels,omitempty"`
+	Background []CategoryFilterRow `json:"background,omitempty"`
 }
 
 var errListLogin = errors.New("请先登录红果账号")
@@ -135,7 +136,7 @@ func listQuery(r *http.Request) (url.Values, error) {
 			return nil, errors.New("日历分页位置无效")
 		}
 	}
-	for _, k := range []string{"session_id", "passback", "search_id", "shown", "rank", "rank_sub", "rank_panel"} {
+	for _, k := range []string{"session_id", "passback", "search_id", "shown", "rank", "rank_sub", "rank_panel", "rank_background"} {
 		if len(q.Get(k)) > 12000 {
 			return nil, errors.New("分页参数过长")
 		}
@@ -345,30 +346,41 @@ func rankOptions(selector any) []RankOption {
 			continue
 		}
 		r := RankOption{ID: id, Label: label, Selected: asBool(x["is_selected"]), Children: rankOptions(x["sub_cell_selector"])}
-		panel, _ := asMap(x["panel_selector"])
-		inners, _ := panel["inner_rows"].([]any)
-		for _, v := range inners {
-			row, _ := asMap(v)
-			f := CategoryFilterRow{Type: asString(row["type"]), Label: asString(row["row_name"])}
-			options, _ := row["items"].([]any)
-			for _, v := range options {
-				x, _ := asMap(v)
-				if label := asString(x["show_name"]); label != "" {
-					f.Options = append(f.Options, CategoryFilterOption{ID: asString(x["selector_item_id"]), Label: label})
-				}
-			}
-			r.Panels = append(r.Panels, f)
-		}
+		r.Panels = rankFilterRows(x["panel_selector"], false)
+		r.Background = rankFilterRows(x["background_selector"], true)
 		out = append(out, r)
 	}
 	return out
 }
+func rankFilterRows(value any, background bool) []CategoryFilterRow {
+	selector, _ := asMap(value)
+	rows, _ := selector["inner_rows"].([]any)
+	var result []CategoryFilterRow
+	for _, value := range rows {
+		row, _ := asMap(value)
+		group := CategoryFilterRow{Type: asString(row["type"]), Label: asString(row["row_name"])}
+		items, _ := row["items"].([]any)
+		for _, value := range items {
+			item, _ := asMap(value)
+			label := asString(item["show_name"])
+			if background {
+				label = firstNonEmpty(asString(item["outer_text"]), label)
+			}
+			if label != "" {
+				group.Options = append(group.Options, CategoryFilterOption{ID: asString(item["selector_item_id"]), Label: label, Selected: asBool(item["is_selected"])})
+			}
+		}
+		result = append(result, group)
+	}
+	return result
+}
+
 func (c *passportClient) RankList(ctx context.Context, q url.Values) (ListResult, error) {
 	tab := "26"
 	if asInt(q.Get("offset")) > 0 {
 		tab = "18"
 	}
-	params := url.Values{"tab_type": {tab}, "client_req_type": {"2"}, "client_template": {"2"}, "background_selected_items": {""}, "category_id": {"0"}, "limit": {"20"}, "cell_sub_id": {"0"}, "gender": {"2"}, "cell_id": {"7470092475068071998"}, "selected_items": {q.Get("rank")}, "sub_selected_items": {q.Get("rank_sub")}, "panel_selected_items": {q.Get("rank_panel")}, "offset": {firstNonEmpty(q.Get("offset"), "0")}, "session_id": {q.Get("session_id")}, "filter_ids": {q.Get("shown")}, "unlimited_selector_change_type": {"0"}}
+	params := url.Values{"tab_type": {tab}, "client_req_type": {"2"}, "client_template": {"2"}, "background_selected_items": {q.Get("rank_background")}, "category_id": {"0"}, "limit": {"20"}, "cell_sub_id": {"0"}, "gender": {"2"}, "cell_id": {"7470092475068071998"}, "selected_items": {q.Get("rank")}, "sub_selected_items": {q.Get("rank_sub")}, "panel_selected_items": {q.Get("rank_panel")}, "offset": {firstNonEmpty(q.Get("offset"), "0")}, "session_id": {q.Get("session_id")}, "filter_ids": {q.Get("shown")}, "unlimited_selector_change_type": {"0"}}
 	p, e := c.cloudJSON(ctx, "/reading/bookapi/bookmall/cell/change/v", http.MethodGet, params, nil)
 	if e != nil {
 		return ListResult{}, e
@@ -386,7 +398,26 @@ func (c *passportClient) RankList(ctx context.Context, q url.Values) (ListResult
 		if m, ok := asMap(videos); ok {
 			videos = []any{m}
 		}
-		appendDramas(videos, &out.Items)
+		videoRows, _ := videos.([]any)
+		for _, value := range videoRows {
+			drama, ok := normalizeDrama(value)
+			if !ok || !validID(drama.SeriesID) {
+				continue
+			}
+			video, _ := asMap(value)
+			rec, _ := asMap(video["rec_text_item"])
+			metric := asString(rec["RecommendText"])
+			if metric != "" {
+				drama.Heat = metric
+				if strings.HasSuffix(metric, "分") {
+					score := strings.TrimSuffix(metric, "分")
+					if _, err := strconv.ParseFloat(score, 64); err == nil {
+						drama.Score = score
+					}
+				}
+			}
+			out.Items = append(out.Items, drama)
+		}
 		actors, _ := cell["ugc_user_data"].([]any)
 		for _, v := range actors {
 			a, _ := asMap(v)
