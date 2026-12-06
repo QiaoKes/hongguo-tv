@@ -1,0 +1,69 @@
+--- a/audio/out/ao_audiotrack.c
++++ b/audio/out/ao_audiotrack.c
+@@ -29,6 +29,17 @@
+ #include "osdep/threads.h"
+ #include "osdep/timer.h"
+ #include "misc/jni.h"
++
++// Backport of mpv 46fe3cded03a0505ad92830a5de7a98f1c5a592d.
++// JNI class refs are process-wide and remain live until the last AO exits.
++static pthread_mutex_t jni_static_lock = PTHREAD_MUTEX_INITIALIZER;
++static unsigned jni_static_use_count;
++
++__attribute__((visibility("default")))
++int mpv_hongguo_audiotrack_instance_safe(void)
++{
++    return 1;
++}
+ 
+ struct priv {
+     jobject audiotrack;
+@@ -518,7 +529,7 @@
+     return ret;
+ }
+ 
+-static void uninit_jni(struct ao *ao)
++static void reset_jni(struct ao *ao)
+ {
+     JNIEnv *env = MP_JNI_GET_ENV(ao);
+     mp_jni_reset_jfields(env, &AudioTrack, AudioTrack.mapping, 1, ao->log);
+@@ -529,10 +540,24 @@
+     mp_jni_reset_jfields(env, &AudioAttributes, AudioAttributes.mapping, 1, ao->log);
+     mp_jni_reset_jfields(env, &AudioAttributesBuilder, AudioAttributesBuilder.mapping, 1, ao->log);
+     mp_jni_reset_jfields(env, &ByteBuffer, ByteBuffer.mapping, 1, ao->log);
++}
++
++static void uninit_jni(struct ao *ao)
++{
++    pthread_mutex_lock(&jni_static_lock);
++    if (--jni_static_use_count == 0)
++        reset_jni(ao);
++    pthread_mutex_unlock(&jni_static_lock);
+ }
+ 
+ static int init_jni(struct ao *ao)
+ {
++    pthread_mutex_lock(&jni_static_lock);
++    if (jni_static_use_count) {
++        jni_static_use_count++;
++        pthread_mutex_unlock(&jni_static_lock);
++        return 0;
++    }
+     JNIEnv *env = MP_JNI_GET_ENV(ao);
+     if (mp_jni_init_jfields(env, &AudioTrack, AudioTrack.mapping, 1, ao->log) < 0 ||
+         mp_jni_init_jfields(env, &ByteBuffer, ByteBuffer.mapping, 1, ao->log) < 0 ||
+@@ -542,10 +567,13 @@
+         mp_jni_init_jfields(env, &AudioAttributesBuilder, AudioAttributesBuilder.mapping, 1, ao->log) < 0 ||
+         mp_jni_init_jfields(env, &AudioFormatBuilder, AudioFormatBuilder.mapping, 1, ao->log) < 0 ||
+         mp_jni_init_jfields(env, &AudioFormat, AudioFormat.mapping, 1, ao->log) < 0) {
+-            uninit_jni(ao);
++            reset_jni(ao);
++            pthread_mutex_unlock(&jni_static_lock);
+             return -1;
+     }
+ 
++    jni_static_use_count++;
++    pthread_mutex_unlock(&jni_static_lock);
+     return 0;
+ }
+ 
