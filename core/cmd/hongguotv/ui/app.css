@@ -97,7 +97,7 @@ button:focus { outline: none; }
 .top-status { display: flex; align-items: center; justify-content: flex-end; width: 180px; padding: 0; color: #a4a5af; background: transparent; border: 0; font: inherit; font-size: 12px; text-align: right; cursor: default; }
 .main-surface:not(.has-search):not(.has-workspace):not(.has-placeholder) .top-status { padding-right: 76px; }
 .status-icon { flex: 0 0 15px; width: 15px; height: 15px; margin-right: 6px; }
-.top-status[data-ok="true"] .status-icon { color: #70c9a0; }
+.top-status[data-ok="true"] { display: none; }
 .top-status[data-ok="false"] .status-icon { color: #f38b91; }
 .top-status[tabindex="0"] { cursor: pointer; }
 .top-status.is-focused, .top-status:focus:not(.pointer-focus-muted) { outline: none; box-shadow: 0 0 0 2px #fff; border-radius: 4px; }
