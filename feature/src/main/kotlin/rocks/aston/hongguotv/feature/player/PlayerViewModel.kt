@@ -54,7 +54,11 @@ data class PlayerUiState(
     val replies: Map<String,List<DiscussionItem>> = emptyMap(),
     val replyCursors: Map<String,PageCursor?> = emptyMap(),
     val replyLoaded: Set<String> = emptySet(),
+    val expandedReplies: Set<String> = emptySet(),
+    val replyLoading: Set<String> = emptySet(),
+    val replyFailures: Map<String,AppFailure> = emptyMap(),
     val discussionLoading: Boolean = false,
+    val commentsFailure: AppFailure? = null,
     val discussionFailure: AppFailure? = null,
     val composer: String = "",
     val replyingTo: DiscussionItem? = null,
@@ -63,6 +67,8 @@ data class PlayerUiState(
     val phoneEditor: PhoneInputSession? = null,
     val nextSeasonHint: SeriesSeason? = null,
     val endRecommendations: List<Drama> = emptyList(),
+    val endRecommendationCountdownSeconds: Int? = null,
+    val endPrompt: PlayerEndPrompt? = null,
     val clock: String = "",
     val failure: AppFailure? = null,
     val notice: AppFailure? = null,
@@ -90,12 +96,43 @@ class PlayerViewModel(
     private val effectChannel = Channel<PlayerEffect>(Channel.BUFFERED)
     val effects = effectChannel.receiveAsFlow()
     private var handledEndSource: PlaybackSourceIdentity? = null
+    private data class EndRecommendationOffer(
+        val source: PlaybackSourceIdentity,
+        val context: RequestContext,
+        val generation: Long,
+        val items: List<Drama>,
+        val manualOnly: Boolean,
+        var canceled: Boolean = false,
+        var started: Boolean = false,
+    )
+    private var relatedRecommendations: List<Drama> = emptyList()
+    private var endRecommendationOffer: EndRecommendationOffer? = null
+    private var endRecommendationJob: Job? = null
+    private var endRecommendationFirstFocused = false
+    private var feedFocused = false
+    private var playbackWindowFocused = true
+    private data class PendingCompletion(val source: PlaybackSourceIdentity,val context: RequestContext,val generation: Long)
+    private var pendingCompletion: PendingCompletion? = null
+    private var continuationJob: Job? = null
+    private var continuationRevision = 0L
+    private data class EndSequence(
+        val source: PlaybackSourceIdentity,val context: RequestContext,val generation: Long,
+        val related: List<Drama>,val nextSeason: SeriesSeason?,val manualOnly: Boolean,
+        var reservationHandled: Boolean = false,var followHandled: Boolean = false,var prompted: Boolean = false,
+    )
+    private var endSequence: EndSequence? = null
+    private var endPromptJob: Job? = null
+    private var endPromptRevision = 0L
     private val mutableDimensions = MutableStateFlow(0 to 0)
     val presentationDimensions: StateFlow<Pair<Int,Int>> = mutableDimensions.asStateFlow()
     private var generation = 0L
     private var playbackIdentity: PlaybackIdentity? = null
     private var openJob: Job? = null
     private var commentsJob: Job? = null
+    private val replyJobs = mutableMapOf<String,Job>()
+    private var commentsEmptyPages = 0
+    private val replyEmptyPages = mutableMapOf<String,Int>()
+    private var discussionRevision = 0L
     private var danmakuJob: Job? = null
     private var hideJob: Job? = null
     private val transition = Mutex()
@@ -137,6 +174,10 @@ class PlayerViewModel(
                         if (snapshot.phase == PlaybackPhase.PLAYING) { stableSince = monotonic(); revealControls() }
                         else { stableSince = 0; prefetch.clear(); hideJob?.cancel() }
                     }
+                    if (snapshot.phase != PlaybackPhase.ENDED) {
+                        if (endRecommendationOffer != null) resetEndRecommendations()
+                        if (endSequence != null) resetEndSequence()
+                    }
                     collectWatch(snapshot)
                 }
             }
@@ -161,7 +202,7 @@ class PlayerViewModel(
         } }
         viewModelScope.launch { account.state.map { it.context }.distinctUntilChanged().collect { context ->
             if (context != state.value.context) {
-                ++generation; openJob?.cancel(); commentsJob?.cancel(); danmakuJob?.cancel(); hideJob?.cancel(); prefetch.clear()
+                ++generation; cancelPendingContinuation(clear = true); resetEndSequence(); resetEndRecommendations(); relatedRecommendations = emptyList(); openJob?.cancel(); cancelDiscussion(); danmakuJob?.cancel(); hideJob?.cancel(); prefetch.clear()
                 transition.withLock { flushProgress(); controller.stop(); currentLease?.close(); retiredLeases.forEach { it.close() }; retiredLeases.clear(); currentLease = null; playbackIdentity = null }
                 flushWatch(); watch.reset(); watchSegments.clear(); statRevision = null; candidateLookup?.cancel(); candidateTarget = null; candidate = null
                 mutableState.value = PlayerUiState(context, preferences = settings.preferences.value.playback)
@@ -196,7 +237,6 @@ class PlayerViewModel(
                     maybePrefetch()
                     if (s.preferences.danmaku.enabled) requestDanmaku()
                     if (monotonic() - lastSaveAt >= 5_000) flushProgress()
-                    if (s.playback.durationMs > 0 && s.playback.durationMs - s.playback.positionMs in 1..10_000 && s.episodes.lastOrNull()?.index == s.episode?.index && s.nextSeasonHint == null) loadNextSeasonHint()
                 }
                 if (watchSegments.sumOf { it.durationMs } >= 10_000) flushWatch()
                 drainWatch()
@@ -230,18 +270,22 @@ class PlayerViewModel(
     private fun start(intent: PlayIntent, recommendation: Boolean = state.value.recommendation, selectionRevision: Long = state.value.selectionRevision, automatic: Boolean = false, preservePause: Boolean = false) {
         if (closed) return
         cancelPhoneEditor()
+        cancelPendingContinuation(clear = true)
+        resetEndSequence()
+        resetEndRecommendations()
+        relatedRecommendations = emptyList()
         lastIntent = intent
         val revision = ++generation
         val context = account.state.value.context
         if (!preservePause) wantsPlay = true
         val oldState = state.value
-        openJob?.cancel(); commentsJob?.cancel(); danmakuJob?.cancel(); hideJob?.cancel()
+        openJob?.cancel(); cancelDiscussion(); danmakuJob?.cancel(); hideJob?.cancel()
         openJob = viewModelScope.launch {
             var lease: MediaLease? = null
             preparationTimer?.cancel()
             preparationTimer = viewModelScope.launch { delay(800); if (owns(revision, context)) mutableState.update { it.copy(preparationLabelVisible = true) }; delay(2_200); if (owns(revision,context)) mutableState.update { it.copy(spinnerVisible = true) } }
             val ownedTimer = preparationTimer
-            mutableState.update { it.copy(context = context, drama = intent.drama ?: it.drama?.takeIf { drama -> drama.seriesId == intent.seriesId }, preparing = true, presentationSource = null, presentationWidth = 0, presentationHeight = 0, showCover = !oldState.playback.firstFrameReady, preparationLabelVisible = !oldState.playback.firstFrameReady, spinnerVisible = !oldState.playback.firstFrameReady, recommendation = recommendation, selectionRevision = selectionRevision, automaticSelection = automatic, failure = null, panel = PlayerPanel.NONE, phoneEditor = null, nextSeasonHint = null, endRecommendations = emptyList(), publicationBusy = false, composer = "", replyingTo = null, discussionFailure = null, comments = emptyList(), replies = emptyMap(), replyCursors = emptyMap(), replyLoaded = emptySet(), danmaku = emptyList(), engagement = null) }
+            mutableState.update { it.copy(context = context, drama = intent.drama ?: it.drama?.takeIf { drama -> drama.seriesId == intent.seriesId }, preparing = true, presentationSource = null, presentationWidth = 0, presentationHeight = 0, showCover = !oldState.playback.firstFrameReady, preparationLabelVisible = !oldState.playback.firstFrameReady, spinnerVisible = !oldState.playback.firstFrameReady, recommendation = recommendation, selectionRevision = selectionRevision, automaticSelection = automatic, failure = null, panel = PlayerPanel.NONE, phoneEditor = null, nextSeasonHint = null, endRecommendations = emptyList(), endRecommendationCountdownSeconds = null, endPrompt = null, publicationBusy = false, composer = "", replyingTo = null, discussionFailure = null, commentsFailure = null, comments = emptyList(), replies = emptyMap(), replyCursors = emptyMap(), replyLoaded = emptySet(), expandedReplies = emptySet(), replyLoading = emptySet(), replyFailures = emptyMap(), discussionCursor = null, discussionLoading = false, commentsTotal = null, danmaku = emptyList(), engagement = null) }
             try {
                 transition.withLock {
                     ensureCurrent(revision, context)
@@ -267,13 +311,14 @@ class PlayerViewModel(
                     currentLease = lease; lease = null
                     val identity = PlaybackIdentity(context.accountRevision,revision)
                     playbackIdentity = identity
+                    relatedRecommendations = detail.related
                     val prepared = currentLease!!.media
                     mutableState.update { it.copy(drama = detail.drama, episodes = episodes, episode = episode, qualities = prepared.availableQualities, quality = prepared.quality, playback = PlaybackSnapshot(identity), favorite = false, liked = false) }
                     updateLibraryFlags(library.state.value)
                     controller.setDecodeMode(state.value.preferences.decodeMode)
                     controller.setSpeed(state.value.preferences.speed)
                     controller.play(identity,prepared,start.coerceAtLeast(0),wantsPlay && visible)
-                    lastDanmakuWindow = -1; stableSince = 0; watch.reset(); nextSeasonChecked = null
+                    lastDanmakuWindow = -1; stableSince = 0; watch.reset()
                     loadEngagement(revision,context)
                     loadSeasons(revision,context,detail.drama.seriesId)
                 }
@@ -309,41 +354,264 @@ class PlayerViewModel(
         try { val result = series.seasons(context,id); if (owns(revision,context)) mutableState.update { it.copy(seasons = result) } }
         catch (cancel: CancellationException) { throw cancel } catch (error: Exception) { if (owns(revision,context)) mutableState.update { it.copy(notice = safeFailure(error)) } }
     }
-    private fun loadNextSeasonHint() {
-        val s = state.value; val id = s.drama?.seriesId ?: return
-        // Set a sentinel request via separate job so a slow read is not repeated each tick.
-        if (nextSeasonJob?.isActive == true || nextSeasonChecked == id) return
-        nextSeasonChecked = id
-        nextSeasonJob = viewModelScope.launch {
-            try { val next = series.nextSeason(s.context,id); if (state.value.drama?.seriesId == id && state.value.context == s.context) mutableState.update { it.copy(nextSeasonHint = next) } }
-            catch (cancel: CancellationException) { throw cancel } catch (_: Exception) { }
-        }
-    }
-    private var nextSeasonJob: Job? = null
-    private var nextSeasonChecked: String? = null
     private fun onEnded(source: PlaybackSourceIdentity) {
         flushWatch()
+        pendingCompletion = PendingCompletion(source,state.value.context,generation)
+        resumePendingContinuation()
+    }
+    private fun ownsCompletion(completion: PendingCompletion): Boolean =
+        pendingCompletion === completion && owns(completion.generation,completion.context) &&
+            state.value.playback.source == completion.source && state.value.playback.phase == PlaybackPhase.ENDED
+
+    /** EOF while hidden is deferred, including a read already in flight when the app leaves. */
+    private fun cancelPendingContinuation(clear: Boolean) {
+        ++continuationRevision
+        if (clear) pendingCompletion = null
+        continuationJob?.cancel()
+    }
+    private fun resumePendingContinuation() {
+        val completion = pendingCompletion ?: return
+        // A canceled non-cooperative request still owns this lane until its finally block runs.
+        if (continuationJob != null || !foreground || !visible || !ownsCompletion(completion)) return
         val s = state.value
-        val next = PlayerPolicies.adjacent(s.episodes,s.episode?.index ?: 0,1)
-        if (next != null) { playEpisode(next); return }
-        if ((s.episode?.index ?: 0) < maxOf(s.drama?.episodeCount ?: 0,s.episodes.maxOfOrNull { it.index } ?: 0)) {
-            mutableState.update { it.copy(failure = AppFailure(FailureKind.LOCKED,"下一集不可播放，或当前集列表不完整"),controlsVisible = true) }; return
-        }
-        val revision = generation
-        viewModelScope.launch {
+        val seriesId = s.drama?.seriesId ?: return
+        val revision = ++continuationRevision
+        val related = relatedRecommendations
+        val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
             try {
-                val continuation = series.continuation(s.context,s.drama?.seriesId ?: return@launch)
-                if (!owns(revision,s.context)) return@launch
-                if (!continuation.complete && continuation.source == SeasonContinuationSource.PRIMARY_SELECTOR) throw AppException(AppFailure(FailureKind.INVALID_DATA,"系列剧集列表尚未确认，连续播放已暂停",stage = "continuation"))
-                val nextSeason = continuation.next
-                if (nextSeason?.playable == true) { open(PlayIntent(nextSeason.drama.seriesId,nextSeason.drama.contentType,PlayIntentKind.FROM_START,drama = nextSeason.drama)); return@launch }
-                if (s.recommendation && nextSeason == null && continuation.allowRecommendationAdvance && candidate != null) {
-                    effectChannel.send(PlayerEffect.AdvanceRecommendation(s.selectionRevision,source)); return@launch
+                val next = PlayerPolicies.adjacent(s.episodes,s.episode?.index ?: 0,1)
+                if (next != null) { pendingCompletion = null; playEpisode(next); return@launch }
+                if ((s.episode?.index ?: 0) < maxOf(s.drama?.episodeCount ?: 0,s.episodes.maxOfOrNull { it.index } ?: 0)) {
+                    pendingCompletion = null
+                    mutableState.update { it.copy(failure = AppFailure(FailureKind.LOCKED,"下一集不可播放，或当前集列表不完整"),controlsVisible = true) }
+                    return@launch
                 }
-                val recommendations = catalog.recommendations(s.context,RecommendationChannel.RECOMMENDED).page.items.filter { it.seriesId != s.drama?.seriesId }
-                if (owns(revision,s.context)) mutableState.update { it.copy(panel = PlayerPanel.END_RECOMMENDATIONS,nextSeasonHint = nextSeason,endRecommendations = recommendations,controlsVisible = true) }
-            } catch (cancel: CancellationException) { throw cancel } catch (error: Exception) { if (owns(revision,s.context)) mutableState.update { it.copy(notice = safeFailure(error),controlsVisible = true) } }
+                val continuation = series.continuation(s.context,seriesId)
+                currentCoroutineContext().ensureActive()
+                if (!ownsCompletion(completion) || revision != continuationRevision || !foreground || !visible) return@launch
+                if (!continuation.complete && continuation.source == SeasonContinuationSource.PRIMARY_SELECTOR) throw AppException(AppFailure(FailureKind.INVALID_DATA,"系列剧集列表尚未确认，连续播放已暂停",stage = "continuation"))
+                // No further asynchronous work: this completed source is consumed once.
+                pendingCompletion = null
+                val nextSeason = continuation.next
+                if (nextSeason?.playable == true && !nextSeason.drama.upcoming) { open(PlayIntent(nextSeason.drama.seriesId,nextSeason.drama.contentType,PlayIntentKind.FROM_START,drama = nextSeason.drama)); return@launch }
+                if (s.recommendation && nextSeason == null && continuation.allowRecommendationAdvance && candidate != null) {
+                    effectChannel.trySend(PlayerEffect.AdvanceRecommendation(s.selectionRevision,completion.source)); return@launch
+                }
+                mutableState.update { it.copy(nextSeasonHint = nextSeason,controlsVisible = true) }
+                val manualOnly = nextSeason == null && continuation.source != SeasonContinuationSource.PRIMARY_SELECTOR
+                beginEndSequence(completion.source,s.context,completion.generation,related,nextSeason,manualOnly)
+            } catch (cancel: CancellationException) { throw cancel } catch (error: Exception) {
+                if (ownsCompletion(completion) && revision == continuationRevision && foreground && visible) {
+                    pendingCompletion = null
+                    mutableState.update { it.copy(notice = safeFailure(error),controlsVisible = true) }
+                    beginEndSequence(completion.source,s.context,completion.generation,related,null,manualOnly = true)
+                }
+            } finally {
+                if (continuationJob === coroutineContext[Job]) {
+                    continuationJob = null
+                    resumePendingContinuation()
+                }
+            }
         }
+        continuationJob = job
+        job.start()
+    }
+
+    private fun beginEndSequence(source: PlaybackSourceIdentity, context: RequestContext, revision: Long,
+                                 related: List<Drama>, nextSeason: SeriesSeason?, manualOnly: Boolean) {
+        if (!owns(revision,context) || !foreground || !visible || state.value.playback.source != source) return
+        resetEndSequence()
+        endSequence = EndSequence(source,context,revision,related,nextSeason,manualOnly,
+            reservationHandled = manualOnly,followHandled = manualOnly)
+        presentEndState()
+    }
+    private fun ownsEndSequence(sequence: EndSequence): Boolean = endSequence === sequence &&
+        owns(sequence.generation,sequence.context) && foreground && visible &&
+        state.value.playback.source == sequence.source && state.value.playback.phase == PlaybackPhase.ENDED
+    private fun presentEndState() {
+        val sequence = endSequence
+        if (sequence != null) {
+            if (!ownsEndSequence(sequence) || state.value.endPrompt != null || state.value.panel != PlayerPanel.NONE ||
+                !playbackWindowFocused) return
+            val authenticated = account.state.value.loggedIn && account.state.value.context == sequence.context
+            if (!sequence.reservationHandled) {
+                val next = sequence.nextSeason
+                if (next?.drama?.upcoming == true && !next.drama.reservationId.isNullOrBlank() && !next.drama.reserved && authenticated) {
+                    sequence.prompted = true
+                    hideJob?.cancel()
+                    mutableState.update { it.copy(endPrompt = PlayerEndPrompt(sequence.source,PlayerEndPromptKind.RESERVATION,next.drama,next.label),controlsVisible = true) }
+                    return
+                }
+                if (next?.drama?.upcoming == true) {
+                    val label = endSeasonLabel(next.drama,next.label)
+                    endNotice(sequence,when {
+                        next.drama.reservationId.isNullOrBlank() -> "本季已播放完，下一季待上线，尚未开放预约"
+                        next.drama.reserved -> "您已预约${label}，敬请期待"
+                        !authenticated -> "本季已播放完，${label}待上线。登录后可在“选集 → 系列剧”预约"
+                        else -> null
+                    })
+                } else if (next != null && !next.playable) endNotice(sequence,"下一季暂不可播放")
+                sequence.reservationHandled = true
+            }
+            if (!sequence.followHandled) {
+                val drama = state.value.drama
+                val locallyFollowed = library.state.value.takeIf { it.context == sequence.context }?.entries?.any {
+                    it.drama.seriesId == drama?.seriesId && (it.drama.followed || it.drama.followingUpdate)
+                } == true
+                if (!state.value.recommendation && authenticated && drama != null && endFollowEligible(drama) && !locallyFollowed) {
+                    sequence.prompted = true
+                    hideJob?.cancel()
+                    mutableState.update { it.copy(endPrompt = PlayerEndPrompt(sequence.source,PlayerEndPromptKind.FOLLOW,drama),controlsVisible = true) }
+                    return
+                }
+                sequence.followHandled = true
+            }
+            endSequence = null
+            val offered = offerEndRecommendations(sequence.source,sequence.context,sequence.generation,sequence.related,sequence.manualOnly)
+            if (!offered && !sequence.prompted && sequence.nextSeason == null && !sequence.manualOnly)
+                endNotice(sequence,"本剧已播放完，暂无可播放的下一季")
+        } else presentEndRecommendations()
+    }
+    fun confirmEndPrompt(source: PlaybackSourceIdentity, kind: PlayerEndPromptKind) {
+        val sequence = endSequence ?: return
+        val prompt = state.value.endPrompt ?: return
+        if (!ownsEndSequence(sequence) || prompt.source != source || prompt.kind != kind || prompt.busy || endPromptJob != null) return
+        val attempt = ++endPromptRevision
+        mutableState.update { it.copy(endPrompt = prompt.copy(busy = true,failure = null)) }
+        val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            try {
+                when (kind) {
+                    PlayerEndPromptKind.FOLLOW -> {
+                        val result = library.setFollow(sequence.context,prompt.drama,true)
+                        currentCoroutineContext().ensureActive()
+                        if (!ownsEndSequence(sequence) || attempt != endPromptRevision) return@launch
+                        if (!result.followed) throw AppException(AppFailure(FailureKind.BUSINESS,"追更未确认成功，请重试",retryable = true))
+                        mutableState.update { it.copy(drama = it.drama?.copy(followed = true,followingUpdate = true)) }
+                        endNotice(sequence,"已加入追更")
+                    }
+                    PlayerEndPromptKind.RESERVATION -> {
+                        val result = library.setReservation(sequence.context,prompt.drama,true)
+                        currentCoroutineContext().ensureActive()
+                        if (!ownsEndSequence(sequence) || attempt != endPromptRevision) return@launch
+                        if (!result.reserved) throw AppException(AppFailure(FailureKind.BUSINESS,"预约未确认成功，请重试",retryable = true))
+                        mutableState.update { it.copy(nextSeasonHint = it.nextSeasonHint?.let { next -> next.copy(drama = next.drama.copy(reserved = true)) }) }
+                        endNotice(sequence,"已预约"+endSeasonLabel(prompt.drama,prompt.seasonLabel))
+                    }
+                }
+                finishEndPrompt(sequence,kind)
+            } catch (cancel: CancellationException) { throw cancel } catch (error: Exception) {
+                if (ownsEndSequence(sequence) && attempt == endPromptRevision) mutableState.update {
+                    it.copy(endPrompt = it.endPrompt?.takeIf { current -> current.source == source && current.kind == kind }?.copy(busy = false,failure = safeFailure(error)))
+                }
+            } finally { if (endPromptJob === coroutineContext[Job]) endPromptJob = null }
+        }
+        endPromptJob = job
+        job.start()
+    }
+    fun dismissEndPrompt(source: PlaybackSourceIdentity, kind: PlayerEndPromptKind) {
+        val sequence = endSequence ?: return
+        val prompt = state.value.endPrompt ?: return
+        if (!ownsEndSequence(sequence) || prompt.source != source || prompt.kind != kind) return
+        ++endPromptRevision; endPromptJob?.cancel(); endPromptJob = null
+        finishEndPrompt(sequence,kind)
+    }
+    private fun finishEndPrompt(sequence: EndSequence, kind: PlayerEndPromptKind) {
+        when (kind) {
+            PlayerEndPromptKind.RESERVATION -> sequence.reservationHandled = true
+            PlayerEndPromptKind.FOLLOW -> sequence.followHandled = true
+        }
+        mutableState.update { it.copy(endPrompt = null) }
+        presentEndState()
+    }
+    private fun resetEndSequence() {
+        ++endPromptRevision; endPromptJob?.cancel(); endPromptJob = null; endSequence = null
+        mutableState.update { it.copy(endPrompt = null) }
+    }
+    private fun endSeasonLabel(drama: Drama,label: String): String = label.takeIf { it.isNotBlank() }
+        ?: drama.seasonIndex?.takeIf { it > 0 }?.let { "第${it}季" } ?: "下一季"
+    /** Existing operation feedback has the same short lifetime as the original TV toast. */
+    private fun endNotice(sequence: EndSequence,message: String?) {
+        if (message == null || !owns(sequence.generation,sequence.context)) return
+        val notice = AppFailure(FailureKind.BUSINESS,message)
+        mutableState.update { it.copy(notice = notice) }
+        viewModelScope.launch { delay(3_200); if (state.value.notice === notice) mutableState.update { it.copy(notice = null) } }
+    }
+
+    private fun offerEndRecommendations(source: PlaybackSourceIdentity, context: RequestContext, revision: Long, rows: List<Drama>, manualOnly: Boolean): Boolean {
+        val current = state.value
+        if (!owns(revision,context) || current.recommendation || current.playback.source != source ||
+            current.playback.phase != PlaybackPhase.ENDED || !foreground || !visible) return false
+        val items = endRecommendationItems(rows,current.drama?.seriesId.orEmpty())
+        if (items.isEmpty()) return false
+        resetEndRecommendations()
+        endRecommendationOffer = EndRecommendationOffer(source,context,revision,items,manualOnly)
+        presentEndRecommendations()
+        return true
+    }
+    private fun presentEndRecommendations() {
+        val offer = endRecommendationOffer ?: return
+        if (!owns(offer.generation,offer.context) || !foreground || !visible || !feedFocused || !playbackWindowFocused ||
+            state.value.panel != PlayerPanel.NONE || state.value.endPrompt != null || state.value.playback.source != offer.source ||
+            state.value.playback.phase != PlaybackPhase.ENDED) return
+        hideJob?.cancel()
+        mutableState.update { it.copy(panel = PlayerPanel.END_RECOMMENDATIONS,endRecommendations = offer.items,controlsVisible = true) }
+    }
+    /** Only the media feed target reports this; focused toolbar descendants are not the feed. */
+    fun feedFocus(focused: Boolean) { feedFocused = focused; if (focused) presentEndState() }
+    /** Dialogs can leave the covered feed semantically focused; use its window as well. */
+    fun playbackWindowFocus(focused: Boolean) {
+        playbackWindowFocused = focused
+        if (!focused && state.value.panel != PlayerPanel.END_RECOMMENDATIONS) cancelEndRecommendationCountdown()
+        if (focused) presentEndState()
+    }
+    private fun ownsEndRecommendations(offer: EndRecommendationOffer): Boolean =
+        endRecommendationOffer === offer && owns(offer.generation,offer.context) && foreground && visible &&
+            state.value.panel == PlayerPanel.END_RECOMMENDATIONS && state.value.playback.source == offer.source &&
+            state.value.playback.phase == PlaybackPhase.ENDED
+
+    /** The view reports its accepted source after the opening transition and first cover settle. */
+    fun endRecommendationsReady(source: PlaybackSourceIdentity) {
+        val offer = endRecommendationOffer ?: return
+        if (offer.source != source || offer.started || offer.canceled || offer.manualOnly) return
+        if (!ownsEndRecommendations(offer) || !endRecommendationFirstFocused) { cancelEndRecommendationCountdown(source); return }
+        offer.started = true
+        val deadline = monotonic() + 30_000
+        endRecommendationJob = viewModelScope.launch {
+            while (isActive && !offer.canceled && ownsEndRecommendations(offer)) {
+                if (!endRecommendationFirstFocused) { cancelEndRecommendationCountdown(source); return@launch }
+                val remaining = (deadline-monotonic()).coerceAtLeast(0)
+                if (remaining == 0L) { chooseEndRecommendation(offer.items.first()); return@launch }
+                mutableState.update { it.copy(endRecommendationCountdownSeconds = ((remaining+999)/1_000).toInt()) }
+                delay(minOf(1_000,remaining))
+            }
+        }
+    }
+    fun endRecommendationFocusChanged(source: PlaybackSourceIdentity, firstCardFocused: Boolean) {
+        val offer = endRecommendationOffer ?: return
+        if (offer.source != source) return
+        if (!firstCardFocused && (endRecommendationFirstFocused || offer.started)) cancelEndRecommendationCountdown(source)
+        endRecommendationFirstFocused = firstCardFocused
+    }
+    /** A canceled offer remains manually selectable, but never starts another countdown. */
+    fun cancelEndRecommendationCountdown(source: PlaybackSourceIdentity? = state.value.playback.source) {
+        val offer = endRecommendationOffer ?: return
+        if (offer.source != source) return
+        offer.canceled = true
+        endRecommendationJob?.cancel(); endRecommendationJob = null
+        mutableState.update { it.copy(endRecommendationCountdownSeconds = null) }
+    }
+    fun chooseEndRecommendation(drama: Drama) {
+        val offer = endRecommendationOffer ?: return
+        if (!ownsEndRecommendations(offer)) return
+        val item = offer.items.firstOrNull { it.seriesId == drama.seriesId && it.contentType == drama.contentType } ?: return
+        resetEndRecommendations()
+        navigator.play(PlayIntent(item.seriesId,item.contentType,drama = item))
+    }
+    private fun resetEndRecommendations() {
+        endRecommendationJob?.cancel(); endRecommendationJob = null
+        endRecommendationOffer = null; endRecommendationFirstFocused = false
+        mutableState.update { it.copy(endRecommendations = emptyList(),endRecommendationCountdownSeconds = null,
+            panel = if (it.panel == PlayerPanel.END_RECOMMENDATIONS) PlayerPanel.NONE else it.panel) }
     }
     fun playEpisode(episode: Episode) {
         val s = state.value; val drama = s.drama ?: return
@@ -372,15 +640,15 @@ class PlayerViewModel(
     fun setVisible(value: Boolean) {
         if (visible == value) return
         visible = value; controller.setVideoVisible(value)
-        if (!value) { prefetch.clear(); danmakuJob?.cancel(); lastDanmakuWindow = -1; watch.reset(); controller.pause(); cancelPhoneEditor(); viewModelScope.launch { flushProgress(); flushWatch() } }
-        else applyPlaybackIntent()
+        if (!value) { cancelPendingContinuation(clear = false); resetEndSequence(); resetEndRecommendations(); prefetch.clear(); danmakuJob?.cancel(); lastDanmakuWindow = -1; watch.reset(); controller.pause(); cancelPhoneEditor(); viewModelScope.launch { flushProgress(); flushWatch() } }
+        else { applyPlaybackIntent(); resumePendingContinuation() }
     }
     fun setForeground(value: Boolean) {
         if (foreground == value) return
         foreground = value
-        if (!value) { cancelPhoneEditor(); prefetch.clear(); danmakuJob?.cancel(); lastDanmakuWindow = -1; watch.reset(); viewModelScope.launch { flushProgress(); flushWatch() } }
+        if (!value) { cancelPendingContinuation(clear = false); resetEndSequence(); resetEndRecommendations(); cancelPhoneEditor(); prefetch.clear(); danmakuJob?.cancel(); lastDanmakuWindow = -1; watch.reset(); viewModelScope.launch { flushProgress(); flushWatch() } }
         controller.setForeground(value)
-        if (value) applyPlaybackIntent()
+        if (value) { applyPlaybackIntent(); resumePendingContinuation() }
     }
     fun requestFeedFocus() { mutableState.update { it.copy(feedFocusRevision = it.feedFocusRevision+1) } }
     fun revealControls(focusToolbar: Boolean = false) {
@@ -393,9 +661,10 @@ class PlayerViewModel(
     private var playbackFocused = false
     fun playbackFocus(value: Boolean) { if (playbackFocused == value) return; playbackFocused = value; if (value) revealControls() else hideJob?.cancel() }
     fun toolbarFocus(value: Boolean) { if (value) revealControls() }
-    fun showPanel(panel: PlayerPanel) { hideJob?.cancel(); mutableState.update { it.copy(panel = panel,controlsVisible = true,notice = null) }; if (panel == PlayerPanel.COMMENTS) loadComments(); if (panel == PlayerPanel.DIAGNOSTICS) controller.requestDiagnostics() }
-    fun closePanel() { cancelPhoneEditor(); mutableState.update { it.copy(panel = PlayerPanel.NONE,replyingTo = null,discussionFailure = null,toolbarFocusRevision = it.toolbarFocusRevision+1) }; revealControls() }
+    fun showPanel(panel: PlayerPanel) { if (state.value.panel == PlayerPanel.END_RECOMMENDATIONS && panel != PlayerPanel.END_RECOMMENDATIONS) resetEndRecommendations(); hideJob?.cancel(); if (state.value.panel == PlayerPanel.COMMENTS && panel != PlayerPanel.COMMENTS) cancelDiscussion(); mutableState.update { it.copy(panel = panel,controlsVisible = true,notice = null) }; if (panel == PlayerPanel.COMMENTS) loadComments(); if (panel == PlayerPanel.DIAGNOSTICS) controller.requestDiagnostics() }
+    fun closePanel() { if (state.value.panel == PlayerPanel.END_RECOMMENDATIONS) resetEndRecommendations(); cancelPhoneEditor(); cancelDiscussion(); mutableState.update { it.copy(panel = PlayerPanel.NONE,replyingTo = null,discussionFailure = null,commentsFailure = null,toolbarFocusRevision = it.toolbarFocusRevision+1) }; revealControls(); presentEndState() }
     fun back(): Boolean {
+        state.value.endPrompt?.let { dismissEndPrompt(it.source,it.kind); return true }
         if (state.value.phoneEditor != null) { cancelPhoneEditor(); return true }
         if (state.value.panel != PlayerPanel.NONE) { closePanel(); return true }
         if (state.value.fullscreen) { setFullscreen(false); return true }
@@ -463,21 +732,11 @@ class PlayerViewModel(
         val revision = generation
         try { block(s,drama,episode) } catch (cancel: CancellationException) { throw cancel } catch (error: Exception) { if (owns(revision,s.context)) notice(error) }
     }
-    fun followAtEnd() = viewModelScope.launch {
-        val s = state.value; val drama = s.drama ?: return@launch
-        try { val result = library.setFollow(s.context,drama,!drama.followed); if (s.context == state.value.context && drama.seriesId == state.value.drama?.seriesId) mutableState.update { it.copy(drama = it.drama?.copy(followed = result.followed)) } }
-        catch (cancel: CancellationException) { throw cancel } catch (error: Exception) { notice(error) }
-    }
-    fun reserveNextSeason() = viewModelScope.launch {
-        val s = state.value; val next = s.nextSeasonHint ?: return@launch
-        try { val result = library.setReservation(s.context,next.drama,!next.drama.reserved); if (s.context == state.value.context && s.drama?.seriesId == state.value.drama?.seriesId) mutableState.update { it.copy(nextSeasonHint = it.nextSeasonHint?.copy(drama = next.drama.copy(reserved = result.reserved))) } }
-        catch (cancel: CancellationException) { throw cancel } catch (error: Exception) { notice(error) }
-    }
     fun clearNotice() { mutableState.update { it.copy(notice = null) } }
     private fun notice(error: Throwable) { mutableState.update { it.copy(notice = safeFailure(error)) } }
     private fun safeFailure(error: Throwable): AppFailure = (error as? AppException)?.failure ?: AppFailure(FailureKind.BUSINESS,"操作失败，请重试",retryable = true)
     suspend fun beforeAccountChange() {
-        ++generation; openJob?.cancelAndJoin(); commentsJob?.cancel(); danmakuJob?.cancel(); hideJob?.cancel(); preparationTimer?.cancel(); nextSeasonJob?.cancel(); candidateLookup?.cancel()
+        ++generation; cancelPendingContinuation(clear = true); resetEndSequence(); resetEndRecommendations(); openJob?.cancelAndJoin(); cancelDiscussion(); danmakuJob?.cancel(); hideJob?.cancel(); preparationTimer?.cancel(); candidateLookup?.cancel()
         cancelPhoneEditor(); prefetch.clearAndJoin()
         transition.withLock {
             flushProgress(); flushWatch(); drainWatch(); controller.stop()
@@ -487,11 +746,11 @@ class PlayerViewModel(
     }
     suspend fun closeAndFlush() {
         if (closed) return
-        closed = true; ++generation; openJob?.cancelAndJoin(); commentsJob?.cancel(); danmakuJob?.cancel(); hideJob?.cancel(); prefetch.clear()
+        closed = true; ++generation; cancelPendingContinuation(clear = true); resetEndSequence(); resetEndRecommendations(); openJob?.cancelAndJoin(); cancelDiscussion(); danmakuJob?.cancel(); hideJob?.cancel(); prefetch.clear()
         transition.withLock { flushProgress(); flushWatch(); drainWatch(); controller.close(); currentLease?.close(); retiredLeases.forEach { it.close() }; retiredLeases.clear(); currentLease = null }
     }
     override fun onCleared() {
-        closed = true; ++generation; prefetch.clear(); preparationTimer?.cancel(); effectChannel.close()
+        closed = true; ++generation; cancelPendingContinuation(clear = true); resetEndSequence(); resetEndRecommendations(); cancelDiscussion(); prefetch.clear(); preparationTimer?.cancel(); effectChannel.close()
         val leases = retiredLeases.toList() + listOfNotNull(currentLease)
         currentLease = null; retiredLeases.clear()
         CoroutineScope(Dispatchers.Main.immediate).launch { try { controller.close() } finally { leases.forEach { it.close() } } }
@@ -501,23 +760,63 @@ class PlayerViewModel(
     fun loadComments(more: Boolean = false) {
         if (commentsJob?.isActive == true || (more && state.value.discussionCursor == null)) return
         val s = state.value; val episode = s.episode ?: return; val drama = s.drama ?: return
-        val revision = generation
+        val revision = generation; val discussion = discussionRevision
         commentsJob = viewModelScope.launch {
-            mutableState.update { it.copy(discussionLoading = true,discussionFailure = null) }
+            mutableState.update { it.copy(discussionLoading = true,commentsFailure = null,discussionCursor = if (more) it.discussionCursor else null) }
             try {
                 val result = engagement.discussions(s.context,DiscussionQuery(episode.playbackSeriesId ?: drama.seriesId,episode.videoId,DiscussionKind.COMMENT),if (more) s.discussionCursor else null)
-                if (owns(revision,s.context)) mutableState.update { it.copy(comments = ((if (more) it.comments else emptyList()) + result.page.items).distinctBy { item -> item.id },discussionCursor = result.page.nextCursor,commentsTotal = result.total,discussionLoading = false) }
-            } catch (cancel: CancellationException) { throw cancel } catch (error: Exception) { if (owns(revision,s.context)) mutableState.update { it.copy(discussionLoading = false,discussionFailure = safeFailure(error)) } }
+                if (ownsDiscussion(revision,s.context,discussion)) {
+                    val existing = if (more) state.value.comments else emptyList()
+                    val seen = existing.mapTo(mutableSetOf()) { it.id }
+                    val added = result.page.items.filter { it.id.isNotBlank() && seen.add(it.id) }
+                    commentsEmptyPages = if (added.isEmpty()) (if (more) commentsEmptyPages else 0)+1 else 0
+                    val cursor = result.page.nextCursor?.takeUnless { next -> commentsEmptyPages >= 3 || more && next == s.discussionCursor }
+                    mutableState.update { it.copy(comments = existing+added,discussionCursor = cursor,commentsTotal = result.total,discussionLoading = false) }
+                }
+            } catch (cancel: CancellationException) { throw cancel } catch (error: Exception) { if (ownsDiscussion(revision,s.context,discussion)) mutableState.update { it.copy(discussionLoading = false,commentsFailure = safeFailure(error)) } }
         }
     }
-    fun loadReplies(parent: DiscussionItem, more: Boolean = false) = viewModelScope.launch {
-        val s = state.value; val episode = s.episode ?: return@launch; val drama = s.drama ?: return@launch
-        val revision = generation
-        if (more && s.replyCursors[parent.id] == null) return@launch
-        try {
-            val result = engagement.discussions(s.context,DiscussionQuery(episode.playbackSeriesId ?: drama.seriesId,episode.videoId,DiscussionKind.REPLY,parent.id),if (more) s.replyCursors[parent.id] else null)
-            if (owns(revision,s.context)) mutableState.update { it.copy(replies = it.replies + (parent.id to ((if (more) it.replies[parent.id].orEmpty() else emptyList()) + result.page.items).distinctBy { row -> row.id }),replyCursors = it.replyCursors + (parent.id to result.page.nextCursor),replyLoaded = it.replyLoaded + parent.id) }
-        } catch (cancel: CancellationException) { throw cancel } catch (error: Exception) { if (owns(revision,s.context)) mutableState.update { it.copy(discussionFailure = safeFailure(error)) } }
+    private fun ownsDiscussion(revision: Long,context: RequestContext,discussion: Long) = owns(revision,context) && discussionRevision == discussion && state.value.panel == PlayerPanel.COMMENTS
+    private fun cancelDiscussion() {
+        ++discussionRevision; commentsJob?.cancel(); commentsJob = null
+        replyJobs.values.forEach { it.cancel() }; replyJobs.clear()
+        commentsEmptyPages = 0; replyEmptyPages.clear()
+        mutableState.update { it.copy(discussionLoading = false,replyLoading = emptySet()) }
+    }
+    fun toggleReplies(parent: DiscussionItem) {
+        if (parent.id in state.value.expandedReplies) {
+            replyJobs.remove(parent.id)?.cancel()
+            mutableState.update { it.copy(expandedReplies = it.expandedReplies-parent.id,replyLoading = it.replyLoading-parent.id) }
+        } else {
+            mutableState.update { it.copy(expandedReplies = it.expandedReplies+parent.id) }
+            if (parent.id !in state.value.replyLoaded) loadReplies(parent)
+        }
+    }
+    fun loadReplies(parent: DiscussionItem, more: Boolean = false) {
+        val s = state.value; val episode = s.episode ?: return; val drama = s.drama ?: return
+        if (s.panel != PlayerPanel.COMMENTS || parent.id !in s.expandedReplies || replyJobs[parent.id]?.isActive == true || (more && s.replyCursors[parent.id] == null)) return
+        val revision = generation; val discussion = discussionRevision
+        val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            try {
+                val result = engagement.discussions(s.context,DiscussionQuery(episode.playbackSeriesId ?: drama.seriesId,episode.videoId,DiscussionKind.REPLY,parent.id),if (more) s.replyCursors[parent.id] else null)
+                if (ownsDiscussion(revision,s.context,discussion) && replyJobs[parent.id] === coroutineContext[Job] && parent.id in state.value.expandedReplies) {
+                    val existing = if (more) state.value.replies[parent.id].orEmpty() else emptyList()
+                    val seen = existing.mapTo(mutableSetOf()) { it.id }
+                    val added = result.page.items.filter { it.id.isNotBlank() && seen.add(it.id) }
+                    val emptyPages = if (added.isEmpty()) (if (more) replyEmptyPages[parent.id] ?: 0 else 0)+1 else 0
+                    replyEmptyPages[parent.id] = emptyPages
+                    val cursor = result.page.nextCursor?.takeUnless { next -> emptyPages >= 3 || more && next == s.replyCursors[parent.id] }
+                    mutableState.update { it.copy(replies = it.replies + (parent.id to (existing+added)),replyCursors = it.replyCursors + (parent.id to cursor),replyLoaded = it.replyLoaded + parent.id) }
+                }
+            } catch (cancel: CancellationException) { throw cancel } catch (error: Exception) {
+                if (ownsDiscussion(revision,s.context,discussion) && replyJobs[parent.id] === coroutineContext[Job]) mutableState.update { it.copy(replyFailures = it.replyFailures + (parent.id to safeFailure(error))) }
+            } finally {
+                if (replyJobs[parent.id] === coroutineContext[Job]) { replyJobs.remove(parent.id); mutableState.update { it.copy(replyLoading = it.replyLoading-parent.id) } }
+            }
+        }
+        replyJobs[parent.id] = job
+        mutableState.update { it.copy(replyLoading = it.replyLoading+parent.id,replyFailures = it.replyFailures-parent.id) }
+        job.start()
     }
     fun replyTo(item: DiscussionItem?) { mutableState.update { it.copy(replyingTo = item,composer = "") } }
     fun editComposer(text: String) { mutableState.update { it.copy(composer = text) } }

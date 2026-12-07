@@ -70,6 +70,9 @@ data class MediaDiagnostics(
     val readingMode: ReadingMode = ReadingMode.AUTO,
     val preparationMs: Long? = null,
     val safeEvents: List<String> = emptyList(),
+    /** Response emitted by the app-owned media endpoint for this media ID only. */
+    val localHttpStatus: Int? = null,
+    val localHttpStatusAtMs: Long? = null,
 )
 
 /** uri is an application-owned media endpoint, never an upstream signed URL. */
@@ -98,6 +101,8 @@ data class MediaCacheState(val bytes: Long, val entries: Int, val activeLeases: 
 
 interface MediaRepository {
     val cacheState: StateFlow<MediaCacheState>
+    /** A bounded current-media diagnostic read. Null means unavailable, never another source's last error. */
+    fun diagnostics(mediaId: String): MediaDiagnostics? = null
     suspend fun prepare(request: MediaRequest): MediaLease
     /** Demux/decrypt/cache preparation only; this must not allocate a decoder. */
     suspend fun prefetch(request: MediaRequest): MediaLease

@@ -5,6 +5,44 @@ import org.junit.Test
 import rocks.aston.hongguotv.core.model.*
 
 class AppNavigationTest {
+    @Test fun startupPagesRequestInitialFocusOnTheirMatchingSidebarItem() {
+        val cases = listOf(
+            Triple(StartupPage.RECOMMENDED, Destination.Home(), "home"),
+            Triple(StartupPage.RANKS, Destination.Ranks(), "ranks"),
+            Triple(StartupPage.NEW_SERIES, Destination.NewSeries(), "new"),
+            Triple(StartupPage.HISTORY, Destination.Library(LibraryKind.HISTORY), "history"),
+            Triple(StartupPage.FAVORITES, Destination.Library(LibraryKind.FAVORITES), "favorites"),
+        )
+        cases.forEach { (page, destination, railKey) ->
+            val navigation = AppNavigation()
+            navigation.start(page)
+            val state = navigation.state.value
+            assertEquals(page.name, listOf(destination), state.stack)
+            assertEquals(page.name, FocusKey("rail", railKey), state.restoreFocus)
+            assertEquals(0L, state.playRequestId)
+        }
+    }
+
+    @Test fun repeatedStartupDoesNotReplaceThePageOrReissueConsumedFocus() {
+        val navigation = AppNavigation()
+        navigation.start(StartupPage.HISTORY)
+        navigation.focusRestored()
+        val started = navigation.state.value
+        navigation.start(StartupPage.FAVORITES)
+        assertEquals(started, navigation.state.value)
+        assertNull(navigation.state.value.restoreFocus)
+    }
+
+    @Test fun explicitNavigationBeforeDeferredStartupKeepsItsPageAndFocus() {
+        val navigation = AppNavigation()
+        navigation.open(Destination.Search())
+        val focus = FocusKey("search", "input")
+        navigation.restoreFocus(focus)
+        val opened = navigation.state.value
+        navigation.start(StartupPage.HISTORY)
+        assertEquals(opened, navigation.state.value)
+    }
+
     @Test fun activityRecreationDoesNotReplayAConsumedPlayerEntry() {
         val navigation = AppNavigation()
         navigation.play(PlayIntent("series-a", episodeIndex = 1))
@@ -68,8 +106,32 @@ class AppNavigationTest {
         val navigation = AppNavigation()
         val intent = PlayIntent("7351234567890123456", drama = Drama("7351234567890123456", "Channel item"))
         navigation.play(intent)
+        val launched = navigation.state.value
         navigation.start(StartupPage.HISTORY)
         assertEquals(Destination.Player(intent), navigation.state.value.destination)
+        assertEquals(launched, navigation.state.value)
+        assertNull(navigation.state.value.restoreFocus)
+    }
+
+    @Test fun channelLaunchAfterStartupClearsRailFocusAndKeepsTheActualReturnOrigin() {
+        val history = Destination.Library(LibraryKind.HISTORY)
+        val cardFocus = FocusKey("library", "series-a", "library:HISTORY:series-a")
+        val origins = listOf(null, NavigationOrigin("history", cardFocus))
+        origins.forEach { origin ->
+            val navigation = AppNavigation()
+            navigation.start(StartupPage.HISTORY)
+            assertEquals(FocusKey("rail", "history"), navigation.state.value.restoreFocus)
+            val intent = PlayIntent("series-a", origin = origin)
+            navigation.play(intent)
+            val launched = navigation.state.value
+            assertEquals(listOf(history, Destination.Player(intent)), launched.stack)
+            assertNull(launched.restoreFocus)
+            assertTrue(navigation.consumePlaybackRequest(launched.playRequestId))
+
+            navigation.back()
+            assertEquals(listOf(history), navigation.state.value.stack)
+            assertEquals(origin?.focus, navigation.state.value.restoreFocus)
+        }
     }
 
     @Test fun runningChannelLaunchKeepsBackDestinationAndClosesOverlay() {

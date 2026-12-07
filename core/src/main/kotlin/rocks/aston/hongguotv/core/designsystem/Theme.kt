@@ -1,5 +1,8 @@
 package rocks.aston.hongguotv.core.designsystem
 
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
@@ -42,12 +45,17 @@ data class TvLayout(val viewportWidth: Int = 1280, val scale: Float = 1f) {
 
 val LocalTvLayout = staticCompositionLocalOf { TvLayout() }
 
+/** Foundation's default keeps visible items still and reveals only the nearest edge. */
+@OptIn(ExperimentalFoundationApi::class)
+private object NearestEdgeBringIntoViewSpec : BringIntoViewSpec
+
 /**
  * Baseline: 1920×1080 at density 320 gives a 960×540 CSS/dp viewport;
  * its 200 CSS-pixel sidebar renders at 400 physical pixels. Tokens therefore map
  * to dp 1:1. Keep viewport breakpoints independent of optional device calibration.
  */
 @Composable
+@OptIn(ExperimentalFoundationApi::class)
 fun HongguoTheme(
     locale: String = "zh-CN",
     referenceViewportWidth: Int = LocalConfiguration.current.screenWidthDp,
@@ -58,6 +66,7 @@ fun HongguoTheme(
     val width = referenceViewportWidth.coerceAtLeast(1)
     CompositionLocalProvider(
         LocalTvLayout provides TvLayout(width, tokenScale),
+        LocalBringIntoViewSpec provides NearestEdgeBringIntoViewSpec,
     ) {
         TvLocaleProvider(locale) {
             MaterialTheme(

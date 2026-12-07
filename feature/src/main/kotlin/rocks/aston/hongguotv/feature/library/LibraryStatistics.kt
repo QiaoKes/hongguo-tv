@@ -16,7 +16,9 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -26,9 +28,7 @@ import androidx.tv.material3.ButtonDefaults
 import androidx.tv.material3.Text
 import rocks.aston.hongguotv.core.designsystem.*
 import rocks.aston.hongguotv.core.model.*
-import java.time.Instant
 import java.time.LocalDate
-import java.time.ZoneId
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
@@ -42,13 +42,18 @@ fun StatisticsRoute(viewModel: LibraryViewModel, modifier: Modifier = Modifier) 
     val layout = LocalTvLayout.current
     val compact = layout.viewportWidth in 761..1200 && LocalConfiguration.current.screenHeightDp <= 650
     val small = layout.viewportWidth <= 1200
+    val focus = LocalTvFocusRegistry.current
     LaunchedEffect(viewModel, account.context) { viewModel.observeStatistics() }
+    LaunchedEffect(viewModel, account.context, focus) {
+        withFrameNanos { }
+        focus?.request("statistics:back")
+    }
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = tvDp(34), end = tvDp(34), top = tvDp(12), bottom = tvDp(22)), verticalArrangement = Arrangement.spacedBy(tvDp(if (compact) 12 else 20))) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(tvDp(14))) {
-            TvButton("‹", viewModel::back, Modifier.width(tvDp(42)), focusKey = "statistics:back")
+            StatisticsAction("‹", viewModel::back, Modifier.width(tvDp(42)), focusKey = "statistics:back", back = true)
             LibraryHeadingTitle(tvText("stats.title"))
             Spacer(Modifier.weight(1f))
-            TvButton(tvText("stats.reset"), viewModel::requestResetStatistics, enabled = state.statistics != null)
+            StatisticsAction(tvText("stats.reset"), viewModel::requestResetStatistics, enabled = state.statistics != null, small = small)
         }
         state.failure?.let { TvError(it, viewModel::observeStatistics, Modifier.height(tvDp(160))) }
         if (state.loading) TvLoading(Modifier.height(tvDp(180)))
@@ -60,18 +65,18 @@ fun StatisticsRoute(viewModel: LibraryViewModel, modifier: Modifier = Modifier) 
                     Column(Modifier.weight(1f).background(if (label == "stats.todayWatch") Color(0xFF30232F) else Color(0xFF22232D), RoundedCornerShape(tvDp(12))).padding(horizontal = tvDp(if (small) 16 else 22), vertical = tvDp(if (compact) 12 else if (small) 15 else 19))) {
                         Text(tvText(label), color = Color(0xFFB9B9C4), fontSize = tvSp(if (small) 15 else 17))
                         Text(formatWatchTime(value), Modifier.padding(top = tvDp(if (compact) 6 else 10), bottom = tvDp(if (compact) 3 else 5)), fontSize = tvSp(if (compact) 22 else if (small) 23 else 30), fontWeight = FontWeight.Medium)
-                        Text(if (label == "stats.todayWatch") shortDate(today) else tvText(if (label == "stats.weekWatch") "stats.weekToDate" else "stats.monthToDate"), color = Color(0xFFA9A9B3), fontSize = tvSp(if (small) 12 else 14))
+                        Text(if (label == "stats.todayWatch") DateFormats.date(today) else tvText(if (label == "stats.weekWatch") "stats.weekToDate" else "stats.monthToDate"), color = Color(0xFFA9A9B3), fontSize = tvSp(if (small) 12 else 14))
                     }
                 }
             }
             StatisticsPanel(compact, small) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(tvText("stats.recent"), Modifier.weight(1f), fontSize = tvSp(if (small) 18 else 21), fontWeight = FontWeight.Medium)
-                    summary.recent.firstOrNull { it.day == selectedDay }?.let { Text(shortDate(LocalDate.parse(it.day)) + " · " + formatWatchTime(it.durationMs), fontSize = tvSp(if (small) 12 else 14), color = Color(0xFFA9A9B3)) }
+                    summary.recent.firstOrNull { it.day == selectedDay }?.let { Text(DateFormats.date(LocalDate.parse(it.day)) + " · " + formatWatchTime(it.durationMs), fontSize = tvSp(if (small) 12 else 14), color = Color(0xFFA9A9B3)) }
                 }
                 if (summary.recent.all { it.durationMs == 0L }) {
                     Column(Modifier.fillMaxWidth().height(tvDp(if (compact) 165 else if (small) 211 else 246)), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                        Text(tvText("stats.emptyTitle"), fontSize = tvSp(if (compact) 16 else 18))
+                        Text(tvText("stats.emptyTitle"), fontSize = tvSp(if (compact) 16 else 18), textAlign = TextAlign.Center)
                     }
                 } else {
                     StatisticsChart(summary.recent, selectedDay, { selectedDay = it }, compact, small)
@@ -88,10 +93,10 @@ fun StatisticsRoute(viewModel: LibraryViewModel, modifier: Modifier = Modifier) 
                     Text(tvText("stats.preferenceCount", "n" to sorted.size), fontSize = tvSp(if (small) 12 else 14), color = Color(0xFFA9A9B3))
                 }
                 Row(Modifier.widthIn(max = tvDp(360)).padding(vertical = tvDp(if (small) 13 else 17)), horizontalArrangement = Arrangement.spacedBy(tvDp(14))) {
-                    TvButton(tvText("stats.types"), { genres = false }, Modifier.weight(1f), selected = !genres, focusKey = "statistics:types")
-                    TvButton(tvText("stats.genres"), { genres = true }, Modifier.weight(1f), selected = genres, focusKey = "statistics:genres")
+                    StatisticsAction(tvText("stats.types"), { genres = false }, Modifier.weight(1f), selected = !genres, small = small, focusKey = "statistics:types")
+                    StatisticsAction(tvText("stats.genres"), { genres = true }, Modifier.weight(1f), selected = genres, small = small, focusKey = "statistics:genres")
                 }
-                if (sorted.isEmpty()) Box(Modifier.fillMaxWidth().height(tvDp(if (compact) 100 else 137)), contentAlignment = Alignment.Center) { Text(tvText("stats.emptyPreference"), color = Color(0xFFA9A9B3), fontSize = tvSp(15)) }
+                if (sorted.isEmpty()) Box(Modifier.fillMaxWidth().height(tvDp(if (compact) 100 else 137)), contentAlignment = Alignment.Center) { Text(tvText("stats.emptyPreference"), color = Color(0xFFA9A9B3), fontSize = tvSp(15), textAlign = TextAlign.Center) }
                 else {
                     val columns = if (!genres) 1 else if (layout.viewportWidth <= 760) 1 else if (small) 2 else 4
                     // All persisted categories stay reachable; no arbitrary top-N truncation.
@@ -118,6 +123,19 @@ fun StatisticsRoute(viewModel: LibraryViewModel, modifier: Modifier = Modifier) 
 private fun StatisticsPanel(compact: Boolean, small: Boolean, content: @Composable ColumnScope.() -> Unit) = Column(Modifier.fillMaxWidth().background(Color(0xFF1C1D26), RoundedCornerShape(tvDp(12))).padding(tvDp(if (compact) 14 else if (small) 16 else 20)), content = content)
 
 @Composable
+private fun StatisticsAction(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, selected: Boolean? = null, small: Boolean = false, focusKey: String? = null, back: Boolean = false) {
+    val shape = RoundedCornerShape(tvDp(if (back) 10 else if (selected != null) 7 else 8))
+    val base = if (back) Color(0xFF23242E) else if (selected == true) Color(0xFF444553) else if (selected == false) Color(0xFF292A35) else Color.Transparent
+    Button(onClick, modifier.tvFocus(focusKey).semantics { if (selected != null) this.selected = selected }.then(if (back) Modifier.height(tvDp(42)) else Modifier.heightIn(min = tvDp(if (selected != null) if (small) 29 else 33 else if (small) 38 else 42))).width(IntrinsicSize.Max).height(IntrinsicSize.Min), enabled = enabled,
+        shape = ButtonDefaults.shape(shape), scale = ButtonDefaults.scale(focusedScale = 1f),
+        colors = ButtonDefaults.colors(containerColor = base, contentColor = if (back || selected == true) Color(0xFFF7F7FB) else Color(0xFFB7B8C4), focusedContainerColor = base, focusedContentColor = Color(0xFFF7F7FB)),
+        border = ButtonDefaults.border(border = Border(BorderStroke(tvDp(if (selected != null) 0 else 1), if (back) Color(0xFF353642) else Color(0xFF484957)), shape = shape), focusedBorder = Border(BorderStroke(tvDp(3), Color(0xFFF7F7FB)), shape = shape)),
+        contentPadding = if (back) PaddingValues(0.dp) else if (selected != null) PaddingValues(horizontal = tvDp(if (small) 2 else 3), vertical = tvDp(if (small) 7 else 8)) else PaddingValues(horizontal = tvDp(if (small) 12 else 16), vertical = tvDp(if (small) 9 else 10))) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text(text, fontSize = tvSp(if (back) 28 else if (small) 12 else 14), maxLines = 1) }
+    }
+}
+
+@Composable
 private fun StatisticsChart(days: List<WatchDay>, selected: String, select: (String) -> Unit, compact: Boolean, small: Boolean) {
     val graphicHeight = if (compact) 82 else if (small) 119 else 153
     val ceiling = maxOf(10, ceil((days.maxOfOrNull { it.durationMs } ?: 0L) / 60000.0 / 30).toInt() * 30)
@@ -131,7 +149,7 @@ private fun StatisticsChart(days: List<WatchDay>, selected: String, select: (Str
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(tvDp(6))) {
                 days.forEach { day ->
                     val date = LocalDate.parse(day.day)
-                    val description = day.day + " · " + formatWatchTime(day.durationMs)
+                    val description = DateFormats.date(date) + " · " + formatWatchTime(day.durationMs)
                     val shape = RoundedCornerShape(tvDp(5))
                     Button({ select(day.day) }, Modifier.weight(1f).tvFocus("statistics:${day.day}") { select(day.day) }.semantics { contentDescription = description },
                         shape = ButtonDefaults.shape(shape), scale = ButtonDefaults.scale(focusedScale = 1f),
@@ -146,7 +164,7 @@ private fun StatisticsChart(days: List<WatchDay>, selected: String, select: (Str
                                 }
                             }
                             Text(if (date == LocalDate.now()) tvText("stats.today") else tvText("stats.weekday${date.dayOfWeek.value % 7}"), Modifier.padding(top = tvDp(8)), fontSize = tvSp(if (small) 12 else 14), color = if (selected == day.day) HongguoColors.Text else Color(0xFFB7B8C4))
-                            Text(shortDate(date), Modifier.padding(top = tvDp(3)), color = Color(0xFF9697A5), fontSize = tvSp(if (small) 11 else 12))
+                            Text(DateFormats.monthDay(date), Modifier.padding(top = tvDp(3)), color = Color(0xFF9697A5), fontSize = tvSp(if (small) 11 else 12))
                         }
                     }
                 }
@@ -168,7 +186,6 @@ private fun PreferenceTrack(label: String, value: Long, total: Long, index: Int,
             Box(Modifier.fillMaxWidth().height(tvDp(6)).background(Color(0xFF343541), shape)) { Box(Modifier.fillMaxWidth((percent / 100f).coerceIn(.005f, 1f)).fillMaxHeight().background(HongguoColors.Accent.copy(alpha = if (index == 0) 1f else .65f), shape)) }
     }
 }
-@Composable private fun shortDate(date: LocalDate) = tvText("stats.shortDate", "month" to date.monthValue, "day" to date.dayOfMonth)
 @Composable internal fun formatWatchTime(ms: Long): String {
     val minutes = ms.coerceAtLeast(0) / 60000
     return when { ms in 1..59999 -> tvText("stats.lessMinute"); minutes >= 60 -> tvText("stats.hoursMinutes", "h" to minutes / 60, "m" to minutes % 60); else -> tvText("stats.minutes", "n" to minutes) }

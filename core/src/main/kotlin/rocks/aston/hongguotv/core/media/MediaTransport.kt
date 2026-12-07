@@ -23,6 +23,8 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
+import rocks.aston.hongguotv.core.model.NetworkReason
+import rocks.aston.hongguotv.core.network.transportFailureReason
 
 /** The media client has no account cookie jar, credentials or JSON interceptors. */
 internal class MediaTransport(client: OkHttpClient) {
@@ -147,6 +149,8 @@ internal class MediaFailure(
     val timedOut: Boolean = false,
     val tls: Boolean = false,
     cause: Throwable? = null,
+    val networkReason: NetworkReason? = if (problem == MediaProblem.TRANSPORT) transportFailureReason(cause) else null,
+    val responseBytes: Long? = null,
 ) : IOException("${stage.wire}: ${problem.name.lowercase()}", cause) {
     val sourceFallbackAllowed: Boolean get() =
         (stage == MediaStage.RANGE_INIT || stage == MediaStage.DOWNLOAD) && when (problem) {

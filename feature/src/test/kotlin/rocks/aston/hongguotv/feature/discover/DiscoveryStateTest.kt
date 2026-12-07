@@ -18,6 +18,37 @@ class DiscoveryStateTest {
         assertEquals(cursor, next.cursor)
         assertTrue(next.hasMore)
     }
+    @Test fun threeAdvancingEmptyPagesStopAutomaticContinuation() {
+        var state = CatalogUiState()
+        repeat(3) { index ->
+            state = state.loaded(Page(emptyList(), PageCursor.SearchWeb("query", index + 1)), index > 0)
+            assertEquals(index + 1, state.emptyPages)
+            assertEquals(index < 2, state.hasMore)
+        }
+    }
+    @Test fun duplicateOrInvalidOnlyPagesDoNotResetTheEmptyPageLimit() {
+        val drama = Drama("a", "A")
+        var state = CatalogUiState(items = listOf(drama))
+        repeat(3) { index ->
+            state = state.loaded(Page(listOf(drama.copy(title = "updated $index"), Drama("", "invalid")), PageCursor.SearchWeb("query", index + 1)), true)
+        }
+        assertFalse(state.hasMore)
+        assertEquals(3, state.emptyPages)
+        assertEquals(listOf("a"), state.items.map { it.seriesId })
+        assertEquals("updated 2", state.items.single().title)
+    }
+    @Test fun newIdentityAndFreshQueryResetConsecutiveEmptyPages() {
+        val first = Drama("a", "A")
+        val cursor = PageCursor.SearchWeb("query", 1)
+        val stalled = CatalogUiState(items = listOf(first), emptyPages = 2)
+        val advanced = stalled.loaded(Page(listOf(Drama("b", "B")), cursor), true)
+        assertTrue(advanced.hasMore)
+        assertEquals(0, advanced.emptyPages)
+        val fresh = stalled.loaded(Page(emptyList(), cursor), false)
+        assertEquals(1, fresh.emptyPages)
+        assertTrue(fresh.hasMore)
+        assertTrue(fresh.items.isEmpty())
+    }
     @Test fun genreChangeClearsOnlyDependentSelectorsAndKeepsExplicitAll() {
         val previous = CategoryQuery(filters = mapOf("genre" to "short_play", "sort" to "hot_score", "category_dim_theme" to "cate_theme", "category_dim_role" to "cate_role", "category_dim_epoch" to "cate_epoch", "gender" to "1"))
         val next = selectCategory(previous, FilterRow("genre", "体裁", emptyList()), FilterOption("", "全部"))

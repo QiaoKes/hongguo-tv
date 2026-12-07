@@ -47,6 +47,10 @@
 
 领域游标定义见 [Foundation.kt](../core/src/main/kotlin/rocks/aston/hongguotv/core/model/Foundation.kt)。详情、演员弹层与播放保留来源焦点；页面返回不会把 Radar/Calendar 或 Likes/Reservations 强制切回各自入口模式。详情“恢复现有面板”和“新开同剧”是不同操作，账号切换清除旧面板缓存。
 
+官网详情同时提取实际演员、评价和相关推荐：读取初始 `detail_page` 字段，必要时解析已知 `mergeLoaderData` 数据属性中的 JSON，不执行远端脚本。补齐播放目录时保留 `SeriesDetail.related` 等详情字段；播放器在打开该源时捕获 `related` 供片尾使用，不改调通用推荐端点。`seriesStatus`、待上线/可播放、追更等元数据仍按真实响应传递，缺失不推断为已完结或可写入。
+
+页面近尾与 DPAD 边界自动续页，不新增“加载更多”操作；等待时保留稳定锚点，追加后只在原焦点仍有效时移到对应新增行/列。目录连续三页无新增有效身份停止；失败暂停自动请求并保留重试。当前计数、筛选摘要、日期及其他实际业务内容不因去除冗余说明而删除。具体契约见 [分页与滚动](../.trellis/spec/android/paging-and-scroll.md)。
+
 ### 真实只读验证
 
 第33轮在API34 TV模拟器手动运行 [NativeCatalogReadSmokeTest](../app/src/androidTest/kotlin/rocks/aston/hongguotv/NativeCatalogReadSmokeTest.kt)，使用真实AppContainer和Kotlin仓库、独立数据目录，只有显式 `liveReads=true` 才发起读取。实际结果为1项通过、17.148秒、15次domain调用；这不是底层HTTP次数，也不包含登录和业务写入。安全报告为 `/Users/saki/Downloads/hongguo-tv-reference/native-live-final-thirty-third.json`，脱敏方法与各轮背景见 [真实读取记录](../.trellis/tasks/12-06-android-tv-native/research/live-read-validation.md)。
@@ -82,13 +86,17 @@
 | 能力 / 旧源码 | 当前实现 / 协议 | 等价约束与回归 |
 | --- | --- | --- |
 | 当前集互动 / `engagement.go` | [NativeEngagementRepository](../core/src/main/kotlin/rocks/aston/hongguotv/core/data/catalog/NativeEngagementRepository.kt)；preload / album_detail | 校验剧集与当前VID；缺少评论数才补读列表，显式零不覆盖；合集统计与上传视频互动身份分离；`CatalogMappingTest`、`CatalogProtocolTest` |
-| 评论/回复/弹幕 / `discussion.go`、`player_actions.go` | GET comment/list/&lt;vid&gt;/v1；POST reply/list/&lt;id&gt;/v1；comment/add、reply/add、do_action、del | 评论type4/source4/channel18/count20，回复source504/count10，弹幕type20/source601/channel1000/count90和毫秒窗口；游标独立；评论500/弹幕100 Unicode字符；发布需返回ID，含糊结果不自动重试；`CatalogProtocolTest`、`PlayerViewModelTest` |
+| 评论/回复/弹幕 / `discussion.go`、`player_actions.go` | GET comment/list/&lt;vid&gt;/v1；POST reply/list/&lt;id&gt;/v1；comment/add、reply/add、do_action、del | 评论type4/source4/channel18/count20，回复source504/count10，弹幕type20/source601/channel1000/count90和毫秒窗口；评论单请求、回复按父ID独立请求/游标及展开状态；近尾自动续页，失败暂停自动续页并显式重试，同游标或连续三页无新增ID终止；评论500/弹幕100 Unicode字符；发布需返回ID，含糊结果不自动重试；`CatalogProtocolTest`、`PlayerDiscussionPaginationTest`、`PlayerViewModelTest` |
 | 播放模型与后备源 / `minireel_source_sequence.go`、`minireel_mobile_v5.go`、`internal/jsresolver` | [NativePlaybackResolver](../core/src/main/kotlin/rocks/aston/hongguotv/core/rules/NativePlaybackResolver.kt)、`NativePlaybackProviders`、`PlaybackProfile` | 匿名独立身份；修复/Profile/TAB/MULTI/SINGLE/自定义链保持有界预算；媒体失败反馈决定是否继续；只有真实字节准备成功训练偏好；`ProviderSequenceTest`、`ProviderModelTest`、`PlaybackSignaturesTest` |
+| EOF续播/确认/相关推荐 / 原TV `app.js`、`end-recommendations.js` | `PlayerViewModel`、`PlayerEndRecommendations`、`PlayerEndPromptDialog`；复用 `continuation`、`setReservation`、`setFollow` 与当前 `SeriesDetail.related` | 下集/已确认可播相邻季优先；按资格执行预约→追更→related，确认默认取消且要求上游确认；源/账号/代次及实际封面/焦点就绪控制唯一30秒倒计时，取消不重启，fallback仅手动；`PlayerEndRecommendationTest`、`PlayerEndPromptTest` |
 | 缓存/Range/解密 / `media_cache_lease_unix.go`、`minireel_range.go`、`minireel.go` | [NativeMediaRepository](../core/src/main/kotlin/rocks/aston/hongguotv/core/media/NativeMediaRepository.kt)、`RangeSource`、`CencMp4` | 内容键、ETag/长度、偏移、备用URL、取消/共享租约；回环HTTP仅接受媒体token，不接上游URL/任意文件；保留字节级Go golden fixtures；`CencMp4Test`、`RangeSourceTest`、`MediaTransportTest`、`NativeMediaRepositoryTest` |
-| 动态修复执行 / Goja runtime | [RhinoRuleRuntime](../core/src/main/kotlin/rocks/aston/hongguotv/core/rules/RhinoRuleRuntime.kt) + `core/rules/source/` | 保留六宿主原语、Buffer字节语义与大整数JSON；真实指令中断、无Java反射/任意模块加载；CPU/IO/输出预算，不宣称独立硬堆配额；`RulesCompatibilityTest`、`RuleSandboxTest` |
+| 当前媒体诊断 / `playback_diagnostics.go`、`playback-diagnostics.js` | `MediaRepository.diagnostics(mediaId)`、`PlayerDiagnosticGuidance`；仅本机状态与当前类型化失败 | 精确ID读取缓存/长度/模式/准备时长及实际loopback HTTP，未知/已释放ID为null；`networkReason/responseBytes/precedingRangeFailure` 保留安全生产事实，缺值不补零、不按错误原文分类，不发新请求；`LocalMediaDiagnosticTest`、`PlayerDiagnosticGuidanceTest` |
+| 动态修复执行 / Goja runtime | [RhinoRuleRuntime](../core/src/main/kotlin/rocks/aston/hongguotv/core/rules/RhinoRuleRuntime.kt) + `core/rules/source/` | 保留六宿主原语、Buffer字节语义、大整数JSON及必要 `network-diagnostic.js` 固定原因映射；真实指令中断、无Java反射/任意模块加载；CPU/IO/输出预算，不宣称独立硬堆配额；`RulesCompatibilityTest`、`RuleSandboxTest` |
 | 规则签名/更新/回滚 / `internal/jsupdate` 等 | [SignedRuleVerifier](../core/src/main/kotlin/rocks/aston/hongguotv/core/rules/SignedRuleVerifier.kt)、`RuleArtifactManager`、`NativeRuleUpdateRepository` | canonical payload、Ed25519、product/protocol/hostAPI/大小/摘要/来源/有效期；递增控制高水位、同版本内容冲突拒绝、active/previous隔离回滚、坏摘要隔离；导入原规则目录不接受未验签缓存；`RuleTrustTest`、`RuleMigrationTest`、`RulePublicationTest` |
 
 规则生成入口为 [build_playback_rules.mjs](../scripts/build_playback_rules.mjs)。动态修复与媒体服务是保留能力，不是旧 Go/JS 界面的替代壳。MPV/JNI、C3直接Surface、主解码器复用与预取生命周期详见 [架构说明](native-architecture.md)、[保留播放结论](native-playback.md) 和 [源码/重新链接说明](mpv-library-source.md)。
+
+上述 EOF 与诊断方法的身份、缺值和取消边界见 [片尾与当前源诊断契约](../.trellis/spec/android/player-completion-and-diagnostics.md)。表中的测试名称是回归入口，不宣称本轮已运行或通过。
 
 实际Android升级曾因平台JCA缺少Ed25519抛出 `NoSuchAlgorithmException`，导致有效旧profile未恢复。`SignedRuleVerifier` 现使用Bouncy Castle轻量API对原始canonical字节和原固定公钥验签，不依赖平台provider，也不修改product/protocol/大小/来源/版本/摘要等信任条件。[RuleTrustAndroidTest](../core/src/androidTest/kotlin/rocks/aston/hongguotv/core/rules/RuleTrustAndroidTest.kt) 的独立签名/篡改拒绝及旧签名状态恢复两项已通过；实际升级最终两份原签名profile字节保持。在线更新、隔离与回滚的完整真实网络流程仍待验收。
 
@@ -105,9 +113,9 @@ SAF导出只使用用户选择的content URI，拷贝后再验大小/摘要，�
 | 证据层 | 本清单可以支持的结论 | 不能据此推出 |
 | --- | --- | --- |
 | 原 Go/JS 与 74532/74732 定向静态证据 | 保留功能、字段和官方实现参考；旧live审计仅证明旧客户端当时能读 | Kotlin当前所有端点均已在线通过 |
-| 第30轮JVM固定向量、MockWebServer、本地存储、Go媒体golden及状态机回归 | core261、feature83、app18项全部通过，覆盖对应签名字节、映射、分页、异常、取消和提交语义 | 所有用户账号登录/云端写入、真机画质已通过 |
-| Android仪器与受控UI | 第30轮core8、feature16项通过；第32轮裁剪后feature17/17通过，含整页热榜Route滚动和弹幕像素/离页清理；已记录app/feature/core lint均0 fatal、0 error，warning为41/21/8 | 测试替身之外的完整媒体、云端交互、所有系统安装或物理TV场景通过 |
+| JVM固定向量、MockWebServer、本地存储、Go媒体golden及状态机回归 | 对应签名字节、映射、分页、异常、取消和提交语义；实际轮次/计数/结果见统一验收记录 | 所有用户账号登录/云端写入、真机画质已通过 |
+| Android仪器与受控UI | 按真实Route、焦点、像素与系统行为记录执行；本轮新增评论分页、EOF、诊断和短屏场景须分别绑定实际日志 | 测试源码存在、替身通过即代表完整媒体、云端交互、所有系统安装或物理TV场景通过 |
 | 第33轮真实只读 | 手动开启smoke实际1项/17.148秒通过，15次domain读取全部必需检查通过，演员作品83项；动态cast为0样本，演员selector路径不适用 | 所有筛选/来源/账号端点、任何写入或所有演员发现入口通过 |
 | 实际覆盖升级与播放观察 | 同签154→155的UID/首次安装时间/已列原数据保持，正常业务后的marker完整；37.3.10/KosmicKrisp可见文字、视频与时间；计数和收藏图标有安装APK截图 | 真实登录持续有效、完整UI等量，或C3补帧/超分及硬解性能通过 |
 
-截至 2026-12-07，旧Emulator36.5.10的两种图形环境仍为失败历史，新37.3.10的文字/视频/EGL环境门槛通过，详见 [图形环境记录](android-tv-emulator-graphics.md)。旧跨平台实现等1079个tracked文件已删除，最终干净检出构建、正式APK/对应源码包和摘要绑定仍由 [验收记录](native-validation.md) 确认。SMS/扫码/上行MFA真实流程、登录态云端读写、评论/弹幕发布、订阅变更、规则在线更新/回滚、完整更新安装/导出、全部UI对照及物理C3仍待验收；Linux全量libmpv重编译未执行。测试文件、已覆盖的只读端点和合成离线存储不能代替其余实测。
+截至 2026-12-07，旧Emulator36.5.10的两种图形环境与新37.3.10的文字/视频/EGL环境记录分别保存在 [图形环境记录](android-tv-emulator-graphics.md)。旧跨平台实现等1079个tracked文件已删除；最新测试、逐tab UI、最终干净检出、正式APK/对应源码摘要及清理状态统一由 [验收记录](native-validation.md) 确认。SMS/扫码/上行MFA、账号云端读写、评论/弹幕发布、订阅、规则在线更新/回滚、完整更新安装/导出、物理C3及完整Linux libmpv重编译各需自己的实测；未取得环境/凭证/证据的项目保留未验证。测试文件、只读端点和合成离线存储不能代替其余实测。

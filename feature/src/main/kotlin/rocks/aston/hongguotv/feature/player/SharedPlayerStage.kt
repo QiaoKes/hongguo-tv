@@ -5,9 +5,7 @@ import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.res.painterResource
@@ -35,6 +33,7 @@ import androidx.compose.ui.input.key.*
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.font.FontWeight
@@ -83,6 +82,8 @@ fun SharedPlayerStage(
     var stageFocused by remember { mutableStateOf(false) }
     LaunchedEffect(state.fullscreen) { onFullscreenChanged(state.fullscreen) }
     LaunchedEffect(active) { viewModel.setVisible(active) }
+    val playbackWindowFocused = LocalWindowInfo.current.isWindowFocused
+    LaunchedEffect(viewModel,playbackWindowFocused) { viewModel.playbackWindowFocus(playbackWindowFocused) }
     val advanceRecommendation by rememberUpdatedState(onAdvanceRecommendation)
     LaunchedEffect(viewModel,active) {
         if (active) viewModel.effects.collect { effect -> when (effect) {
@@ -92,7 +93,7 @@ fun SharedPlayerStage(
             }
         } }
     }
-    LaunchedEffect(state.feedFocusRevision) { if (active && state.feedFocusRevision > 0) feed.requestFocus() }
+    LaunchedEffect(active,state.feedFocusRevision) { if (active && state.feedFocusRevision > 0) feed.requestFocus() }
     LaunchedEffect(state.toolbarFocusRevision) {
         if (active && state.toolbarFocusRevision > 0) {
             val index = controlIds.indexOf(lastControl.substringAfter(':')).takeIf { it >= 0 } ?: 0
@@ -109,7 +110,10 @@ fun SharedPlayerStage(
     }
     BackHandler(enabled = active && (state.phoneEditor != null || state.panel != PlayerPanel.NONE || state.fullscreen || (stageFocused && state.controlsVisible))) { viewModel.back() }
     LaunchedEffect(active,state.failure) { if (active && state.failure != null) registry?.request("player-failure:retry") }
-    BoxWithConstraints(modifier.background(Color.Black).onFocusChanged { stageFocused = it.hasFocus; viewModel.playbackFocus(it.hasFocus) }.focusGroup().onPreviewKeyEvent { event ->
+    val discussionWidth = playerDiscussionPanelWidth()
+    val showChrome = active && state.controlsVisible && state.panel != PlayerPanel.END_RECOMMENDATIONS
+    val stageModifier = if (active && state.panel == PlayerPanel.COMMENTS) modifier.padding(end = discussionWidth) else modifier
+    BoxWithConstraints(stageModifier.background(Color.Black).onFocusChanged { stageFocused = it.hasFocus; viewModel.playbackFocus(it.hasFocus) }.focusGroup().onPreviewKeyEvent { event ->
         val code = event.nativeKeyEvent.keyCode
         val global = code in setOf(KeyEvent.KEYCODE_MENU,KeyEvent.KEYCODE_TV_CONTENTS_MENU,KeyEvent.KEYCODE_TV_MEDIA_CONTEXT_MENU,KeyEvent.KEYCODE_MEDIA_PLAY,KeyEvent.KEYCODE_MEDIA_PAUSE,KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,KeyEvent.KEYCODE_MEDIA_FAST_FORWARD,KeyEvent.KEYCODE_MEDIA_REWIND)
         if (!active || !global || state.panel != PlayerPanel.NONE) false
@@ -117,13 +121,13 @@ fun SharedPlayerStage(
     }) {
         PortraitBackdrop(viewModel,state,active,Modifier.fillMaxSize())
         AndroidView(factory = { MpvSurfaceHost(it,viewModel.controller) },modifier = Modifier.fillMaxSize(),onRelease = { it.release() })
-        if (state.showCover && !state.playback.firstFrameReady) AsyncImage(state.drama?.cover,null,Modifier.fillMaxSize(),contentScale = ContentScale.Fit)
-        if (active && state.controlsVisible) {
+        if (active && state.showCover && !state.playback.firstFrameReady) AsyncImage(state.drama?.cover,null,Modifier.fillMaxSize(),contentScale = ContentScale.Fit)
+        if (showChrome) {
             Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Color(0xFF0B0C10).copy(.74f),.5f to Color.Transparent,1f to Color.Transparent)))
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color.Transparent,.56f to Color.Transparent,1f to Color(0xFF0B0C10).copy(.95f))))
         }
         // Sole feed target. Buttons and editors consume their own keys; no held-confirm duplicates.
-        Box(Modifier.fillMaxSize().semantics { contentDescription = surfaceLabel; role = Role.Button }.focusRequester(feed).focusProperties { canFocus = active }.onFocusChanged { if (it.isFocused) viewModel.toolbarFocus(false) }
+        Box(Modifier.fillMaxSize().semantics { contentDescription = surfaceLabel; role = Role.Button }.focusRequester(feed).focusProperties { canFocus = active }.onFocusChanged { viewModel.feedFocus(it.isFocused); if (it.isFocused) viewModel.toolbarFocus(false) }
             .onKeyEvent { event ->
                 val native = event.nativeKeyEvent
                 if (!active || state.panel != PlayerPanel.NONE) false
@@ -136,8 +140,8 @@ fun SharedPlayerStage(
                 } else if (event.type == KeyEventType.KeyDown) viewModel.handleKey(native.keyCode,native.repeatCount)
                 else native.keyCode in setOf(KeyEvent.KEYCODE_DPAD_CENTER,KeyEvent.KEYCODE_ENTER,KeyEvent.KEYCODE_NUMPAD_ENTER,KeyEvent.KEYCODE_MENU,KeyEvent.KEYCODE_DPAD_LEFT,KeyEvent.KEYCODE_DPAD_RIGHT,KeyEvent.KEYCODE_DPAD_UP,KeyEvent.KEYCODE_DPAD_DOWN)
             }.focusable())
-        Text(state.clock,Modifier.align(Alignment.TopEnd).padding(top = tvDp(26),end = tvDp(34)),fontSize = tvSp(14),lineHeight = tvSp(20),fontWeight = FontWeight.Normal,color = Color.White.copy(.82f),style = TextStyle(shadow = Shadow(Color.Black.copy(.8f),Offset(0f,1f),4f)))
-        if (active && state.controlsVisible) {
+        if (state.panel != PlayerPanel.COMMENTS) Text(state.clock,Modifier.align(Alignment.TopEnd).padding(top = tvDp(26),end = tvDp(34)),fontSize = tvSp(14),lineHeight = tvSp(20),fontWeight = FontWeight.Normal,color = Color.White.copy(.82f),style = TextStyle(shadow = Shadow(Color.Black.copy(.8f),Offset(0f,1f),4f)))
+        if (showChrome) {
             val title = tvContent(state.drama?.title.orEmpty())
             val episodeLabel = state.episode?.let { tvText("content.episodeNumber","episode" to it.index) }.orEmpty()
             val totalLabel = state.drama?.episodeCount?.takeIf { it > 0 }?.let { tvText("content.episodeCount","count" to it) }.orEmpty()
@@ -241,10 +245,8 @@ fun SharedPlayerStage(
                 }
             }
         }
-        state.nextSeasonHint?.takeIf { it.playable && state.playback.durationMs-state.playback.positionMs in 1..10_000 }?.let { next ->
-            Column(Modifier.align(Alignment.BottomEnd).padding(end = tvDp(28),bottom = tvDp(160)).background(HongguoColors.Surface,RoundedCornerShape(tvDp(12))).padding(tvDp(14))) {
-                Text(tvText("player.nextSeasonSoon"),fontSize = tvSp(16)); Text(tvContent(next.drama.title),fontSize = tvSp(19),fontWeight = FontWeight.Bold)
-            }
+        playerNextSeasonHint(state,active,playbackWindowFocused)?.let { hint ->
+            PlayerNextSeasonHint(hint,state.controlsVisible,maxWidth,Modifier.align(Alignment.BottomEnd))
         }
         if (state.preparationLabelVisible || state.spinnerVisible) Column(Modifier.align(Alignment.Center).background(Color.Black.copy(.6f),RoundedCornerShape(tvDp(12))).padding(tvDp(20)),horizontalAlignment = Alignment.CenterHorizontally) {
             if (state.spinnerVisible) Text("◌",fontSize = tvSp(34))
@@ -257,8 +259,11 @@ fun SharedPlayerStage(
         } }
         state.notice?.takeIf { active }?.let { notice -> TvButton(notice.message,{ viewModel.clearNotice() },Modifier.align(Alignment.TopCenter).padding(tvDp(12))) }
         DanmakuLayer(state,active,Modifier.fillMaxSize())
+        if (active && state.panel != PlayerPanel.NONE) PlayerDialog(state,viewModel,onOpenSupport,onExportDiagnostics,maxWidth)
     }
-    if (active && state.panel != PlayerPanel.NONE) PlayerDialog(state,viewModel,onOpenSupport,onExportDiagnostics)
+    state.endPrompt?.takeIf { active }?.let { prompt ->
+        PlayerEndPromptDialog(prompt,{ viewModel.confirmEndPrompt(prompt.source,prompt.kind) },{ viewModel.dismissEndPrompt(prompt.source,prompt.kind) })
+    }
 }
 
 @Composable
@@ -285,15 +290,17 @@ private fun PlayerControl(label: String,icon: Int,id: String,onClick: ()->Unit,v
     DisposableEffect(id) { onDispose { onFocused("player-controls:$id",false) } }
     val shape = RoundedCornerShape(tvDp(7))
     val width = if (focused) Modifier.widthIn(min = tvDp(44),max = tvDp(264)) else Modifier.width(tvDp(44))
-    Button(onClick = onClick,modifier = modifier.then(width).height(tvDp(44)).tvFocus("player-controls:$id").onFocusChanged {
+    Button(onClick = onClick,modifier = modifier.then(width).height(tvDp(44)).width(IntrinsicSize.Max).tvFocus("player-controls:$id").onFocusChanged {
         focused = it.isFocused; onFocused("player-controls:$id",it.isFocused)
         if (it.isFocused) vm.toolbarFocus(true)
     }.semantics { contentDescription = label },shape = ButtonDefaults.shape(shape),scale = ButtonDefaults.scale(focusedScale = 1f),
         colors = ButtonDefaults.colors(containerColor = Color(0xFF141419).copy(.68f),contentColor = Color(0xFFECECF2),focusedContainerColor = Color.White.copy(.2f),focusedContentColor = Color(0xFFECECF2)),
         border = ButtonDefaults.border(focusedBorder = Border(BorderStroke(tvDp(3),Color.White),shape = shape)),contentPadding = PaddingValues(horizontal = tvDp(10),vertical = tvDp(9))) {
-        Row(verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(if (focused) tvDp(7) else tvDp(0))) {
-            Icon(painterResource(icon),null,Modifier.size(tvDp(20)))
-            if (focused) Text(label,Modifier.widthIn(max = tvDp(220)),fontSize = tvSp(16),lineHeight = tvSp(20),fontWeight = FontWeight.Normal,maxLines = 1,overflow = TextOverflow.Ellipsis)
+        Box(Modifier.fillMaxSize(),contentAlignment = Alignment.Center) {
+            Row(verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(if (focused) tvDp(7) else tvDp(0),Alignment.CenterHorizontally)) {
+                Icon(painterResource(icon),null,Modifier.size(tvDp(20)))
+                if (focused) Text(label,Modifier.widthIn(max = tvDp(220)),fontSize = tvSp(16),lineHeight = tvSp(20),fontWeight = FontWeight.Normal,maxLines = 1,overflow = TextOverflow.Ellipsis)
+            }
         }
     }
 }
@@ -310,63 +317,10 @@ private fun PortraitBackdrop(vm: PlayerViewModel,state: PlayerUiState,active: Bo
 }
 
 @Composable
-private fun PlayerDialog(s: PlayerUiState,vm: PlayerViewModel,onSupport:()->Unit,onExport:(String)->Unit) {
-    val initialFocus = remember(s.panel) { FocusRequester() }
+private fun PlayerDialog(s: PlayerUiState,vm: PlayerViewModel,onSupport:()->Unit,onExport:(String)->Unit,stageWidth: Dp) {
     var deleteTarget by remember { mutableStateOf<DiscussionItem?>(null) }
     var supportOpen by remember { mutableStateOf(false) }
-    Dialog(onDismissRequest = { vm.closePanel() },properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Column(Modifier.widthIn(max = tvDp(if (s.panel == PlayerPanel.COMMENTS) 950 else 900)).fillMaxHeight(.9f).background(HongguoColors.Sidebar,RoundedCornerShape(tvDp(18))).padding(tvDp(24)).focusGroup()) {
-            Row(Modifier.fillMaxWidth(),verticalAlignment = Alignment.CenterVertically) {
-                Text(tvText(when (s.panel) { PlayerPanel.QUALITY -> "ui.quality"; PlayerPanel.SPEED -> "ui.speed"; PlayerPanel.SEASONS -> "player.menuHintSeasonShort"; PlayerPanel.COMMENTS -> "modal.reviews"; PlayerPanel.DIAGNOSTICS -> "modal.diagnostics"; PlayerPanel.DANMAKU_COMPOSER -> "player.sendDanmaku"; else -> "common.play" }),Modifier.weight(1f),fontSize = tvSp(25),fontWeight = FontWeight.Bold)
-                TvButton(tvText("common.close"),{ vm.closePanel() },Modifier.focusRequester(initialFocus))
-            }
-            Spacer(Modifier.height(tvDp(16)))
-            when (s.panel) {
-                PlayerPanel.QUALITY -> LazyColumn(verticalArrangement = Arrangement.spacedBy(tvDp(10))) {
-                    item { TvButton(tvText("ui.auto"),{ vm.setQuality(null) },selected = s.preferences.quality == null) }
-                    items(s.qualities,key = { it }) { quality -> TvButton(quality,{ vm.setQuality(quality) },selected = quality == s.quality) }
-                }
-                PlayerPanel.SPEED -> LazyColumn(verticalArrangement = Arrangement.spacedBy(tvDp(10))) { items(listOf(.5,.75,1.0,1.25,1.5,2.0)) { rate -> TvButton("$rate×",{ vm.setSpeed(rate) },selected = rate == s.preferences.speed) } }
-                PlayerPanel.SEASONS -> LazyColumn(verticalArrangement = Arrangement.spacedBy(tvDp(12))) { items(s.seasons,key = { it.drama.seriesId }) { season -> TvButton(tvContent(season.label.ifBlank { season.drama.title }),{ vm.open(PlayIntent(season.drama.seriesId,season.drama.contentType,drama = season.drama)) },enabled = season.playable,selected = season.drama.seriesId == s.drama?.seriesId) } }
-                PlayerPanel.COMMENTS -> {
-                    LazyColumn(Modifier.weight(1f),verticalArrangement = Arrangement.spacedBy(tvDp(15))) {
-                        items(s.comments,key = { it.id }) { comment ->
-                            DiscussionRow(comment,{ vm.likeDiscussion(comment) },{ vm.replyTo(comment) },{ deleteTarget = comment })
-                            if (comment.replies > 0 || s.replyLoaded.contains(comment.id)) TvButton("${tvText("ui.reply")} (${comment.replies})",{ vm.loadReplies(comment) })
-                            s.replies[comment.id].orEmpty().forEach { reply -> Box(Modifier.padding(start = tvDp(35))) { DiscussionRow(reply,{ vm.likeDiscussion(reply) },{ vm.replyTo(comment) },{ deleteTarget = reply }) } }
-                            if (s.replyCursors[comment.id] != null) TvButton(tvText("content.loadMore"),{ vm.loadReplies(comment,true) },Modifier.padding(start = tvDp(35)))
-                        }
-                        if (s.discussionLoading) item { Text(tvText("common.loading")) }
-                        if (!s.discussionLoading && s.comments.isEmpty() && s.discussionFailure == null) item { Text(tvText("common.empty")) }
-                        s.discussionFailure?.let { failure -> item { TvButton(failure.message,{ vm.loadComments(s.comments.isNotEmpty()) }) } }
-                        if (s.discussionCursor != null) item { TvButton(tvText("content.loadMore"),{ vm.loadComments(true) },enabled = !s.discussionLoading) }
-                    }
-                    Composer(s,vm)
-                }
-                PlayerPanel.DANMAKU_COMPOSER -> Composer(s,vm)
-                PlayerPanel.DIAGNOSTICS -> {
-                    Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-                        Text(vm.diagnosticReport(),fontSize = tvSp(17),color = HongguoColors.Muted)
-                        Spacer(Modifier.height(tvDp(18)))
-                        Row(horizontalArrangement = Arrangement.spacedBy(tvDp(12))) {
-                            TvButton(tvText("common.refresh"),{ vm.controller.requestDiagnostics() })
-                            TvButton(tvText("ui.diagnosticContent"),{ onExport(vm.diagnosticReport()) })
-                            TvButton(tvText("support.author"),{ supportOpen = true; onSupport() })
-                        }
-                    }
-                }
-                PlayerPanel.END_RECOMMENDATIONS -> {
-                    Row(horizontalArrangement = Arrangement.spacedBy(tvDp(12))) {
-                        TvButton(tvText(if (s.drama?.followed == true) "ui.followed" else "nav.follow"),{ vm.followAtEnd() },selected = s.drama?.followed == true)
-                        s.nextSeasonHint?.takeIf { it.drama.upcoming && it.drama.reservationId != null }?.let { next -> TvButton(tvText(if (next.drama.reserved) "content.reservationAction" else "content.reserve")+" · "+tvContent(next.drama.title),{ vm.reserveNextSeason() },selected = next.drama.reserved) }
-                    }
-                    TvPosterGrid(s.endRecommendations,{ vm.open(PlayIntent(it.seriesId,it.contentType,drama = it)) },Modifier.weight(1f),focusZone = "player-end")
-                }
-                else -> Unit
-            }
-        }
-    }
-    LaunchedEffect(s.panel) { initialFocus.requestFocus() }
+    PlayerPanelWindow(s,vm,stageWidth,{ deleteTarget = it },{ supportOpen = true; onSupport() },onExport)
     deleteTarget?.let { target -> Dialog(onDismissRequest = { deleteTarget = null }) {
         Column(Modifier.background(HongguoColors.Surface,RoundedCornerShape(tvDp(14))).padding(tvDp(24))) {
             Text(tvText("ui.deleteCommentTitle"),fontSize = tvSp(24)); Text(tvText("ui.deleteCommentCopy"),Modifier.padding(vertical = tvDp(16)))
@@ -378,21 +332,15 @@ private fun PlayerDialog(s: PlayerUiState,vm: PlayerViewModel,onSupport:()->Unit
 }
 
 @Composable
-private fun DiscussionRow(item: DiscussionItem,onLike:()->Unit,onReply:()->Unit,onDelete:()->Unit) {
-    Column(Modifier.fillMaxWidth().background(HongguoColors.Raised,RoundedCornerShape(tvDp(10))).padding(tvDp(12))) {
-        Row(verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(tvDp(10))) { AsyncImage(item.avatar,null,Modifier.size(tvDp(32)).clip(RoundedCornerShape(50))); Text(tvContent(item.author),fontSize = tvSp(17),fontWeight = FontWeight.Bold) }
-        EmojiText(item.text,Modifier.padding(vertical = tvDp(10)))
-        Row(horizontalArrangement = Arrangement.spacedBy(tvDp(10))) { TvButton("♥ ${item.likes}",onLike,selected = item.liked); TvButton(tvText("ui.reply"),onReply); if (item.own) TvButton(tvText("common.delete"),onDelete) }
-    }
-}
-
-@Composable
-private fun Composer(s: PlayerUiState,vm: PlayerViewModel) {
-    Column(Modifier.fillMaxWidth().padding(top = tvDp(16))) {
+internal fun PlayerComposer(s: PlayerUiState,vm: PlayerViewModel,initialFocus: FocusRequester? = null) {
+    var focused by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().padding(top = tvDp(12))) {
+        if (s.panel == PlayerPanel.COMMENTS) Spacer(Modifier.fillMaxWidth().height(tvDp(1)).background(Color(0xFF3D3E49)))
+        if (s.panel == PlayerPanel.DANMAKU_COMPOSER) Text(listOfNotNull(s.episode?.index?.let { tvText("content.episodeNumber","episode" to it) },timeLabel(s.playback.positionMs)).joinToString(" · "),fontSize = tvSp(15),color = HongguoColors.Muted)
         s.replyingTo?.let { TvButton(tvText("ui.replyTo","name" to it.author)+" · "+tvText("discussion.cancelReply"),{ vm.replyTo(null) }) }
-        BasicTextField(s.composer,vm::editComposer,Modifier.fillMaxWidth().padding(vertical = tvDp(12)).background(HongguoColors.Raised,RoundedCornerShape(tvDp(10))).padding(tvDp(14)),enabled = !s.publicationBusy,textStyle = TextStyle(color = HongguoColors.Text,fontSize = tvSp(18)),decorationBox = { field -> if (s.composer.isEmpty()) Text(tvText(if (s.panel == PlayerPanel.DANMAKU_COMPOSER) "player.danmakuPlaceholder" else "discussion.placeholder"),color = HongguoColors.Muted); field() })
+        BasicTextField(s.composer,vm::editComposer,Modifier.fillMaxWidth().padding(vertical = tvDp(12)).then(if (initialFocus != null) Modifier.focusRequester(initialFocus) else Modifier).onFocusChanged { focused = it.isFocused }.background(HongguoColors.Raised,RoundedCornerShape(tvDp(10))).border(if (focused) tvDp(3) else tvDp(1),if (focused) Color.White else Color(0xFF494A57),RoundedCornerShape(tvDp(10))).padding(tvDp(14)),enabled = !s.publicationBusy,minLines = if (s.panel == PlayerPanel.DANMAKU_COMPOSER) 3 else 2,maxLines = if (s.panel == PlayerPanel.DANMAKU_COMPOSER) 3 else 2,textStyle = TextStyle(color = HongguoColors.Text,fontSize = tvSp(18)),decorationBox = { field -> if (s.composer.isEmpty()) Text(tvText(if (s.panel == PlayerPanel.DANMAKU_COMPOSER) "player.danmakuPlaceholder" else "discussion.placeholder"),color = HongguoColors.Muted); field() })
         s.discussionFailure?.let { Text(it.message,color = HongguoColors.Accent) }
-        Row(horizontalArrangement = Arrangement.spacedBy(tvDp(12))) { TvButton(tvText("search.scanInput"),{ vm.startPhoneEditor() },enabled = !s.publicationBusy); TvButton(tvText("common.send"),{ vm.publish() },enabled = !s.publicationBusy && s.composer.isNotBlank()) }
+        Row(Modifier.fillMaxWidth(),horizontalArrangement = Arrangement.spacedBy(tvDp(12),Alignment.End)) { if (s.panel == PlayerPanel.DANMAKU_COMPOSER) TvButton(tvText("search.scanInput"),{ vm.startPhoneEditor() },enabled = !s.publicationBusy); TvButton(tvText("common.send"),{ vm.publish() },enabled = !s.publicationBusy && s.composer.isNotBlank()) }
     }
 }
 
@@ -418,29 +366,6 @@ private fun PhoneEditorDialog(editor: PhoneInputSession,vm: PlayerViewModel) {
         }
     }
     LaunchedEffect(editor.id) { focus.requestFocus() }
-}
-
-@Composable
-private fun SupportDialog(onClose:()->Unit) {
-    var enlarged by remember { mutableStateOf<String?>(null) }
-    val focus = remember { FocusRequester() }
-    Dialog(onDismissRequest = { if (enlarged != null) enlarged = null else onClose() },properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Column(Modifier.widthIn(max = tvDp(900)).background(HongguoColors.Surface,RoundedCornerShape(tvDp(18))).padding(tvDp(26)),horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(tvText("support.diagnosticTitle"),fontSize = tvSp(28),fontWeight = FontWeight.Bold)
-            Text(tvText("support.diagnosticDescription"),Modifier.padding(vertical = tvDp(15)),fontSize = tvSp(17),color = HongguoColors.Muted)
-            enlarged?.let { kind -> AsyncImage("file:///android_asset/player/support/support-$kind.png",tvText(if (kind == "wechat") "support.wechatQrImage" else "support.alipayQrImage"),Modifier.size(tvDp(440)),contentScale = ContentScale.Fit) }
-                ?: Row(horizontalArrangement = Arrangement.spacedBy(tvDp(25))) {
-                    listOf("wechat","alipay").forEach { kind ->
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            AsyncImage("file:///android_asset/player/support/support-$kind.png",tvText(if (kind == "wechat") "support.wechatQrImage" else "support.alipayQrImage"),Modifier.size(tvDp(250)),contentScale = ContentScale.Fit)
-                            TvButton(tvText(if (kind == "wechat") "support.wechat" else "support.alipay")+" · "+tvText("support.enlarge"),{ enlarged = kind })
-                        }
-                    }
-                }
-            TvButton(tvText("common.close"),{ if (enlarged != null) enlarged = null else onClose() },Modifier.padding(top = tvDp(15)).focusRequester(focus))
-        }
-    }
-    LaunchedEffect(Unit) { focus.requestFocus() }
 }
 
 internal fun timeLabel(ms: Long): String { val seconds = ms.coerceAtLeast(0)/1_000; return if (seconds >= 3_600) "%d:%02d:%02d".format(seconds/3_600,seconds/60%60,seconds%60) else "%02d:%02d".format(seconds/60,seconds%60) }

@@ -23,6 +23,17 @@ data class DiscoveryUiState(
     val mutationFailure: AppFailure? = null,
 )
 
+/** An explicit mode click hands focus to that mode once; cached pages never retain it. */
+internal data class DiscoveryModeFocusRequest(val id: Long, val pageKey: String, val focusKey: String)
+
+internal fun discoveryPageKey(destination: Destination): String = when (destination) {
+    is Destination.Ranks -> "rank"
+    Destination.Radar -> "radar"
+    is Destination.Calendar -> "calendar"
+    is Destination.NewSeries -> "new"
+    else -> "category"
+}
+
 class DiscoveryViewModel(
     private val catalog: CatalogRepository,
     private val library: LibraryRepository,
@@ -35,10 +46,15 @@ class DiscoveryViewModel(
     private var generation = 0L
     private var initialized = false
     private val pages = mutableMapOf<String, DiscoveryUiState>()
+    private var modeFocusSequence = 0L
+    private val mutableModeFocus = MutableStateFlow<DiscoveryModeFocusRequest?>(null)
+    internal val pendingModeFocus = mutableModeFocus.asStateFlow()
+    private var activeModeRoute: Pair<Any, String>? = null
     init {
         viewModelScope.launch {
             accounts.state.map { it.context }.distinctUntilChanged().collect {
                 job?.cancel(); generation++; pages.clear()
+                mutableModeFocus.value = null
                 mutableState.update { it.copy(results = CatalogUiState(), radar = null, mutationIds = emptySet(), mutationFailure = null) }
                 if (initialized) refresh()
             }
@@ -47,6 +63,7 @@ class DiscoveryViewModel(
     /** A sidebar return restores that page's query and successful cards; filter actions use open. */
     fun enter(destination: Destination) {
         val target = if (destination == Destination.Discover) Destination.Category() else destination
+        mutableModeFocus.update { it?.takeIf { request -> request.pageKey == discoveryPageKey(target) } }
         if (initialized && state.value.destination == target) return
         val key = pageKey(target)
         val currentKey = pageKey(state.value.destination)
@@ -60,13 +77,7 @@ class DiscoveryViewModel(
             if (!saved.results.hasLoaded && saved.radar == null) refresh()
         } else open(target)
     }
-    private fun pageKey(destination: Destination): String = when (destination) {
-        is Destination.Ranks -> "rank"
-        Destination.Radar -> "radar"
-        is Destination.Calendar -> "calendar"
-        is Destination.NewSeries -> "new"
-        else -> "category"
-    }
+    private fun pageKey(destination: Destination): String = discoveryPageKey(destination)
     private fun isDefaultDestination(destination: Destination): Boolean = when (destination) {
         is Destination.Ranks -> destination.query == RankQuery()
         is Destination.Calendar -> destination.query == CalendarQuery()
@@ -77,7 +88,7 @@ class DiscoveryViewModel(
     }
     /** Modes are real destinations so player/dialog returns cannot re-enter a different mode. */
     fun selectMode(destination: Destination) {
-        if (pageKey(destination) == pageKey(state.value.destination)) return
+        if (pageKey(destination) == (mutableModeFocus.value?.pageKey ?: pageKey(state.value.destination))) return
         val key = when (destination) {
             Destination.Radar -> "rank-view:radar"
             is Destination.Ranks -> "rank-view:official"
@@ -85,8 +96,26 @@ class DiscoveryViewModel(
             is Destination.NewSeries -> "release-view:new"
             else -> return
         }
+        mutableModeFocus.value = DiscoveryModeFocusRequest(++modeFocusSequence, pageKey(destination), key)
         navigator.open(destination, NavigationOrigin("discover", FocusKey("discover", key, key)))
     }
+    internal fun cancelModeFocus(request: DiscoveryModeFocusRequest) {
+        mutableModeFocus.compareAndSet(request, null)
+    }
+    internal fun attachModeRoute(destination: Destination): Any = Any().also { activeModeRoute = it to pageKey(destination) }
+    internal fun detachModeRoute(owner: Any) {
+        if (activeModeRoute?.first === owner) activeModeRoute = null
+        viewModelScope.launch {
+            // Replacement routes attach within the same composition apply. After that
+            // handoff, an absent target means navigation abandoned the mode entirely.
+            yield()
+            mutableModeFocus.value?.let { request ->
+                if (activeModeRoute?.second != request.pageKey) cancelModeFocus(request)
+            }
+        }
+    }
+    internal fun consumeModeFocus(request: DiscoveryModeFocusRequest): Boolean =
+        pageKey(state.value.destination) == request.pageKey && mutableModeFocus.compareAndSet(request, null)
     fun open(destination: Destination) {
         val normalized = if (destination == Destination.Discover) Destination.Category() else destination
         if (initialized && state.value.destination == normalized) return
@@ -111,13 +140,20 @@ class DiscoveryViewModel(
         mutableState.update { it.copy(rankFilterOpen = true, rankDraft = query) }
     }
     fun draftRank(rank: RankOption, child: RankOption) { mutableState.update { it.copy(rankDraft = RankQuery(rank.id, child.id)) } }
+    fun selectRankFilter(row: FilterRow, option: FilterOption, background: Boolean) {
+        val query = (state.value.destination as? Destination.Ranks)?.query ?: return
+        val selected = if (background) query.withFilter(row, option, true)
+            else query.copy(panelSelections = mapOf(row.type to option.id))
+        open(Destination.Ranks(selected))
+    }
     fun draftFilter(row: FilterRow, option: FilterOption, background: Boolean) {
         mutableState.update {
-            val draft = it.rankDraft
-            it.copy(rankDraft = if (background) draft.copy(backgroundSelections = mapOf(row.type to option.id), panelSelections = emptyMap())
-                else draft.copy(panelSelections = mapOf(row.type to option.id), backgroundSelections = emptyMap()))
+            it.copy(rankDraft = it.rankDraft.withFilter(row, option, background))
         }
     }
+    private fun RankQuery.withFilter(row: FilterRow, option: FilterOption, background: Boolean): RankQuery =
+        if (background) copy(backgroundSelections = mapOf(row.type to option.id), panelSelections = emptyMap())
+        else copy(panelSelections = mapOf(row.type to option.id), backgroundSelections = emptyMap())
     fun closeRankFilters(apply: Boolean) {
         val draft = state.value.rankDraft
         mutableState.update { it.copy(rankFilterOpen = false) }

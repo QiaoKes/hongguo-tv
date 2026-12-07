@@ -34,7 +34,8 @@ data class MpvDevice(val manufacturer: String, val board: String, val hardware: 
 }
 
 /** One retained main-thread MPV client. Source/Surface/playlist boundaries guard every callback. */
-class MpvPlaybackController(context: Context, private val device: MpvDevice = MpvDevice.current()) : PlaybackController {
+class MpvPlaybackController(context: Context, private val device: MpvDevice = MpvDevice.current(),
+    private val mediaDiagnostics: (String) -> MediaDiagnostics? = { null }) : PlaybackController {
     private val appContext = context.applicationContext
     private val main = Handler(Looper.getMainLooper())
     private val preferences = context.getSharedPreferences("hongguo_mpv_playback", Context.MODE_PRIVATE)
@@ -550,11 +551,16 @@ class MpvPlaybackController(context: Context, private val device: MpvDevice = Mp
             }
             addAll(target.telemetry)
         }
+        val localMedia = mediaDiagnostics(target.media.id)
+        val media = target.media.diagnostics.copy(
+            localHttpStatus = localMedia?.localHttpStatus,
+            localHttpStatusAtMs = localMedia?.localHttpStatusAtMs,
+        )
         mutableState.value = PlaybackSnapshot(target.sourceIdentity.playback, target.sourceIdentity, target.phase, target.positionMs, target.durationMs,
             bufferedUntilMs = target.bufferedUntilMs, speed = speed, firstFrameReady = target.ready,
             diagnostics = PlaybackDiagnostics(requestedDecode = if (target.mode == MpvDecodeMode.AUTOMATIC) DecodeMode.AUTO else DecodeMode.SOFTWARE, actualDecode = actual,
                 decoderName = target.decoderName, outputPath = if (output(target).hardwareOnly) OutputPath.SURFACE_DIRECT else OutputPath.SURFACE_COPY,
-                videoOutput = target.output.vo.ifEmpty { null }, firstFrameAtMs = target.readyAt.takeIf { it > 0 }, droppedFrames = target.droppedFrames, media = target.media.diagnostics, safeEvents = safe), failure = target.failure)
+                videoOutput = target.output.vo.ifEmpty { null }, firstFrameAtMs = target.readyAt.takeIf { it > 0 }, droppedFrames = target.droppedFrames, media = media, safeEvents = safe), failure = target.failure)
     }
 
     /** Only allowlisted scalar output properties are ever exposed; raw MPV logs stay native. */

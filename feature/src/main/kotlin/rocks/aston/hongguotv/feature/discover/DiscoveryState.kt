@@ -12,17 +12,25 @@ data class CatalogUiState(
     val failure: AppFailure? = null,
     val total: Long? = null,
     val hasLoaded: Boolean = false,
+    val emptyPages: Int = 0,
 ) {
-    fun loaded(page: Page<Drama>, append: Boolean): CatalogUiState = copy(
-        items = mergeCatalog(if (append) items else emptyList(), page.items),
-        cursor = page.nextCursor,
-        hasMore = page.hasMore,
-        loading = false,
-        loadingMore = false,
-        failure = null,
-        total = page.total,
-        hasLoaded = true,
-    )
+    fun loaded(page: Page<Drama>, append: Boolean): CatalogUiState {
+        val previous = if (append) items else emptyList()
+        val merged = mergeCatalog(previous, page.items)
+        // The old TV pager stops after three responses that add no visible identities.
+        val emptyPages = if (merged.size > previous.size) 0 else (if (append) this.emptyPages else 0) + 1
+        return copy(
+            items = merged,
+            cursor = page.nextCursor,
+            hasMore = page.hasMore && emptyPages < 3,
+            loading = false,
+            loadingMore = false,
+            failure = null,
+            total = page.total,
+            hasLoaded = true,
+            emptyPages = emptyPages,
+        )
+    }
 }
 
 internal fun mergeCatalog(previous: List<Drama>, incoming: List<Drama>): List<Drama> {

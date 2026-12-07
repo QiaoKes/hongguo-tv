@@ -192,7 +192,7 @@ private suspend fun bounded(limit:Long,block:suspend()->List<RuleOption>):Provid
     catch(e:CancellationException) { throw e }
     catch(e:AppException) { ProviderAttempt(failure=e.failure) }
     catch(e:RuleFault) { ProviderAttempt(failure=e.toAppException().failure) }
-    catch(e:NetworkException) { ProviderAttempt(failure=AppFailure(when(e.kind) { NetworkFailure.INPUT->FailureKind.INVALID_INPUT;NetworkFailure.TLS->FailureKind.TLS;NetworkFailure.TIMEOUT->FailureKind.TIMEOUT;NetworkFailure.BUSINESS->FailureKind.BUSINESS;NetworkFailure.AUTH->FailureKind.LOGIN_REQUIRED;NetworkFailure.SIGNATURE->FailureKind.SIGNATURE;else->FailureKind.NETWORK },e.code,code=e.code,stage="source_select",httpStatus=e.status)) }
+    catch(e:NetworkException) { ProviderAttempt(failure=AppFailure(when(e.kind) { NetworkFailure.INPUT->FailureKind.INVALID_INPUT;NetworkFailure.TLS->FailureKind.TLS;NetworkFailure.TIMEOUT->FailureKind.TIMEOUT;NetworkFailure.BUSINESS->FailureKind.BUSINESS;NetworkFailure.AUTH->FailureKind.LOGIN_REQUIRED;NetworkFailure.SIGNATURE->FailureKind.SIGNATURE;else->FailureKind.NETWORK },e.code,code=e.code,stage="source_select",httpStatus=e.status,networkReason=e.networkReason,responseBytes=e.responseBytes)) }
     catch(_:Exception) { owner.ensureActive();ProviderAttempt(failure=AppFailure(FailureKind.RULE_RUNTIME,"RESOLVER_EXECUTION_FAILED",code="RESOLVER_EXECUTION_FAILED",stage="source_select")) }
 }
 private fun convert(options:List<RuleOption>)=options.map { option->ResolvedRendition(option.url,option.backupUrls,option.key,option.quality,option.codec,option.width,option.height,option.durationSeconds.takeIf { it>0 }?.let { Math.multiplyExact(it,1000) }) }

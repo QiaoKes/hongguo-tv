@@ -2,7 +2,7 @@
 
 项目仅面向 Android TV / Android 14（API 34）及以上。入口为仓库根目录 Gradle Kotlin DSL，模块为 `app`、`core`、`feature`。使用随源码提供的 Gradle Wrapper 8.13；AGP、Kotlin、Compose 和运行库版本以 `gradle/libs.versions.toml` 为准。
 
-当前本机已完成固定基线库/JNI 准备与签名 release 构建。主会话第31轮同包同签覆盖安装完成，状态 `install-over-complete=true`，相关 Ed25519、正则与弹幕设备回归已通过。**最终源码提交及仓库外干净检出构建仍待执行**；版本、提交、最终产物位置与摘要待主会话在冻结后的最终构建补齐。各项功能与物理 TV 验收边界见[验收记录](native-validation.md)。
+本机已完成固定基线库/JNI 准备、签名 release 构建和生产同签覆盖升级，旧账号文件、历史、设置及搜索兼容证据见[验收记录](native-validation.md)。最终产物必须以交付目录的 `COMMIT.txt`、`apk-verification.json`、`mpv-library-build.json`、源码 ZIP 和 `SHA256SUMS.txt` 绑定同一冻结提交。较早的 `f9e6a97` 干净构建是候选证据，后续 UI 修正须重新提交和干净检出构建。
 
 ## 工具链与输入
 
@@ -15,7 +15,7 @@
 
 ## 构建入口与干净检出要求
 
-以下入口支持从源码准备 native 输入并构建。最终干净检出验收须先形成包含全部原生源码、资源、许可、Wrapper 和裁剪结果的提交，再建立仓库外 worktree；使用独立 Gradle/native 缓存与外部输出，不复制当前 `build/`、staging 或 ignored notices。构建报告的 `source_tree_dirty` 应为 `false`，`SOURCE_REVISION` 应对应实际检出提交。当前工作树构建成功不能代替这项尚待执行的验收。
+以下入口支持从源码准备 native 输入并构建。最终干净检出验收须先形成包含全部原生源码、资源、许可、Wrapper 和裁剪结果的提交，再建立仓库外 worktree；使用独立 Gradle/native 缓存与外部输出，不复制当前 `build/`、staging 或 ignored notices。构建报告的 `source_tree_dirty` 应为 `false`，`SOURCE_REVISION` 应对应实际检出提交。工作树构建成功不能代替同提交的干净检出验收。
 
 统一使用绝对路径，并让 `ANDROID_HOME` 与 `--sdk` 指向同一 SDK；若设置 `ANDROID_SDK_ROOT`，它也应一致。当前脚本将显式 SDK 传给 Linux source builder、JNI、Gradle 和验证器，避免各阶段选择不同 SDK。命令从检出根目录运行。
 
@@ -95,4 +95,4 @@ Android TV 真机/C3 Pro 的 Surface、MEMC、主解码器复用、音画同步�
 
 赞助页保留 `feature/src/main/assets/player/support/source.json` 记录的 `fixed20-v1` 当前图片、来源与摘要；原生 UI 不依赖旧 `assets/support-qr` 归档或金额选择工具。本次资源维护实际运行后，OpenCC 四文件、banner、两项 VectorDrawable 及三项 support 文件的 SHA-256 均未变化。
 
-旧源码、测试、工作流等 **1,079 个 tracked 文件已实际删除**，结果见[裁剪记录](native-pruning.md)。原生构建和维护入口不再依赖已删除的 `android/`、`desktop/`、`webos/`、`core/cmd/`、`core/internal/`；历史 provenance 中带提交号的路径继续说明来源。`out/`、`tmp/`、build/cache 与 staging 尚待最终源码提交和干净构建后统一清理，不能提前标为 clean。Linux 完整库重编译及物理 TV/C3 验收仍按实际执行结果分别记录。
+旧源码、测试、工作流等 **1,079 个 tracked 文件已实际删除**，结果见[裁剪记录](native-pruning.md)。原生构建和维护入口不再依赖已删除的 `android/`、`desktop/`、`webos/`、`core/cmd/`、`core/internal/`；历史 provenance 中带提交号的路径继续说明来源。`out/`、`tmp/`、build/cache 与 staging 是可重建输出；保留仓库外验证资料后统一清理，不收入源码包。Linux 完整库重编译及物理 TV/C3 验收仍按实际执行结果分别记录。

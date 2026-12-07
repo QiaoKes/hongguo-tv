@@ -1,14 +1,20 @@
 package rocks.aston.hongguotv.core.designsystem
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.onFocusChanged
@@ -54,7 +60,7 @@ fun TvAccountAction(
                     drawRoundRect(Color.White.copy(alpha = .25f), Offset(-spread, -spread),
                         Size(size.width + 2 * spread, size.height + 2 * spread), CornerRadius(corner.toPx()))
                 }
-            },
+            }.width(IntrinsicSize.Max).height(IntrinsicSize.Min),
         shape = ButtonDefaults.shape(shape),
         scale = ButtonDefaults.scale(focusedScale = 1f),
         colors = ButtonDefaults.colors(
@@ -69,6 +75,8 @@ fun TvAccountAction(
         // CSS padding plus its 2px reserved transparent border yields a 55dp target.
         contentPadding = PaddingValues(horizontal = layout.dp(22.8f), vertical = layout.dp(16.4f)),
     ) {
-        Text(text, fontSize = layout.sp(18.4f), lineHeight = layout.sp(22.08f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text(text, fontSize = layout.sp(18.4f), lineHeight = layout.sp(22.08f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
     }
 }

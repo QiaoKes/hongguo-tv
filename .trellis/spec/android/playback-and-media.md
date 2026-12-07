@@ -4,6 +4,8 @@
 
 Apply to player coordination, media preparation/cache leases, MPV/JNI and device policies. Keep foreground playback responsive without creating another decoder, releasing a source still used by native code, or letting an old source event update the new presentation.
 
+EOF continuation, confirmation order, related autoplay and diagnostic interpretation additionally follow [player completion and diagnostics](player-completion-and-diagnostics.md).
+
 ## 2. Signatures
 
 ```kotlin

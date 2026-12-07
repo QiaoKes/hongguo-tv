@@ -75,6 +75,8 @@ internal fun normalizeDrama(raw: JsonElement?): Drama? {
         followCount=(value.l("followCount")?:value.l("follow_count")),updateFrequency=first(value.s("show_update_frequency"),value.s("showUpdateFrequency")).ifEmpty { null },
         followUpdatedAtMs=timestamp(value.l("follow_update_time_stamp")?:value.l("follow_update_time")),latestWatchedEpisode=listOf(value.i("latest_watched_index"),value.i("latest_watched_vid_index")).firstOrNull { it>0 },
         hasWatchedLatest=value.b("has_watched_latest_episode"),seriesStatus=first(value.s("series_status"),value.s("status"),episodeInfo.s("series_status"),episodeInfo.s("status")).ifEmpty { null },
+        playable=when(value.s("playable")) { "true", "1" -> true; "false", "0" -> false; else -> null },
+        upcoming=value.b("upcoming"),
     )
 }
 
@@ -85,7 +87,9 @@ internal fun normalizeAlbum(album: JsonObject, card: JsonObject): Drama? {
     for (key in listOf("album_id_str","album_id")) if (album.s(key).isNotBlank() && album.s(key)!=id) return null
     for (key in listOf("series_id_str","series_id","album_id_str","album_id")) if (card.s(key).isNotBlank() && card.s(key)!=id) return null
     val cover=first(album.s("cover"),card.s("series_cover"),card.s("cover"))
-    return Drama(id,first(album.s("title"),card.s("series_title"),card.s("title"),"未命名合集"),cover,coverFallback(cover),first(album.s("intro"),card.s("series_intro")),episodeCount=maxOf(album.i("video_count"),album.i("episode_cnt"),card.i("episode_cnt")),tags=dramaTags(album).ifEmpty { dramaTags(card) },contentType="1003",seriesStatus=album.s("series_status").ifEmpty { null })
+    return Drama(id,first(album.s("title"),card.s("series_title"),card.s("title"),"未命名合集"),cover,coverFallback(cover),first(album.s("intro"),card.s("series_intro")),episodeCount=maxOf(album.i("video_count"),album.i("episode_cnt"),card.i("episode_cnt")),tags=dramaTags(album).ifEmpty { dramaTags(card) },contentType="1003",seriesStatus=album.s("series_status").ifEmpty { null },
+        playable=when(first(album.s("playable"),card.s("playable"))) { "true", "1" -> true; "false", "0" -> false; else -> null },
+        upcoming=first(album.s("upcoming"),card.s("upcoming")) in setOf("true", "1"))
 }
 
 internal fun dramas(value: JsonElement?): List<Drama> = value.arr().mapNotNull(::normalizeDrama).filter { it.seriesId.id() }.distinctBy(Drama::seriesId)

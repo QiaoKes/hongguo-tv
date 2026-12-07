@@ -4,9 +4,12 @@ import android.graphics.Bitmap
 import android.view.Surface
 import android.view.SurfaceView
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -72,6 +75,73 @@ class PlayerFocusTest {
             page.assertIsFocused().performKeyInput { pressKey(Key.DirectionRight) }
             page.assertIsFocused()
             compose.onNodeWithTag("player-controls").assertDoesNotExist()
+        } finally { compose.runOnIdle { store.clear() } }
+    }
+
+    @Test fun speedOptionsKeepTheOriginalCompactTwoColumnLayout() {
+        val vm = model(); val store = ViewModelStore().apply { put("player",vm) }
+        try {
+            compose.setContent {
+                HongguoTheme(referenceViewportWidth = 1280) {
+                    PlayerPanelWindow(PlayerUiState(RequestContext("",0),panel = PlayerPanel.SPEED),vm,960.dp,{}, {}, {})
+                }
+            }
+            compose.onNodeWithTag("player-options").assertWidthIsEqualTo(320.dp)
+            val half = compose.onNodeWithText("0.5×").getUnclippedBoundsInRoot()
+            val threeQuarters = compose.onNodeWithText("0.75×").getUnclippedBoundsInRoot()
+            val normal = compose.onNodeWithText("1.0×").getUnclippedBoundsInRoot()
+            org.junit.Assert.assertEquals(half.top.value,threeQuarters.top.value,.5f)
+            org.junit.Assert.assertTrue(threeQuarters.left > half.left)
+            org.junit.Assert.assertTrue(normal.top > half.top)
+            compose.awaitPlayerDialogFocus("1.0×")
+            listOf("0.5×","0.75×","1.0×").forEach { label ->
+                val button = compose.onNode(hasText(label) and isFocusable()).fetchSemanticsNode().boundsInRoot
+                val text = compose.onNode(hasText(label) and hasAnyAncestor(isFocusable()),useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+                org.junit.Assert.assertEquals("$label horizontal center",button.center.x,text.center.x,1.5f)
+                org.junit.Assert.assertEquals("$label vertical center",button.center.y,text.center.y,1.5f)
+            }
+        } finally { compose.runOnIdle { store.clear() } }
+    }
+
+    @Test fun discussionKeepsTheOriginalRightDrawerWidthWithoutMoreButtons() {
+        val vm = model(); val store = ViewModelStore().apply { put("player",vm) }
+        try {
+            compose.setContent {
+                HongguoTheme(referenceViewportWidth = 1280) {
+                    PlayerPanelWindow(PlayerUiState(RequestContext("",0),panel = PlayerPanel.COMMENTS),vm,960.dp,{}, {}, {})
+                }
+            }
+            compose.onNodeWithTag("player-discussion").assertWidthIsEqualTo(384.dp)
+            compose.onNodeWithText("加载更多").assertDoesNotExist()
+            compose.onNodeWithText("扫码输入").assertDoesNotExist()
+            compose.onNodeWithText("发送").assertExists()
+        } finally { compose.runOnIdle { store.clear() } }
+    }
+
+    @Test fun shortScreenSpeedOptionsKeepTheirLastRowAndCloseReachableByDpad() {
+        val vm = model(); val store = ViewModelStore().apply { put("player",vm) }
+        try {
+            compose.setContent {
+                HongguoTheme(referenceViewportWidth = 640) {
+                    // Constrain inside the independent Dialog owner; an outer density override is not inherited.
+                    PlayerPanelWindow(PlayerUiState(RequestContext("",0),panel = PlayerPanel.SPEED),vm,440.dp,{}, {}, {},
+                        modifier = Modifier.size(640.dp,360.dp).testTag("short-player-viewport"))
+                }
+            }
+            compose.onNodeWithTag("short-player-viewport").assertWidthIsEqualTo(640.dp).assertHeightIsEqualTo(360.dp)
+            val viewport = compose.onNodeWithTag("short-player-viewport").fetchSemanticsNode().boundsInRoot
+            val pixelsPerDp = viewport.width/640f
+            val panel = compose.onNodeWithTag("player-options").fetchSemanticsNode().boundsInRoot
+            org.junit.Assert.assertEquals("The real Dialog must use the short-screen height limit",208f,panel.height/pixelsPerDp,1f)
+            compose.awaitPlayerDialogFocus("1.0×").performKeyInput { pressKey(Key.DirectionDown) }
+            val lastLeft = compose.onNodeWithText("1.5×")
+            lastLeft.assertIsFocused().assertIsDisplayed()
+            org.junit.Assert.assertTrue("The last speed row must keep its complete 44dp height",lastLeft.fetchSemanticsNode().boundsInRoot.height >= 44f*pixelsPerDp-1f)
+            lastLeft.performKeyInput { pressKey(Key.DirectionRight) }
+            compose.onNodeWithText("2.0×").assertIsFocused().assertIsDisplayed().performKeyInput { pressKey(Key.DirectionUp) }
+            compose.onNodeWithText("1.25×").assertIsFocused().performKeyInput { pressKey(Key.DirectionUp) }
+            compose.onNodeWithText("0.75×").assertIsFocused().assertIsDisplayed().performKeyInput { pressKey(Key.DirectionUp) }
+            compose.onNodeWithContentDescription("关闭").assertIsFocused().assertIsDisplayed()
         } finally { compose.runOnIdle { store.clear() } }
     }
 

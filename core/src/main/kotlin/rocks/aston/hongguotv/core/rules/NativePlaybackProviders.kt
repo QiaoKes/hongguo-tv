@@ -29,8 +29,10 @@ private const val MOBILE_UA = "com.phoenix.read/73932 (Linux; U; Android 12; zh_
 private const val RECOVERY_UA = "com.phoenix.read/73932 (Linux; U; Android 16; zh_CN; 25053RT47C; Build/BP2A.250605.031.A3; Cronet/TTNetVersion:04657795 2026-01-23 QuicVersion:c67e9834 2025-09-08)"
 private const val FALLBACK_UA = "com.phoenix.read/71332 (Linux; U; Android 16; zh_CN; 25053RT47C; Build/BP2A.250605.031.A3; Cronet/TTNetVersion:04657795 2026-01-23 QuicVersion:c67e9834 2025-09-08)"
 
-internal fun providerFailure(code: String, stage: String, kind: FailureKind = FailureKind.INVALID_DATA, status: Int? = null): AppException =
-    AppException(AppFailure(kind, code, code = code, stage = stage, httpStatus = status))
+internal fun providerFailure(code: String, stage: String, kind: FailureKind = FailureKind.INVALID_DATA, status: Int? = null,
+    networkReason: NetworkReason? = null, responseBytes: Long? = null): AppException =
+    AppException(AppFailure(kind, code, code = code, stage = stage, httpStatus = status,
+        networkReason = networkReason, responseBytes = responseBytes))
 
 private fun providerTransportKind(error:Exception):FailureKind {
     val causes=generateSequence<Throwable>(error) { it.cause?.takeUnless { cause->cause===it } }.take(8).toList()
@@ -96,12 +98,12 @@ internal class NativePlaybackProviders(
         catch (e: AppException) { throw e }
         catch (e: Exception) {
             owner.ensureActive()
-            throw providerFailure("${prefix}_TRANSPORT", stage, providerTransportKind(e))
+            throw providerFailure("${prefix}_TRANSPORT", stage, providerTransportKind(e), networkReason = transportFailureReason(e))
         }
         owner.ensureActive()
-        if (response.status !in 200..299) throw providerFailure("${prefix}_HTTP", stage, FailureKind.HTTP, response.status)
+        if (response.status !in 200..299) throw providerFailure("${prefix}_HTTP", stage, FailureKind.HTTP, response.status, responseBytes = response.body.size.toLong())
         if (response.body.size > limit) throw providerFailure("${prefix}_READ", stage)
-        if (response.body.all { it.toInt().toChar().isWhitespace() }) throw providerFailure(if (response.retryAfter) "${prefix}_THROTTLED" else "${prefix}_EMPTY", stage, if (response.retryAfter) FailureKind.RATE_LIMITED else FailureKind.INVALID_DATA, response.status)
+        if (response.body.all { it.toInt().toChar().isWhitespace() }) throw providerFailure(if (response.retryAfter) "${prefix}_THROTTLED" else "${prefix}_EMPTY", stage, if (response.retryAfter) FailureKind.RATE_LIMITED else FailureKind.INVALID_DATA, response.status, responseBytes = response.body.size.toLong())
         return response
     }
 

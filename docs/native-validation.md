@@ -6,21 +6,22 @@
 
 | 范围 | 已执行结果 | 限定 |
 | --- | --- | --- |
-| 核心 JVM | 第35轮269项，0失败/错误/跳过 | 媒体字节/Range/CENC、签名、存储、规则、生命周期、历史删除与发现缓存；包括最终协议确认/ID边界与导航/通知修复 |
-| 功能层 JVM | 第30轮83项，0失败/错误/跳过 | 详情实例隔离、预取让出、Range传输与弹幕呈现门槛 |
-| 应用层 JVM | 第35轮23项，0失败/错误/跳过 | 播放请求消费、导航来源与迁移呈现；包括最终协议确认/ID边界与导航/通知修复 |
-| core Android | 第30轮API34 TV，8/8通过 | Chromium单来源1、字符串2、EGL1、旧规则签名2、旧搜索偏好2 |
-| feature Android | 裁剪后第32轮API34 TV，17/17通过 | 首页、播放器、升级导出、长按、键盘、嵌套详情/演员返回、弹幕像素裁剪和整页热搜滚动 |
-| TV启动协议 | 第34轮API34 TV，2/2通过 | 标准instrumentation，不卸载生产包 |
+| 核心 JVM | UI build13：284项，0失败/错误/跳过 | 媒体字节/Range/CENC、签名、存储、规则、生命周期、历史删除、发现缓存及类型化诊断；新增4项数字日期、Locale与时区边界 |
+| 功能层 JVM | UI build13：146项，0失败/错误/跳过 | 分页边界、EOF/预约/追更/相关推荐、提示仅用缓存、预取让出、诊断及弹幕门槛；游客通知不请求且保留焦点/滚动 |
+| 应用层 JVM | UI build13：27项，0失败/错误/跳过 | 播放请求消费、导航来源与迁移呈现；五种启动页一次初焦及真实start→play顺序不残留侧栏请求 |
+| core Android | UI build12：API34 TV，8/8通过 | Chromium单来源1、字符串2、EGL1、旧规则签名2、旧搜索偏好2 |
+| feature Android | UI build12：API34 TV，73/73通过 | 包含真实统计入口返回、通知播放卸载后精确回焦；其余覆盖首页、播放器、升级导出、长按、键盘、嵌套详情/演员返回、弹幕像素裁剪和整页热搜滚动 |
+| TV启动协议与侧栏 | UI build13定向侧栏6/6通过；未变TV启动协议2项沿用build12通过 | 两种rail滚动、延后startup2项及Activity真实prestart2项；首Right进入内容、重复start不抢焦均断言 |
+| 末轮受影响页面 | UI build13定向feature10/10通过 | LibraryReturnFocus3项与DiscoveryModeFocus7项，覆盖数字日期selector及雷达合法ISO夹具；不重复全量73项 |
 | 真实读取 | 第33轮显式开启，15次领域读取，整体测试通过 | 见下文，不包含真实账号写入 |
-| Android lint | 第35轮app/feature/core，0 fatal/error | 无lint baseline；最终干净检出另跑release构建 |
+| Android lint | UI build13：app/feature/core release lint，0 fatal/error | 无lint baseline；最终干净检出只构建release与校验产物，不重复该轮测试 |
 | 原生补丁 | 裁剪后两项实际C/C++测试通过 | 不替代C3实机、MEMC及解码器复用测量 |
 | 构建工具 | 裁剪后Python交付19、MPV源码8、模拟器启动8项通过 | 包含显式SDK传至Linux builder的回归；不等于Linux全量编译通过 |
 | 动态规则 | Node8项通过；第16–18轮JS/JSON/禁用三种候选独立Kotlin验收通过 | 每次强制重跑并产生回执，未公开发布 |
 | 中文内容 | 裁剪后字典一致性通过 | 不替代三语言全页面视觉验收 |
 | 许可证 | release92/debug98实际依赖、111索引项、26文本路径校验通过 | 继承53张表情图片权利未独立核验，已记录 |
 
-结果来自JUnit XML、Android connected报告及手动instrumentation日志。轮次仅为集成标记。仓库外证据根目录：`/Users/saki/Downloads/hongguo-tv-reference/`。原始APK、账号快照、原始响应和临时诊断不进入仓库。
+当前457项JVM与三模块release lint来自仓库外 `ui-review-integration-20261207/frozen-build13.log`、`jvm-counts-build13.json`，86.4秒。完整Android feature73/core8保留build12通过结果；末轮只执行受影响的app侧栏6项（11.3秒）和feature库返回/发现模式10项（23.9秒），全部通过，日志 `android-{app,feature}-build13.log`。build12两个延后启动首帧不可见失败已被这次保留原断言并新增真实prestart顺序的用例核销；侧栏在视口变化后等布局帧揭示仍持焦点的项，不重新请求焦点。历史中间失败均保留，包括build6测试选择/窗口等待、build7漏import、build11游客通知测试夹具未登录；build11失败后误复制的旧APK及中断测试已明确INVALID，未计为新代码证据。结果来自JUnit XML及手动instrumentation日志。依用户“快速验证、不要反复测试”，不再扩展或重复全量测试。轮次仅为集成标记。仓库外证据根目录：`/Users/saki/Downloads/hongguo-tv-reference/`。原始APK、账号快照、原始响应和临时诊断不进入仓库。
 
 ## 设备、播放和UI
 
@@ -29,7 +30,9 @@
 - 计数按三项格式化文本最大实测宽度排版，单位与小数保持同一行。`native-20-star-counts.png` 实际显示「7.0万」「231.0万」，后续release页面显示「42.3万」「231.5万」。收藏已换五角星，首页「已连接」等冗余说明已删除。此前截图仅核对单位存在，没有识别字形底部仍被裁切，不能作为完整字形通过证据。后续用户复报后新增真实段落/像素负对照：旧按钮2/2失败，文字实际55/61px被限制44px；改为最小69dp、自然内容高度与horizontal8/vertical6内边距后，默认及1.2倍字号2/2通过。签名release已覆盖安装，实际同剧第7集显示「2.4万」「240.6万」，Text节点高55px、完整字形可见；证据 `count-unit-device-fixed-same-series.png`。feature lint亦通过。
 - 弹幕仅当前页面呈现并在视频内容区裁剪；实际Search页不再出现后台弹幕，播放器文本未越过x=400边界，另有Android像素测试。
 - 外部播放Intent进入后切到第7集、暂停于27,200ms；改变font_scale触发manifest未接管的配置重建并恢复原设置，第7集、27,200ms与暂停态保持，未重放初始第1集。证据为 `native-recreation-before.png`、`native-recreation-after.png` 和配置日志。此项不等于进程死亡恢复。
-- 已按旧TV源码同视口结构修复页面布局并执行上述焦点测试；所有页面、语言/分辨率和账号状态的同数据截图对照尚未完整执行。
+- 全 tab 源码对照与共享/局部控件居中复核已完成：按钮、筛选、日期、选集、数字键盘、图标加文字及徽标按整体居中；标题、列表和元数据保留原左对齐。默认与1.2倍字体的真实段落、自然尺寸、换行及旧布局负对照均通过Android测试。搜索输入在系统IME关闭后 Down 至扫码、Up 至当前侧栏；榜单/日历模式切换后标题接焦一次，延迟加载不回侧栏；实际 Back 分别回排行榜/新剧，统计一次Back回历史统计入口。证据见仓库外 `ui-review-integration-20261207/` 与任务 `research/ui-tab-acceptance-matrix.md`。完整页面/语言/账号同数据组合未全量执行。
+- build12真实游客更新提醒仅呈现居中的登录空态与禁用的全部已读，已移除此前额外错误/重试；进入时更新tab聚焦，Back回追更侧栏。两个封面为空的升级验收样本本就没有图片地址，已通过原生管理→移除，仅删除其游客历史/收藏；真实4条历史保留，外部升级迁移快照保持。证据分别为 `manual-public-ui-build12.json`、`fixture-cleanup-build12.json`。
+- 日期统一`yyyy/M/d`，月日不补零，完整日期时间保留本地/显式北京时间及原有时分秒精度；图表和日历紧凑格保留`M/d`。build13签名release覆盖安装后，历史4条均显示`2026/12/7`、真实封面正常、历史侧栏启动焦点可见；见`manual-public-ui-build13.json`、`history-date-and-covers-build13.png`。没有将示例日期写死，查询/存储日期格式未改。
 
 ## 真实只读接口
 
@@ -55,7 +58,7 @@
 
 最终发布检查已将leanback改为required=true，并新增APK特性正负例；19项Python交付测试通过，实际APK声明随干净构建复核。
 
-提交后干净检出构建、最终APK签名/版本/三ABI/16KB对齐、对应源码包及摘要仍在执行中。最终交付报告必须绑定实际提交与产物，不能用旧轮次构建替代。
+正式交付以仓库外交付目录的 `COMMIT.txt`、`apk-verification.json`、`mpv-library-build.json`、源码包与 `SHA256SUMS.txt` 为最终依据，须记录 `source_kind=git`、`source_tree_dirty=false` 以及签名、版本、三ABI、16KB对齐。当前页记录UI冻结工作树验证；较早f9候选及其源码ZIP不能覆盖后续修正，必须重新形成提交与干净构建。
 
 ## 未验证边界
 

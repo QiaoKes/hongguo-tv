@@ -11,6 +11,7 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.*
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Text
@@ -24,7 +25,7 @@ private val emojiAssets = emojiNames.mapIndexed { index,name -> "[$name]" to ind
 private val emojiPattern = Regex("\\[[^\\[\\]\\r\\n]{1,12}]")
 
 @Composable
-internal fun EmojiText(raw: String,modifier: Modifier = Modifier,scale: Float = 1f,shadow: Boolean = false) {
+internal fun EmojiText(raw: String,modifier: Modifier = Modifier,scale: Float = 1f,shadow: Boolean = false,lineHeight: TextUnit = TextUnit.Unspecified) {
     val display = raw
     val strings = LocalTvStrings.current
     val annotated = remember(display,strings.locale) { buildAnnotatedString {
@@ -40,7 +41,7 @@ internal fun EmojiText(raw: String,modifier: Modifier = Modifier,scale: Float = 
         if (failed) Text(alternative,color = Color.White)
         else AsyncImage("file:///android_asset/player/emoji/$id.webp",alternative,Modifier.fillMaxSize(),onError = { failed = true })
     } } }
-    Text(annotated,modifier,fontSize = tvSp(20)*scale,color = Color.White,inlineContent = inline,style = TextStyle(shadow = if (shadow) Shadow(Color.Black,blurRadius = 4f) else null))
+    Text(annotated,modifier,fontSize = tvSp(20)*scale,lineHeight = lineHeight,color = Color.White,inlineContent = inline,style = TextStyle(shadow = if (shadow) Shadow(Color.Black,blurRadius = 4f) else null))
 }
 
 @Composable

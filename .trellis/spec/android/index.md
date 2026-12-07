@@ -1,14 +1,16 @@
 # Android native contracts
 
-Read this file before writing native Kotlin. The migration requirements and source-backed inventories are in `.trellis/tasks/12-06-android-tv-native/`.
+Read this file before writing native Kotlin. Find the `android-tv-native` migration task under `.trellis/tasks/`, including dated subdirectories of `archive/`, for its requirements and source-backed inventories.
 
 ## Read by responsibility
 
 | Change | Required contract |
 | --- | --- |
 | Activity/navigation/overlays, detail return focus, player counters | [Navigation and focus](navigation-and-focus.md) |
+| Catalog/comment pagination, lazy-list boundary focus, default scroll policy | [Paging and scroll](paging-and-scroll.md) |
 | Models, endpoint mapping, account ownership, disk schema, direct upgrade | [Data and upgrade](data-and-upgrade.md) |
 | MPV/Surface/native patches, prefetch and media leases | [Playback and media](playback-and-media.md) |
+| EOF continuation/prompts/related autoplay, current-source diagnostic guidance | [Player completion and diagnostics](player-completion-and-diagnostics.md) |
 
 - Root Gradle modules are app, core and feature. App composes feature/core; feature depends on core; core never imports app/feature. Responsibility packages are under conventional `src/main/kotlin/rocks/aston/hongguotv/{core,feature}` roots.
 - Root owns shared model signatures, navigation, Gradle versions, manifest, CI/scripts and deletion gates. Each worker owns only its assigned package and prefixed resource/test files; never revert another worker's edits.
@@ -28,4 +30,5 @@ Read this file before writing native Kotlin. The migration requirements and sour
 - Run affected `connectedDebugAndroidTest` suites on the hardware-accelerated TV environment. Real APIs require explicitly enabled live-read tests; mark empty actor dependencies, authentication, writes and physical-device gaps separately. A skipped/default-disabled test is not live evidence.
 - Playback/native changes require actual native patch tests, pin/source-kit/JNI verification and final APK ABI checks; account/storage changes require same-package/same-certificate install-over. Debug side-by-side installation proves neither production upgrade nor signing compatibility.
 - Compare changed UI at the same viewport/density with visible D-pad focus, Back/long-press paths and complete text units. Preserve content/action semantics when removing redundant copy. Do not substitute source inspection for screenshots or device behavior.
+- Check every affected tab's tail without adding a More control: automatic continuation, same-column D-pad handoff, empty/duplicate-page cutoff and retry after failure. Verify natural-height detail dialogs, the <=800 viewport drawer, nearest-edge scrolling, and source-fenced EOF/diagnostic behavior with the linked contract tests; record actual runs separately from the required-test lists.
 - After extraction and reference audit, remove obsolete product/build consumers together. Rebuild the final source from a clean checkout, verify certificate/version/three ABIs/source provenance and record commands, artifacts, hashes and pending scope in [native validation](../../../docs/native-validation.md). Never report C3/MEMC, real account/SMS/MFA or a full Linux MPV rebuild from emulator/fixture evidence.

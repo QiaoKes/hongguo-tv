@@ -1,7 +1,10 @@
 package rocks.aston.hongguotv.feature.discover
 
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.width
+import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.compose.foundation.layout.*
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
@@ -12,6 +15,7 @@ import androidx.lifecycle.ViewModelStore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -92,6 +96,117 @@ class SearchDiscoveryFocusTest {
             compose.onNode(hasText("Category result") and isFocusable()).assertIsDisplayed()
             compose.runOnIdle { assertEquals(10, vm.state.value.discovery!!.boards.single().items.size) }
         } finally { compose.runOnIdle { store.clear() } }
+    }
+
+    @Test fun suggestionsFloatBelowTheEditorWithoutDisplacingHistoryAndReturnUpToInput() {
+        val fixture = EditorFixture(listOf(SearchSuggestion("suggestion", "Suggested title", SuggestionKind.KEYWORD, description = "Actual description")))
+        try {
+            compose.setContent { fixture.Content() }
+            compose.waitUntil { fixture.vm.state.value.results.hasLoaded }
+            val history = compose.onNode(hasText("History anchor") and isFocusable())
+            val originalTop = history.fetchSemanticsNode().boundsInRoot.top
+            compose.runOnIdle { fixture.vm.edit("Suggested") }
+            compose.waitUntil { fixture.vm.state.value.suggestions.isNotEmpty() }
+            assertEquals(originalTop, history.fetchSemanticsNode().boundsInRoot.top, 1f)
+            compose.onNodeWithText("Actual description", useUnmergedTree = true).assertExists()
+            compose.runOnIdle { fixture.registry.request("search:input") }
+            val input = editor()
+            input.assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
+            compose.onNode(hasText("Suggested title") and isFocusable()).assertIsFocused().performKeyInput { pressKey(Key.DirectionUp) }
+            input.assertIsFocused()
+            compose.onNode(hasText("Suggested title") and isFocusable()).assertExists()
+            compose.runOnIdle { fixture.backDispatcher.onBackPressed() }
+            compose.onNode(hasText("Suggested title") and isFocusable()).assertDoesNotExist()
+            compose.runOnIdle { assertEquals("Visible popup consumes one Back before leaving the page", 0, fixture.backReturns) }
+            assertEditorToScanAndBack(fixture)
+        } finally { compose.runOnIdle { fixture.store.clear() } }
+    }
+
+    @Test fun emptyEditorMovesDownToScanAndUpToTheCurrentSidebar() = checkEditorBoundary("")
+
+    @Test fun keywordWithoutSuggestionsMovesDownToScanAndKeepsHorizontalEditing() = checkEditorBoundary("No suggestion")
+
+    @Test fun failedSuggestionsCloseTheirInvisiblePopupWithoutConsumingBack() = checkEditorBoundary("Failed suggestion", failure = true)
+
+    private fun checkEditorBoundary(query: String, failure: Boolean = false) {
+        val fixture = EditorFixture(emptyList(), failure)
+        try {
+            compose.setContent { fixture.Content() }
+            compose.waitUntil { fixture.vm.state.value.results.hasLoaded }
+            if (query.isNotEmpty()) {
+                compose.runOnIdle { fixture.vm.edit(query) }
+                compose.waitUntil { fixture.suggestionRequests > 0 }
+                compose.runOnIdle {
+                    assertTrue(fixture.vm.state.value.suggestions.isEmpty())
+                    assertFalse(fixture.vm.state.value.suggestionsVisible)
+                }
+            }
+            compose.runOnIdle { fixture.registry.request("search:input") }
+            editor().assertIsFocused().performKeyInput { pressKey(Key.DirectionLeft); pressKey(Key.DirectionRight) }
+            editor().assertIsFocused()
+            assertEditorToScanAndBack(fixture)
+            compose.runOnIdle { assertEquals(query, fixture.vm.state.value.query) }
+            compose.runOnIdle { fixture.registry.request("search:input") }
+            editor().assertIsFocused()
+            compose.runOnIdle { fixture.backDispatcher.onBackPressed() }
+            compose.onNode(hasText("Current sidebar") and isFocusable()).assertIsFocused()
+            compose.runOnIdle { assertEquals("An invisible popup must not consume an extra Back", 1, fixture.backReturns) }
+        } finally { compose.runOnIdle { fixture.store.clear() } }
+    }
+
+    private fun assertEditorToScanAndBack(fixture: EditorFixture) {
+        editor().assertIsFocused().performKeyInput { pressKey(Key.DirectionDown) }
+        compose.onNode(hasText("扫码输入") and isFocusable()).assertIsFocused().performKeyInput { pressKey(Key.DirectionUp) }
+        editor().assertIsFocused().performKeyInput { pressKey(Key.DirectionUp) }
+        compose.onNode(hasText("Current sidebar") and isFocusable()).assertIsFocused()
+        compose.runOnIdle { assertEquals(1, fixture.sidebarReturns) }
+    }
+
+    private fun editor() = compose.onNode(hasContentDescription("输入剧名或关键词") and isFocusable())
+
+    private inner class EditorFixture(suggestions: List<SearchSuggestion>, failure: Boolean = false) {
+        val store = ViewModelStore()
+        lateinit var registry: TvFocusRegistry
+        lateinit var backDispatcher: OnBackPressedDispatcher
+        var suggestionRequests = 0
+        var sidebarReturns = 0
+        var backReturns = 0
+        val vm = SearchViewModel(
+            stub<CatalogRepository> { name -> when (name) {
+                "categories" -> CatalogPage(Page(emptyList()))
+                "searchDiscovery" -> SearchDiscovery(emptyList(), emptyList())
+                "suggestions" -> {
+                    suggestionRequests++
+                    if (failure) throw AppException(AppFailure(FailureKind.NETWORK, "offline"))
+                    suggestions
+                }
+                else -> error(name)
+            } },
+            stub<SettingsRepository> { name -> if (name == "getSearchHistory") MutableStateFlow(listOf("History anchor")) else error(name) },
+            stub<AccountRepository> { name -> if (name == "getState") MutableStateFlow(AccountState(RequestContext("owner", 1))) else error(name) },
+            stub<PhoneInputRepository> { name -> when (name) { "getState" -> MutableStateFlow(PhoneInputState()); "getSubmissions" -> emptyFlow<PhoneInputSubmission>(); else -> error(name) } },
+            stub<Navigator> { name -> error(name) },
+        ).also { store.put("search", it) }
+
+        @Composable fun Content() {
+            HongguoTheme(referenceViewportWidth = 960) {
+                registry = rememberTvFocusRegistry()
+                backDispatcher = checkNotNull(LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
+                CompositionLocalProvider(LocalTvFocusRegistry provides registry) {
+                    BackHandler {
+                        backReturns++
+                        registry.request("test-sidebar:search")
+                    }
+                    Row(Modifier.fillMaxSize()) {
+                        TvButton("Current sidebar", {}, Modifier.width(tvDp(150)), focusKey = "test-sidebar:search")
+                        SearchRoute(vm, Modifier.weight(1f), onSidebarFocus = {
+                            sidebarReturns++
+                            registry.request("test-sidebar:search")
+                        }, active = false)
+                    }
+                }
+            }
+        }
     }
 
     private inline fun <reified T> stub(noinline invoke: (String) -> Any?): T =

@@ -40,6 +40,8 @@ data class Drama(
     val latestWatchedEpisode: Int? = null,
     val hasWatchedLatest: Boolean = false,
     val seriesStatus: String? = null,
+    /** Null means the source did not state availability; false must stay distinct. */
+    val playable: Boolean? = null,
 )
 
 data class Episode(

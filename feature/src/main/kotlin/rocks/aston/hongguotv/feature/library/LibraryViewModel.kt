@@ -28,14 +28,13 @@ data class LibraryUiState(
     val busy: Boolean = false,
     val failure: AppFailure? = null,
     val managing: Boolean = false,
-    val selected: Set<String> = emptySet(),
     val confirm: LibraryConfirmation? = null,
     val firstVisibleItemIndex: Int = 0,
     val firstVisibleItemOffset: Int = 0,
     val focusRequest: String? = null,
 )
-enum class LibraryConfirmation { REMOVE_SELECTED, CLEAR }
-data class NotificationsUiState(val inbox: NotificationInbox? = null, val loading: Boolean = true, val failure: AppFailure? = null, val firstVisibleItemIndex: Int = 0, val firstVisibleItemOffset: Int = 0)
+enum class LibraryConfirmation { CLEAR }
+data class NotificationsUiState(val inbox: NotificationInbox? = null, val loading: Boolean = true, val failure: AppFailure? = null, val firstVisibleItemIndex: Int = 0, val firstVisibleItemOffset: Int = 0, val entryFocusRequest: Long? = null)
 data class StatisticsUiState(val statistics: WatchStatistics? = null, val loading: Boolean = true, val failure: AppFailure? = null, val confirmReset: Boolean = false)
 
 /** The same owner is captured for reads, mutations and navigation. Late results cannot enter a replacement account. */
@@ -58,6 +57,7 @@ class LibraryViewModel(
     private var focusedId: String? = null
     private var listOwner = accounts.state.value.context
     private var routeKind: LibraryKind? = null
+    private var notificationFocusSequence = 0L
     private val context get() = accounts.state.value.context
 
     init {
@@ -69,7 +69,7 @@ class LibraryViewModel(
                 loaded = false
                 focusedId = null
                 mutable.update { previous -> LibraryUiState(query = previous.query) }
-                mutableInbox.value = NotificationsUiState()
+                mutableInbox.value = NotificationsUiState(entryFocusRequest = ++notificationFocusSequence)
                 mutableStatistics.value = StatisticsUiState()
                 refresh()
             }
@@ -108,7 +108,8 @@ class LibraryViewModel(
     }
     fun reservationMode(upcoming: Boolean) { query(state.value.query.copy(reservation = if (upcoming) ReservationFilter.UPCOMING else ReservationFilter.ONLINE)) }
     fun refresh() = loadPage(false)
-    fun loadMore() { if (state.value.hasMore && !state.value.loading && !state.value.loadingMore) loadPage(true) }
+    fun loadMore() { if (state.value.failure == null) retryMore() }
+    fun retryMore() { if (state.value.hasMore && !state.value.loading && !state.value.loadingMore) loadPage(true) }
     private fun loadPage(append: Boolean, preserveFailure: AppFailure? = null) {
         pageJob?.cancel()
         val captured = context
@@ -167,35 +168,44 @@ class LibraryViewModel(
             focusedId = items.getOrNull(previousIndex.coerceAtMost((items.size - 1).coerceAtLeast(0)))?.drama?.seriesId
             request = focusedId?.let { "library:${old.query.kind}:$it" } ?: "library:discover"
         }
-        return old.copy(items = items, selected = old.selected.intersect(ids), focusRequest = request)
+        return old.copy(items = items, focusRequest = request)
     }
-    fun manage(enabled: Boolean = !state.value.managing) { mutable.update { it.copy(managing = enabled, selected = emptySet()) } }
-    fun select(id: String) { mutable.update { it.copy(selected = if (id in it.selected) it.selected - id else it.selected + id) } }
-    fun selectAll() { mutable.update { it.copy(selected = if (it.selected.size == it.items.size) emptySet() else it.items.map { row -> row.drama.seriesId }.toSet()) } }
+    fun manage(enabled: Boolean = !state.value.managing) { mutable.update { it.copy(managing = enabled) } }
+    fun remove(entry: LibraryEntry) {
+        val snapshot = state.value
+        if (!snapshot.managing || snapshot.query.kind !in setOf(LibraryKind.HISTORY, LibraryKind.FAVORITES, LibraryKind.LIKES)) return
+        removeEntry(entry, snapshot)
+    }
     fun cancelReservation(entry: LibraryEntry) {
-        if (state.value.query.kind != LibraryKind.RESERVATIONS || state.value.busy) return
-        focused(entry.drama.seriesId)
-        mutable.update { it.copy(selected = setOf(entry.drama.seriesId), confirm = LibraryConfirmation.REMOVE_SELECTED) }
+        val snapshot = state.value
+        if (snapshot.query.kind == LibraryKind.RESERVATIONS) removeEntry(entry, snapshot)
     }
-    fun requestRemove() { if (state.value.selected.isNotEmpty()) mutable.update { it.copy(confirm = LibraryConfirmation.REMOVE_SELECTED) } }
+    private fun removeEntry(entry: LibraryEntry, snapshot: LibraryUiState) {
+        if (snapshot.busy || snapshot.items.none { it.drama.seriesId == entry.drama.seriesId }) return
+        focused(entry.drama.seriesId)
+        mutate(snapshot, clear = false, seriesId = entry.drama.seriesId)
+    }
     fun requestClear() { mutable.update { it.copy(confirm = LibraryConfirmation.CLEAR) } }
     fun dismissConfirmation() { mutable.update { it.copy(confirm = null) } }
     fun confirmMutation() {
-        val captured = context
         val snapshot = state.value
         if (snapshot.busy || snapshot.confirm == null) return
+        mutate(snapshot, clear = true)
+    }
+    private fun mutate(snapshot: LibraryUiState, clear: Boolean, seriesId: String? = null) {
+        val captured = context
         mutable.update { it.copy(busy = true, confirm = null, failure = null) }
         viewModelScope.launch {
             try {
-                when (snapshot.confirm) {
-                    LibraryConfirmation.CLEAR -> library.clear(captured, snapshot.query.kind)
-                    LibraryConfirmation.REMOVE_SELECTED -> library.remove(captured, snapshot.query.kind, snapshot.selected)
-                    null -> Unit
+                if (clear) library.clear(captured, snapshot.query.kind)
+                else library.remove(captured, snapshot.query.kind, setOf(requireNotNull(seriesId)))
+                if (captured == context && snapshot.query == state.value.query) {
+                    mutable.update { it.copy(busy = false, managing = snapshot.managing && !clear) }
+                    refresh()
                 }
-                if (captured == context) { mutable.update { it.copy(busy = false, selected = emptySet(), managing = false) }; refresh() }
             } catch (cancel: CancellationException) { throw cancel }
             catch (error: Exception) {
-                if (captured == context) {
+                if (captured == context && snapshot.query == state.value.query) {
                     val failure = error.safeFailure()
                     mutable.update { it.copy(busy = false, failure = failure) }
                     // Server-confirmed earlier removals may have succeeded before a later item failed.
@@ -206,7 +216,7 @@ class LibraryViewModel(
     }
     fun open(entry: LibraryEntry) {
         focused(entry.drama.seriesId)
-        if (state.value.managing) { select(entry.drama.seriesId); return }
+        if (state.value.managing) { mutable.update { it.copy(focusRequest = "library-remove:${entry.drama.seriesId}") }; return }
         if (entry.drama.upcoming) navigator.open(Destination.Detail(entry.drama.seriesId, entry.drama.contentType), origin(entry))
         else navigator.play(PlayIntent(entry.drama.seriesId, entry.drama.contentType, kind = PlayIntentKind.RESUME, drama = entry.drama,
             origin = origin(entry)))
@@ -214,15 +224,37 @@ class LibraryViewModel(
     fun detail(entry: LibraryEntry) { focused(entry.drama.seriesId); navigator.open(Destination.Detail(entry.drama.seriesId, entry.drama.contentType), origin(entry)) }
     private fun origin(entry: LibraryEntry) = NavigationOrigin("library:${state.value.query.kind}", FocusKey("library:${state.value.query.kind}", entry.drama.seriesId))
     fun discover() = navigator.open(Destination.Search())
-    fun openStatistics() = navigator.open(Destination.Statistics)
-    fun openNotifications() = navigator.open(Destination.Notifications)
+    fun login() = navigator.open(Destination.Account)
+    fun openStatistics() {
+        val destination = "library:${state.value.query.kind}"
+        navigator.open(Destination.Statistics, NavigationOrigin(destination, FocusKey(destination, "statistics", actionKey = "library:statistics")))
+    }
+    fun openNotifications() {
+        val request = ++notificationFocusSequence
+        mutableInbox.update { it.copy(entryFocusRequest = request) }
+        navigator.open(Destination.Notifications)
+    }
+    fun consumeNotificationEntryFocus(request: Long, owner: RequestContext): Boolean {
+        while (true) {
+            val snapshot = mutableInbox.value
+            if (owner != context || snapshot.entryFocusRequest != request) return false
+            if (mutableInbox.compareAndSet(snapshot, snapshot.copy(entryFocusRequest = null))) return true
+        }
+    }
+    private fun cancelNotificationEntryFocus() { mutableInbox.update { it.copy(entryFocusRequest = null) } }
     fun openFollowTab(kind: LibraryKind) {
         require(kind == LibraryKind.FOLLOWING || kind == LibraryKind.RESERVATIONS)
+        cancelNotificationEntryFocus()
         navigator.open(Destination.Library(kind))
     }
     fun back() = navigator.back()
     fun reloadNotifications(force: Boolean = false) {
-        val captured = context
+        val account = accounts.state.value
+        val captured = account.context
+        if (!account.loggedIn) {
+            mutableInbox.update { if (captured == context) it.copy(inbox = null, loading = false, failure = null) else it }
+            return
+        }
         mutableInbox.update { it.copy(loading = true, failure = null) }
         viewModelScope.launch {
             try { val inbox = library.notifications(captured, force); if (captured == context) mutableInbox.update { it.copy(inbox = inbox, loading = false, failure = inbox.failure) } }
@@ -247,10 +279,12 @@ class LibraryViewModel(
         }
     }
     fun openNotification(item: NotificationItem) {
+        cancelNotificationEntryFocus()
         readNotifications(setOf(item.id))
         item.seriesId?.let { navigator.open(Destination.Detail(it, item.drama?.contentType ?: "1004"), notificationOrigin(item, false)) }
     }
     fun playNotification(item: NotificationItem) {
+        cancelNotificationEntryFocus()
         readNotifications(setOf(item.id))
         item.seriesId?.let { navigator.play(PlayIntent(it, item.drama?.contentType ?: "1004", drama = item.drama, origin = notificationOrigin(item, true))) }
     }

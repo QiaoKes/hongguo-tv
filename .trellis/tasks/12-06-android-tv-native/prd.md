@@ -30,6 +30,7 @@ Replace the current multi-platform Java/WebView/Go/JS implementation on `v2` wit
 | R11 | Remove old APKs, generated outputs, caches, temporary diagnostics, duplicate resources and obsolete documentation from the repository workspace; preserve current device conclusions and source/license/build evidence. Keep reference and raw research artifacts outside the repository. Improve ignore rules. |
 | R12 | Deliver installable APK, refactored source, directory/architecture guide, API replacement and code-removal ledgers, reproducible clean-checkout build instructions, and evidence-based verification results. Label pending verification accurately; placeholders and disabled features do not satisfy parity. |
 | R13 | User refinement (2026-12-07): show a five-point star for the player's favorite action/count, with outlined and filled states. Remove the connected-service label and visible technical or redundant explanatory copy. Retain actual content, action names, necessary results/errors and instructions needed to complete login or another action. Accessibility labels remain. This refinement supersedes literal baseline icon/copy parity. |
+| R14 | User review refinement (2026-12-07): remove the added visible load-more controls; preserve original automatic/remote-boundary pagination. Review every main tab, subtab and popup against the current TV baseline, restoring original layout and reachable actions without adding controls. Verify the resulting UI and remote behavior on the accelerated TV emulator; source review alone is not visual acceptance. |
 
 ## Acceptance criteria
 
@@ -56,3 +57,11 @@ Replace the current multi-platform Java/WebView/Go/JS implementation on `v2` wit
 - Existing JNI symbol names, patched MPV binaries and release-certificate identity constrain relocation and install-over compatibility.
 - No TV is connected at planning time; final device verification cannot be claimed until a suitable TV becomes available.
 - Existing Trellis layer specs are unfilled backend templates. Migration-specific boundary and acceptance contracts must be persisted and reviewed before parallel implementation.
+
+## R15 — Unified text alignment review (2026-12-07)
+
+User: “像是这种文字没有居中，你统一review处理”. Review all retained tabs, buttons, filters, keyboard, dialogs and empty states. Correct content centering within actual focus bounds without changing intentional left-aligned business content or adding controls/help text. Preserve wrap/fixed dimensions and complete glyphs, including decimal 万 counts. Validate real production controls at normal/larger font scales and on the accelerated API34 TV emulator.
+
+## R16 — Numeric dates and acceptance-fixture cleanup (2026-12-07)
+
+User: “时间应该显示 2026/1/6 这种”. Full dates use locale-independent `yyyy/M/d`, without zero-padding month/day. Date-time labels retain their existing time-zone semantics and append numeric 24-hour time; compact chart axes, split calendar cells, clock-only and relative-time labels retain their purposeful layout. Never hard-code the example date. Verify year boundaries, local time-zone boundaries and multiple device locales. The blank covers on the two explicitly named upgrade acceptance samples are fixture metadata without real images; preserve the external migration evidence and remove only these agent-created guest samples through normal library actions, leaving real records and account state intact.

@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -22,6 +24,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Border
@@ -46,7 +49,8 @@ fun TvButton(
         onClick = onClick,
         onLongClick = onLongClick,
         enabled = enabled,
-        modifier = modifier.tvFocus(focusKey, onFocused).semantics { this.selected = selected }.defaultMinSize(minHeight = tvDp(44)),
+        modifier = modifier.tvFocus(focusKey, onFocused).semantics { this.selected = selected }.defaultMinSize(minHeight = tvDp(44))
+            .width(IntrinsicSize.Max).height(IntrinsicSize.Min),
         shape = ButtonDefaults.shape(shape),
         scale = ButtonDefaults.scale(focusedScale = 1.018f),
         colors = ButtonDefaults.colors(
@@ -58,7 +62,11 @@ fun TvButton(
         border = ButtonDefaults.border(focusedBorder = Border(BorderStroke(2.dp, Color.White), shape = shape)),
         contentPadding = PaddingValues(horizontal = tvDp(16), vertical = tvDp(10)),
     ) {
-        Text(text, fontSize = tvSp(18), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        // TV Material's clickable Surface does not pass minimum sizes to its content.
+        // Intrinsic outer bounds preserve wrap sizing while this Box fills fixed bounds.
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text(text, fontSize = tvSp(18), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
     }
 }
 
@@ -76,7 +84,8 @@ fun TvChip(
     Button(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.tvFocus(focusKey, onFocused).semantics { this.selected = selected }.defaultMinSize(minHeight = tvDp(38)),
+        modifier = modifier.tvFocus(focusKey, onFocused).semantics { this.selected = selected }.defaultMinSize(minHeight = tvDp(38))
+            .width(IntrinsicSize.Max).height(IntrinsicSize.Min),
         shape = ButtonDefaults.shape(shape),
         scale = ButtonDefaults.scale(focusedScale = 1f),
         colors = ButtonDefaults.colors(
@@ -88,7 +97,9 @@ fun TvChip(
         border = ButtonDefaults.border(focusedBorder = Border(BorderStroke(2.dp, Color.White), shape = shape)),
         contentPadding = PaddingValues(horizontal = tvDp(18), vertical = tvDp(9)),
     ) {
-        Text(text, fontSize = tvSp(17), fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text(text, fontSize = tvSp(17), fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
+        }
     }
 }
 
@@ -125,8 +136,8 @@ fun TvEmpty(
     actionFocusKey: String? = null,
 ) {
     Column(modifier.fillMaxSize().padding(tvDp(32)), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(title, fontSize = tvSp(24), fontWeight = FontWeight.Bold)
-        if (!message.isNullOrBlank()) Text(message, Modifier.padding(top = tvDp(12)), color = HongguoColors.Muted, fontSize = tvSp(17))
+        Text(title, fontSize = tvSp(24), fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+        if (!message.isNullOrBlank()) Text(message, Modifier.padding(top = tvDp(12)), color = HongguoColors.Muted, fontSize = tvSp(17), textAlign = TextAlign.Center)
         if (actionText != null && onAction != null) {
             Spacer(Modifier.height(tvDp(20)))
             TvButton(actionText, onAction, focusKey = actionFocusKey)

@@ -34,14 +34,14 @@ class AppNavigation : ViewModel(), Navigator {
     fun start(page: StartupPage) {
         if (started) return
         started = true
-        val destination = when (page) {
-            StartupPage.RECOMMENDED -> Destination.Home()
-            StartupPage.RANKS -> Destination.Ranks()
-            StartupPage.NEW_SERIES -> Destination.NewSeries()
-            StartupPage.HISTORY -> Destination.Library(LibraryKind.HISTORY)
-            StartupPage.FAVORITES -> Destination.Library(LibraryKind.FAVORITES)
+        val (destination, railKey) = when (page) {
+            StartupPage.RECOMMENDED -> Destination.Home() to "home"
+            StartupPage.RANKS -> Destination.Ranks() to "ranks"
+            StartupPage.NEW_SERIES -> Destination.NewSeries() to "new"
+            StartupPage.HISTORY -> Destination.Library(LibraryKind.HISTORY) to "history"
+            StartupPage.FAVORITES -> Destination.Library(LibraryKind.FAVORITES) to "favorites"
         }
-        mutable.value = AppNavigationState(listOf(destination))
+        mutable.value = AppNavigationState(listOf(destination), restoreFocus = FocusKey("rail", railKey))
         stackOrigins = listOf(null)
         overlayOrigins.clear()
     }
@@ -80,7 +80,7 @@ class AppNavigation : ViewModel(), Navigator {
             // Modal-local controls disappear when playback opens. Restore their outer page origin.
             val returnOrigin = if (current.overlays.isEmpty()) intent.origin else overlayOrigins[current.overlayIds.first()]
             open(next, returnOrigin)
-            mutable.value = mutable.value.copy(playRequestId = requestId)
+            mutable.value = mutable.value.copy(restoreFocus = null, playRequestId = requestId)
         }
     }
 

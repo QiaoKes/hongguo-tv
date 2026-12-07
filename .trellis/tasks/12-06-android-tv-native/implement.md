@@ -1,6 +1,8 @@
 # Execution and integration plan
 
-Status: final integration and delivery verification. Parallel implementation and obsolete-source pruning are complete; exact test/device evidence is in docs/native-validation.md. Full physical C3, authenticated writes and all-scene screenshots remain explicitly unverified.
+Status: UI parity review and corrective implementation reopened after the first clean build. The frozen f9e6a97 candidate is not final: user review exposed added pagination controls and layout/behavior differences. All-tab review fixes require new integration, device evidence and a new source-bound clean build. Exact previous test/device evidence is in docs/native-validation.md; it does not validate the current uncommitted UI fixes. Physical C3 and authenticated writes remain explicitly unverified.
+
+Final wrap-up instruction (2026-12-07): user explicitly requested “快速验证，收尾，提交代码，不要反复测试”. Freeze the corrected implementation; build13 has 457 passing JVM tests and three release lint gates, then only the 16 affected Android cases were rerun and passed. Real release History shows numeric dates and four real covers after deleting the two agent-created upgrade fixtures. Do not expand the acceptance matrix into another repeated test campaign. Commit on v2, assemble from a fresh source checkout with verified pinned native inputs and rebuilt JNI, verify/install the APK and deliver the exact commit/source/hash bundle. Preserve all unverified account/hardware/full-combination boundaries in the report.
 
 ## Task map
 
@@ -18,6 +20,33 @@ The parent task owns cross-child requirements, contract freeze, app/navigation/b
 | `12-06-library-account-settings` | library/account/settings and tests/resources | contracts/designsystem/data/rules | all account/library/settings/update/migration UI scenarios |
 
 All dispatch prompts begin with the active task path, reference the final parent plan, specify exclusive files and interfaces, and state that workers are not alone and must not revert others. Use Trellis implement/check agents and native collaboration tools. Root can split a lane further only with disjoint subdirectories and a documented owner handoff; it does not allow simultaneous edits to shared models, root Gradle, app/navigation or locale catalog.
+
+### User all-tab review correction lanes (2026-12-07)
+
+| Owner | Exclusive files / contract |
+| --- | --- |
+| root | AppRoot activation/overlay/Back integration; shared Drama.playable nullable availability and catalog/library mapping; DiscoveryViewModel direct rank filter API; documentation, centralized Gradle/device acceptance and delivery |
+| discover_detail | SearchRoute, CatalogPaging, DetailRoute, prefixed resources/tests; DiscoveryRoute handed off at a frozen checkpoint |
+| ui_catalog_workspace | DiscoveryRoute and dedicated workspace tests; one vertical scroll owner for headings/filters/results, inline rank filters; consumes unchanged CatalogPaging and direct selectRankFilter contracts |
+| ui_home_sidebar_review | HomeScreen, AppSidebar, Theme nearest-edge provider and dedicated focus tests; frozen before integration |
+| ui_library_account_settings_review | Library/account/settings routes and dedicated tests; frozen before integration |
+| ui_player_comments_review | SharedPlayerStage, PlayerPanels, PlayerDiscussion and UI tests; VM handed off at a frozen checkpoint; shared discussion width and source-bound countdown callbacks |
+| player_end_countdown | PlayerViewModel and dedicated end recommendation tests, one specifically authorized existing EOF assertion; consumes nullable playable and current detail.related |
+| player_diagnostic_guidance | Safe structured error fields and their network/provider/media/data mapping; new diagnostic guidance helper/tests. Does not edit PlayerViewModel or panel UI. Unknown transport evidence stays null. |
+
+### Unified control content alignment (user correction, 2026-12-07)
+
+| Owner | Exclusive files / integration contract |
+| --- | --- |
+| center_shared_account | Components.kt, AccountAction.kt, AccountRoute.kt and ControlContentAlignmentTest; shared buttons, login methods and numeric keys |
+| center_discover_detail | SearchRoute.kt, DiscoveryRoute.kt, DetailRoute.kt and dedicated alignment tests; actions/filters/tabs/episodes, preserving intentional left-aligned data rows |
+| center_library_home | LibraryChrome.kt, LibraryRoutes.kt, LibraryStatistics.kt, HomeScreen.kt and LibraryControlAlignmentTest |
+| ui_player_comments_review | Player UI/panels/discussion/EOF/support controls and geometry tests; count sizing remains unchanged |
+| root | Coordinate the shared sizing contract, central build/instrumentation/device geometry evidence, acceptance and integration |
+
+The TV Material inner Surface does not propagate caller minimum constraints into its content. Keep caller width/weight/height constraints, establish intrinsic max width/min height on each affected button and center its fill-size content Box/Row. Preserve natural wrap dimensions and test actual production controls at 1.0/1.2 font scale, selected/focused/disabled states. Multiline centered status/filter text also needs TextAlign.Center. Do not center list descriptions, titles or metadata that were intentionally left aligned in the baseline. Static review cannot substitute for the geometry assertions or installed-APK screenshots.
+
+Read-only review reports and `research/ui-tab-acceptance-matrix.md` record source evidence and pending runtime checks. Root owns final result columns; an agent's static freeze is not a device pass. Preserve original data counts/filter summaries, necessary login/error actions and source identity while removing added controls and redundant copy.
 
 ## Gate 0: planning approval and foundations
 

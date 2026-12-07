@@ -133,6 +133,127 @@ class PlayerViewModelTest {
     }
     private fun detail(id:String) = SeriesDetail(Drama(id,"Title $id",episodeCount = 2),listOf(Episode(1,id+"1"),Episode(2,id+"2")))
 
+    @Test fun finalSecondsUseCachedSeasonsWithoutASeparateHintRequestAndKeepEofContinuation() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val engine = Engine()
+        val current = SeriesSeason(Drama("10","Current",episodeCount = 2,seasonIndex = 1),true)
+        val next = SeriesSeason(Drama("20","Next",episodeCount = 2,videoId = "201",seasonIndex = 2),true)
+        var catalogReads = 0
+        var relationshipReads = 0
+        var continuationReads = 0
+        val series = object: SeriesRepository {
+            override suspend fun detail(context:RequestContext,seriesId:String,contentType:String) =
+                detail(seriesId).copy(drama = if (seriesId == "10") current.drama else next.drama)
+            override suspend fun seasons(context:RequestContext,seriesId:String):List<SeriesSeason> {
+                catalogReads++
+                return listOf(current,next)
+            }
+            override suspend fun nextSeason(context:RequestContext,seriesId:String):SeriesSeason? {
+                relationshipReads++
+                return next
+            }
+            override suspend fun continuation(context:RequestContext,seriesId:String):SeasonContinuation {
+                continuationReads++
+                return SeasonContinuation(1,next,SeasonContinuationSource.PRIMARY_SELECTOR,true,false)
+            }
+        }
+        val vm = PlayerViewModel(engine,Media(),series,unused(),Library(guest),unused(),Settings(),Accounts(),Input(),Rules(),unused(),{ testScheduler.currentTime },{ 1_000_000+testScheduler.currentTime })
+        val store = ViewModelStore().apply { put("player",vm) }
+        try {
+            runCurrent(); vm.open(PlayIntent("10",episodeIndex = 2)); runCurrent(); engine.ready(); runCurrent()
+            vm.setFullscreen(true)
+            for (remaining in listOf(10_000L,3_000L,1_000L)) {
+                engine.state.value = engine.state.value.copy(positionMs = 60_000-remaining)
+                runCurrent(); advanceTimeBy(1_000); runCurrent()
+                assertEquals(1,catalogReads)
+                assertEquals("The noninteractive hint must not fetch relationship metadata",0,relationshipReads)
+                assertEquals(0,continuationReads)
+                if (remaining == 10_000L) assertNull(playerNextSeasonHint(vm.state.value,true,true))
+                else assertEquals(next,playerNextSeasonHint(vm.state.value,true,true)?.next)
+            }
+            val source = engine.state.value.source!!
+            engine.state.value = engine.state.value.copy(phase = PlaybackPhase.ENDED)
+            engine.events.tryEmit(PlaybackEvent.Ended(source)); runCurrent()
+            assertEquals(1,continuationReads)
+            assertEquals("20",vm.state.value.drama?.seriesId)
+            assertEquals(2,engine.plays)
+            vm.closeAndFlush(); runCurrent()
+        } finally { store.clear(); runCurrent(); Dispatchers.resetMain() }
+    }
+
+    private class Discussions: EngagementRepository {
+        val parent = DiscussionItem("parent","Comment","Author",createdAtMs = 0,replies = 50)
+        val cursor = PageCursor.Opaque("replies","/replies","next")
+        val pending = ArrayDeque<CompletableDeferred<DiscussionPage>>()
+        val requests = mutableListOf<Pair<DiscussionQuery,PageCursor?>>()
+        override suspend fun engagement(context:RequestContext,seriesId:String,videoId:String) = Engagement(seriesId,videoId)
+        override suspend fun discussions(context:RequestContext,query:DiscussionQuery,cursor:PageCursor?):DiscussionPage {
+            requests += query to cursor
+            if (query.kind != DiscussionKind.REPLY) return DiscussionPage(Page(listOf(parent)),1)
+            val gate = pending.removeFirst()
+            return withContext(NonCancellable) { gate.await() }
+        }
+        override suspend fun publish(context:RequestContext,publication:DiscussionPublication):DiscussionItem = error("Not called")
+        override suspend fun setDiscussionLike(context:RequestContext,itemId:String,liked:Boolean) = MutationReceipt(context,MutationAcknowledgement.SERVER_CONFIRMED)
+        override suspend fun deleteDiscussion(context:RequestContext,itemId:String) = MutationReceipt(context,MutationAcknowledgement.SERVER_CONFIRMED)
+    }
+    private fun discussionModel(engagement: EngagementRepository): PlayerViewModel {
+        val series = object: SeriesRepository {
+            override suspend fun detail(context:RequestContext,seriesId:String,contentType:String) = detail(seriesId)
+            override suspend fun seasons(context:RequestContext,seriesId:String) = emptyList<SeriesSeason>()
+            override suspend fun nextSeason(context:RequestContext,seriesId:String):SeriesSeason? = null
+            override suspend fun continuation(context:RequestContext,seriesId:String) = SeasonContinuation(1,null,SeasonContinuationSource.PRIMARY_SELECTOR,true,true)
+        }
+        return PlayerViewModel(Engine(),Media(),series,unused(),Library(guest),engagement,Settings(),Accounts(),Input(),Rules(),unused(),{ 0L },{ 1_000_000L })
+    }
+
+    @Test fun replyPagesSerializeAndRepeatedCursorTerminatesWithoutAButton() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val engagement = Discussions(); val vm = discussionModel(engagement)
+        val store = ViewModelStore().apply { put("player",vm) }
+        val first = CompletableDeferred<DiscussionPage>(); val second = CompletableDeferred<DiscussionPage>()
+        engagement.pending.addAll(listOf(first,second))
+        try {
+            runCurrent(); vm.open(PlayIntent("10")); runCurrent(); vm.showPanel(PlayerPanel.COMMENTS); runCurrent()
+            vm.toggleReplies(engagement.parent); vm.loadReplies(engagement.parent); runCurrent()
+            assertEquals(1,engagement.requests.count { it.first.kind == DiscussionKind.REPLY })
+            assertEquals(setOf("parent"),vm.state.value.replyLoading)
+            first.complete(DiscussionPage(Page(listOf(DiscussionItem("r1","First","A",createdAtMs = 0)),engagement.cursor),50)); runCurrent()
+            vm.loadReplies(engagement.parent,true); vm.loadReplies(engagement.parent,true); runCurrent()
+            assertEquals(2,engagement.requests.count { it.first.kind == DiscussionKind.REPLY })
+            second.complete(DiscussionPage(Page(listOf(DiscussionItem("r1","First","A",createdAtMs = 0),DiscussionItem("r2","Second","B",createdAtMs = 0)),engagement.cursor),50)); runCurrent()
+            assertEquals(listOf("r1","r2"),vm.state.value.replies["parent"]!!.map { it.id })
+            assertNull(vm.state.value.replyCursors["parent"])
+            assertTrue(vm.state.value.replyLoading.isEmpty())
+            vm.loadReplies(engagement.parent,true); runCurrent()
+            assertEquals(2,engagement.requests.count { it.first.kind == DiscussionKind.REPLY })
+            vm.closeAndFlush(); runCurrent()
+        } finally { first.complete(DiscussionPage(Page(emptyList()),0)); second.complete(DiscussionPage(Page(emptyList()),0)); store.clear(); runCurrent(); Dispatchers.resetMain() }
+    }
+
+    @Test fun collapsedReplyRequestCannotOverwriteReopenedRepliesAndFailureCanRetry() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val engagement = Discussions(); val vm = discussionModel(engagement)
+        val store = ViewModelStore().apply { put("player",vm) }
+        val stale = CompletableDeferred<DiscussionPage>(); val fresh = CompletableDeferred<DiscussionPage>(); val retry = CompletableDeferred<DiscussionPage>()
+        engagement.pending.addAll(listOf(stale,fresh,retry))
+        try {
+            runCurrent(); vm.open(PlayIntent("10")); runCurrent(); vm.showPanel(PlayerPanel.COMMENTS); runCurrent()
+            vm.toggleReplies(engagement.parent); runCurrent(); vm.toggleReplies(engagement.parent)
+            assertTrue(vm.state.value.expandedReplies.isEmpty()); assertTrue(vm.state.value.replyLoading.isEmpty())
+            vm.toggleReplies(engagement.parent); runCurrent()
+            stale.complete(DiscussionPage(Page(listOf(DiscussionItem("stale","Stale","A",createdAtMs = 0))),1)); runCurrent()
+            assertFalse(vm.state.value.replyLoaded.contains("parent")); assertEquals(setOf("parent"),vm.state.value.replyLoading)
+            fresh.completeExceptionally(AppException(AppFailure(FailureKind.NETWORK,"Retry",retryable = true))); runCurrent()
+            assertNotNull(vm.state.value.replyFailures["parent"]); assertTrue(vm.state.value.replyLoading.isEmpty())
+            vm.loadReplies(engagement.parent); runCurrent()
+            retry.complete(DiscussionPage(Page(listOf(DiscussionItem("fresh","Fresh","A",createdAtMs = 0))),1)); runCurrent()
+            assertEquals(listOf("fresh"),vm.state.value.replies["parent"]!!.map { it.id }); assertTrue(vm.state.value.replyFailures.isEmpty())
+            vm.closePanel(); assertTrue(vm.state.value.replyLoading.isEmpty())
+            vm.closeAndFlush(); runCurrent()
+        } finally { stale.complete(DiscussionPage(Page(emptyList()),0)); fresh.complete(DiscussionPage(Page(emptyList()),0)); retry.complete(DiscussionPage(Page(emptyList()),0)); store.clear(); runCurrent(); Dispatchers.resetMain() }
+    }
+
     @Test fun partialAndFullPrefetchSendExplicitMediaReadingModes() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         try {
@@ -323,7 +444,7 @@ class PlayerViewModelTest {
                         assertEquals(1,effects.size)
                         assertEquals(7L,(effects.single() as PlayerEffect.AdvanceRecommendation).selectionRevision)
                     } else {
-                        assertTrue(effects.isEmpty()); assertEquals(PlayerPanel.END_RECOMMENDATIONS,vm.state.value.panel)
+                        assertTrue(effects.isEmpty()); assertEquals(PlayerPanel.NONE,vm.state.value.panel)
                     }
                     vm.closeAndFlush(); runCurrent()
                 } finally { collector.cancel(); store.clear(); runCurrent() }

@@ -11,6 +11,19 @@ import rocks.aston.hongguotv.core.model.*
 
 class CatalogMappingTest {
     private fun json(text:String)=catalogJson.parseToJsonElement(text) as JsonObject
+    @Test fun availabilityPreservesExplicitFalseAndUnknownAcrossCatalogAndDisk() {
+        listOf("false" to false, "true" to true, "null" to null, "\"unknown\"" to null).forEach { (wire, expected) ->
+            val drama = normalizeDrama(json("""{"series_id":"1","title":"可播状态","playable":$wire}"""))!!
+            assertEquals(expected, drama.playable)
+            assertEquals(expected, rocks.aston.hongguotv.core.data.library.LibraryCodec.drama(
+                rocks.aston.hongguotv.core.data.library.LibraryCodec.encode(drama)).playable)
+        }
+        assertNull(normalizeDrama(json("""{"series_id":"1","title":"未声明"}"""))!!.playable)
+        val album = normalizeDrama(json("""{"content_type":"1003","album_info":{"album_id":"2","title":"合集","playable":false}}"""))!!
+        assertEquals(false, album.playable)
+        assertTrue(normalizeDrama(json("""{"series_id":"3","title":"待上新","upcoming":true}"""))!!.upcoming)
+        assertFalse(normalizeDrama(json("""{"series_id":"3","title":"未声明"}"""))!!.upcoming)
+    }
     @Test fun catalogIdsPreserve31And32AsciiDigitsWithoutNumericConversion() {
         listOf("1".repeat(31),"0".repeat(31)+"1").forEach { id->
             requireId(id)

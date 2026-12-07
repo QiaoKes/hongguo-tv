@@ -2,6 +2,9 @@ package rocks.aston.hongguotv
 
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -19,17 +22,21 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -43,6 +50,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
@@ -82,6 +90,7 @@ import rocks.aston.hongguotv.core.model.LibraryKind
 import rocks.aston.hongguotv.core.model.SidebarMode
 
 /** App chrome only: navigation and the owner-scoped playback snapshot remain app-owned. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun AppSidebar(
     destination: Destination,
@@ -121,7 +130,19 @@ fun AppSidebar(
     val keys = navItems.map { "rail:${it.key}" } +
         (if (resume != null) listOf("rail:watch") else emptyList()) + bottomItems.map { "rail:${it.key}" }
     val navDescription = tvText("accessibility.mainNav")
-    CompositionLocalProvider(LocalTvFocusRegistry provides registry) {
+    var navViewportHeight by remember { mutableStateOf(0) }
+    val focusMargin = with(LocalDensity.current) { tvDp(6).toPx() }
+    // Unlike catalog rows, the original rail reveals only an obscured edge, with room for its ring.
+    val railScrollSpec = remember(focusMargin) {
+        object : BringIntoViewSpec {
+            override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float = when {
+                offset < focusMargin -> offset - focusMargin
+                offset + size > containerSize - focusMargin -> offset + size - containerSize + focusMargin
+                else -> 0f
+            }
+        }
+    }
+    CompositionLocalProvider(LocalTvFocusRegistry provides registry, LocalBringIntoViewSpec provides railScrollSpec) {
         Column(
             Modifier.width(tvDp(if (compact) 104 else 200)).fillMaxHeight()
                 .background(HongguoColors.Sidebar)
@@ -139,13 +160,14 @@ fun AppSidebar(
             }
             Column(
                 Modifier.weight(1f).fillMaxWidth().padding(top = tvDp(20))
+                    .onSizeChanged { navViewportHeight = it.height }
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = tvDp(8), vertical = tvDp(if (short && resume != null) 4 else 10)),
                 verticalArrangement = Arrangement.spacedBy(tvDp(if (short && resume != null) 3 else 5)),
             ) {
                 navItems.forEach { item ->
                     RailButton(item, compact, selection == item.key, item.key == "following" && unreadUpdates,
-                        registry, keys, onPlayerFocus, onNavigate)
+                        registry, keys, onPlayerFocus, onNavigate, navViewportHeight)
                 }
             }
             if (resume != null) {
@@ -167,7 +189,7 @@ fun AppSidebar(
 
 private data class RailItem(val key: String, val textKey: String, @DrawableRes val icon: Int, val destination: Destination)
 
-private fun sidebarSelection(destination: Destination): String? = when (destination) {
+internal fun sidebarSelection(destination: Destination): String? = when (destination) {
     is Destination.Home -> "home"
     Destination.Discover, is Destination.Search, is Destination.Category -> "search"
     is Destination.Ranks, Destination.Radar -> "ranks"
@@ -178,7 +200,8 @@ private fun sidebarSelection(destination: Destination): String? = when (destinat
         LibraryKind.FOLLOWING, LibraryKind.RESERVATIONS -> "following"
     }
     Destination.Notifications -> "following"
-    Destination.Account, Destination.Statistics -> "account"
+    Destination.Account -> "account"
+    Destination.Statistics -> "history"
     Destination.Settings -> "settings"
     is Destination.Detail, is Destination.ActorDetail, is Destination.Player -> null
 }
@@ -188,7 +211,8 @@ private fun Modifier.railKeys(key: String, keys: List<String>, registry: TvFocus
         if (event.type != KeyEventType.KeyDown) false else when (event.key) {
             Key.DirectionUp, Key.DirectionDown -> {
                 val index = keys.indexOf(key)
-                val target = (index + if (event.key == Key.DirectionUp) -1 else 1).coerceIn(0, keys.lastIndex)
+                val target = if (index == 0 && event.key == Key.DirectionUp) keys.lastIndex
+                    else (index + if (event.key == Key.DirectionUp) -1 else 1).coerceIn(0, keys.lastIndex)
                 if (target != index) registry.request(keys[target])
                 true
             }
@@ -208,14 +232,25 @@ private fun RailButton(
     keys: List<String>,
     onContentFocus: () -> Unit,
     onNavigate: (Destination) -> Unit,
+    scrollViewportHeight: Int = 0,
 ) {
+    val reveal = remember { BringIntoViewRequester() }
+    var focused by remember { mutableStateOf(false) }
+    LaunchedEffect(focused, scrollViewportHeight) {
+        if (focused && scrollViewportHeight > 0) {
+            // Startup may focus before placement, or add Continue watching and shrink the rail.
+            // Reveal again with the measured viewport without issuing another focus request.
+            withFrameNanos { }
+            if (focused) reveal.bringIntoView()
+        }
+    }
     val label = tvText(item.textKey)
     val unreadLabel = if (item.key == "following") tvText("ui.followHasUnread") else tvText("settings.announcementsTitle")
     val shape = RoundedCornerShape(tvDp(13))
     Button(
         onClick = { onNavigate(item.destination) },
         modifier = Modifier.fillMaxWidth().height(tvDp(54)).railKeys("rail:${item.key}", keys, registry, onContentFocus)
-            .tvFocus("rail:${item.key}").semantics {
+            .bringIntoViewRequester(reveal).tvFocus("rail:${item.key}").onFocusChanged { focused = it.isFocused }.semantics {
                 this.selected = selected
                 if (compact) contentDescription = label
                 if (unread) stateDescription = unreadLabel

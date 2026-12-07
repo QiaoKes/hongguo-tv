@@ -3,6 +3,7 @@ package rocks.aston.hongguotv.core.network
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import rocks.aston.hongguotv.core.model.PassportDevice
+import rocks.aston.hongguotv.core.model.NetworkReason
 
 enum class NetworkFailure { INPUT, HTTP, TIMEOUT, TLS, CONNECTION, SCHEMA, SIGNATURE, BUSINESS, AUTH, RATE_LIMIT }
 
@@ -12,6 +13,8 @@ class NetworkException(
     val code: String,
     val status: Int? = null,
     val retryAfterSeconds: Int? = null,
+    val networkReason: NetworkReason? = null,
+    val responseBytes: Long? = null,
 ) : Exception(code)
 
 /** A request captures this snapshot; persistence and generation checks belong to data. */

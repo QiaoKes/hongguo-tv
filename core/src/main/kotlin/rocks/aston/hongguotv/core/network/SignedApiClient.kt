@@ -72,7 +72,7 @@ class SignedApiClient(
         val cap = if (path in largeListPaths) 16 * 1024 * 1024 else 4 * 1024 * 1024
         val response = execute(http, request.build(), cap)
         requireHttpSuccess(response)
-        val payload = parseObject(response.bytes)
+        val payload = parseObject(response.bytes, response.status)
         return WireResponse(payload, SessionUpdate(response.cookies, response.headers["X-Tt-Token"]?.takeIf(String::isNotEmpty)))
     }
 
@@ -132,7 +132,7 @@ class SignedApiClient(
         val client = web.newBuilder().callTimeout(timeoutMs, TimeUnit.MILLISECONDS).build()
         val response = execute(client, Request.Builder().url(parsed).header("Accept", "application/json").build(), maxBytes)
         requireHttpSuccess(response)
-        return parseObject(response.bytes)
+        return parseObject(response.bytes, response.status)
     }
 
     /** QR login owns a separate, explicit website cookie session and follows each hop itself. */
@@ -155,11 +155,12 @@ class SignedApiClient(
         return WebResponse(response.status, response.bytes.toString(Charsets.UTF_8), response.cookies, response.headers["Location"], retryAfter(response.headers))
     }
 
-    internal fun parseObject(bytes: ByteArray): JsonObject {
-        if (bytes.isEmpty()) throw NetworkException(NetworkFailure.SCHEMA, "EMPTY_RESPONSE")
-        return try { json.parseToJsonElement(bytes.toString(Charsets.UTF_8)) as? JsonObject ?: throw NetworkException(NetworkFailure.SCHEMA, "JSON_OBJECT_REQUIRED") }
+    internal fun parseObject(bytes: ByteArray, status: Int? = null): JsonObject {
+        fun invalid(code: String) = NetworkException(NetworkFailure.SCHEMA, code, status, responseBytes = bytes.size.toLong())
+        if (bytes.isEmpty()) throw invalid("EMPTY_RESPONSE")
+        return try { json.parseToJsonElement(bytes.toString(Charsets.UTF_8)) as? JsonObject ?: throw invalid("JSON_OBJECT_REQUIRED") }
         catch (e: NetworkException) { throw e }
-        catch (_: IllegalArgumentException) { throw NetworkException(NetworkFailure.SCHEMA, "JSON_INVALID") }
+        catch (_: IllegalArgumentException) { throw invalid("JSON_INVALID") }
     }
 
     private suspend fun execute(client: OkHttpClient, request: Request, maxBytes: Int): RawResponse = suspendCancellableCoroutine { continuation ->
@@ -191,7 +192,7 @@ class SignedApiClient(
     }
 
     private fun requireHttpSuccess(response: RawResponse) {
-        if (response.status != 200) throw NetworkException(if (response.status == 429) NetworkFailure.RATE_LIMIT else NetworkFailure.HTTP, "HTTP_${response.status}", response.status, retryAfter(response.headers))
+        if (response.status != 200) throw NetworkException(if (response.status == 429) NetworkFailure.RATE_LIMIT else NetworkFailure.HTTP, "HTTP_${response.status}", response.status, retryAfter(response.headers), responseBytes = response.bytes.size.toLong())
     }
 
     private fun retryAfter(headers: Headers): Int? {
@@ -206,9 +207,9 @@ class SignedApiClient(
     }
 
     private fun classify(error: IOException): NetworkException = when (error) {
-        is SSLException -> NetworkException(NetworkFailure.TLS, "TLS_FAILED")
-        is SocketTimeoutException, is InterruptedIOException -> NetworkException(NetworkFailure.TIMEOUT, "NETWORK_TIMEOUT")
-        else -> NetworkException(NetworkFailure.CONNECTION, "CONNECTION_FAILED")
+        is SSLException -> NetworkException(NetworkFailure.TLS, "TLS_FAILED", networkReason = transportFailureReason(error))
+        is SocketTimeoutException, is InterruptedIOException -> NetworkException(NetworkFailure.TIMEOUT, "NETWORK_TIMEOUT", networkReason = transportFailureReason(error))
+        else -> NetworkException(NetworkFailure.CONNECTION, "CONNECTION_FAILED", networkReason = transportFailureReason(error))
     }
 
     class RawResponse(val status: Int, val headers: Headers, val bytes: ByteArray, val cookies: Map<String, String?>) {

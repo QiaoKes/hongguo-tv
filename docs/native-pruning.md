@@ -1,6 +1,6 @@
 # 原生 Android TV 实际裁剪结果
 
-更新：2026-12-07。主会话已完成旧产品与旧业务实现裁剪，共删除 **1,079 个 tracked 文件**。`android/`、`desktop/`、`webos/`、`core/cmd/`、`core/internal/`、旧 Go manifests、`memory.md` 及旧 backend spec 已不存在。原生源码仍在统一验收阶段；最终源码提交、干净检出构建和生成物清理尚未完成，不能将本次源码裁剪标为“整个仓库已清理完毕”。
+更新：2026-12-07。主会话已完成旧产品与旧业务实现裁剪，共删除 **1,079 个 tracked 文件**。`android/`、`desktop/`、`webos/`、`core/cmd/`、`core/internal/`、旧 Go manifests、`memory.md` 及旧 backend spec 已不存在。源码裁剪与最终交付/磁盘生成物清理分别记录；最终状态以 [构建说明](native-build.md) 和 [统一验收](native-validation.md) 为准。
 
 ## 已执行的删除
 
@@ -31,11 +31,12 @@
 | --- | --- | --- |
 | 旧 Android 入口、业务页面、Go 数据层 | `app/`、`core/src/`、`feature/`；根 Kotlin DSL | Kotlin 原生替代已落地；UI、接口与数据迁移验收按[验收记录](native-validation.md)分别记录 |
 | MPV/JNI、C3 补丁、构建来源与公开证书 | `native/mpv/`、`licenses/release-signing-cert.sha256`；`core/.../playback/` 与保留的 `MPVLib.kt` JNI ABI | 保留 Surface 直出、AudioTrack 安全、单主解码器复用与 demux 预取；物理 C3 仍需独立验证 |
-| 动态播放规则、profile、签名/更新协议 | `core/src/main/kotlin/.../rules/`、`core/src/main/assets/rules/`、`core/rules/source/` | 新生成/发布链路无需 Go/webOS 文件；Node publisher、Kotlin 候选验收及来源/公钥/版本语义保留 |
+| 动态播放规则、profile、签名/更新协议 | `core/src/main/kotlin/.../rules/`、`core/src/main/assets/rules/`、`core/rules/source/` | 显式规则清单保留必要 JS，包括注册播放 profile 使用的 `network-diagnostic.js` 固定安全原因映射；新生成/发布链路无需旧 Go/webOS 文件，来源/公钥/版本语义保留 |
+| 详情关联与片尾业务 | `NativeSeriesRepository`、`SeriesDetail.related`、`feature/.../player/` | 官网初始/延迟 JSON数据解析为领域对象，目录补齐不丢关联数据；EOF使用当前详情related、确认与倒计时状态机，不保留旧HTML主界面或执行网站脚本 |
 | 旧 UI 三语言与繁体转换字典 | `core/src/main/assets/designsystem/`、`third_party/opencc/` | 四项字典可离线重建；固定原始字典、上游提交、LICENSE/NOTICE 保留 |
 | 品牌 SVG、原生图标与 banner | `assets/branding/`、`app/src/main/res/` | 原生资源生成校验后摘要未变化，构建无需绘图依赖 |
 | 表情与播放器图标来源 | `feature/src/main/assets/player/emoji/`、`icons-source.json` 及原生 drawable | 53 张原图与来源摘要保留；表情 artwork 权利未独立核验，仍列于许可审计开放项 |
-| 当前赞助图片 | `feature/src/main/assets/player/support/` | 保留 `source.json` 的作者来源、`fixed20-v1` 配置和两张原图，已核对来源摘要及 PNG CRC；不保留旧 selector |
+| 当前赞助图片 | `feature/src/main/assets/player/support/` | 保留 `source.json` 的作者来源、`fixed20-v1` 配置和微信/支付宝两张原图，已核对来源摘要及 PNG CRC；界面只显示当前方式的一张大图，不保留旧 selector |
 | 手机输入/搜索 companion 页面 | `core/.../data/input/CompanionPages.kt`、`LanInputServer`、`NativePhoneInputRepository` | 保留外部手机使用的必要 HTML/JS；App 主界面使用原生 Compose |
 | 缓存/Range/CENC 与协议测试向量 | `core/.../media/`、`core/src/test/resources/` | 保留独立字节、签名、身份/分页及生命周期向量；历史 oracle 以 baseline 提交号说明来源 |
 | 有效设备适配结论 | [当前播放说明](native-playback.md)、`native/mpv/README.md` | 已从八份历史播放文档整理；保留验证条件与物理设备边界 |
@@ -91,15 +92,15 @@ scripts/test_run_tv_emulator.py
 
 裁剪前只读预检未发现保留原生代码、Gradle、脚本或七项工作流读取旧产品树/旧脚本。当前文档本地链接已核验，保留的 provenance 与 baseline 测试引用均为历史来源。规则 profile 的当前 `source` 指向原生资产，旧路径在 `baselineSource` 中。
 
-本机显式 pinned 0.2.204 APK/JNI 路线已能构建签名 release。主会话第31轮签名 release 的同包同签覆盖安装已完成，安装状态 `install-over-complete=true`；Ed25519、正则与弹幕问题的相关设备回归已通过。各功能、完整 UI 对照、写接口及 C3 真机范围以统一验收记录分别判定。
+显式 pinned 0.2.204 APK/JNI 构建与第31轮同包同签覆盖安装属于已留证的阶段结果；Ed25519、正则与弹幕回归的实际执行记录保存在统一验收台账。本轮 UI、分页、EOF 和诊断变更须绑定自己的集成运行，不能沿用旧包通过数。真实账号写入、物理 C3 与完整 Linux libmpv 重编译也分别保留验证边界。
 
-**尚待完成：最终源码提交及仓库外干净检出构建。** 当前工作树构建/安装结果不能替代这个门禁。最终提交、版本、APK 与源码附件路径/摘要由主会话在冻结后的最终构建填写。完整 Linux libmpv 源码重编译仍未执行，不记为通过。
+最终源码提交、仓库外干净检出构建、版本、APK/源码附件路径及摘要由主会话统一记录于 [构建说明](native-build.md) 和 [验收记录](native-validation.md)，本页不复制滚动中的交付状态。工作树构建/安装结果不能替代最终源码与生成物绑定。
 
 最终 MPV 源码包必须在 JNI、pins、补丁、构建/替换工具与说明冻结后重新生成，并核对实际 APK 库、staged manifest、源码包内 prepared provenance 和应用内 notices。迁移期间较早的 ZIP 快照摘要不作为最终交付证明。
 
-## 生成物清理仍待执行
+## 生成物清理顺序
 
-`out/`、`tmp/`、根 `build/`、`.gradle/`、`app/build/`、`core/build/`、`feature/build/` 与 `native/mpv/staged/` 等生成物当前仍在使用或待最终核验，尚未清理。后续顺序为：
+`out/`、`tmp/`、根 `build/`、`.gradle/`、`app/build/`、`core/build/`、`feature/build/` 与 `native/mpv/staged/` 等生成物按下列顺序处理，实际删除结果由中央验收记录；忽略规则或本页的顺序说明不代表已经清理：
 
 1. 将最终 APK、对应源码附件、摘要及验收报告放仓库外，保留固定基线 APK。参考 APK、反编译源码、原始请求样本、一次性截图/日志继续放仓库外。
 2. 完成最终源码提交，在外部干净检出使用显式基线或真实 Linux source-build 输入构建；使用独立缓存/输出，验证最终签名、版本、三 ABI、补丁与源码包。

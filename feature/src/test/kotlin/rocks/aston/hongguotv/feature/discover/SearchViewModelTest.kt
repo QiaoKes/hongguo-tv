@@ -11,6 +11,113 @@ import java.lang.reflect.Proxy
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SearchViewModelTest {
+    @Test fun emptyAndFailedSuggestionsCloseTheActualPopupWithoutFailingResults() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val store = ViewModelStore()
+        try {
+            val catalog = object : Catalog({ CatalogPage(Page(emptyList())) }) {
+                override suspend fun suggestions(context: RequestContext, query: String) = when (query) {
+                    "shown" -> listOf(SearchSuggestion("shown", "Shown", SuggestionKind.KEYWORD))
+                    "empty" -> emptyList()
+                    else -> throw AppException(AppFailure(FailureKind.NETWORK, "offline"))
+                }
+            }
+            val vm = SearchViewModel(catalog, settings(), Accounts(), phone(), navigator())
+            store.put("search", vm)
+            vm.initialize(); runCurrent()
+            listOf("empty", "failed").forEach { query ->
+                vm.edit("shown")
+                assertFalse("A pending request alone is not a visible popup", vm.state.value.suggestionsVisible)
+                advanceTimeBy(221); runCurrent()
+                assertTrue(vm.state.value.suggestionsVisible)
+                vm.edit(query)
+                assertTrue("Keep actual existing suggestions until the replacement arrives", vm.state.value.suggestionsVisible)
+                advanceTimeBy(221); runCurrent()
+                assertTrue(vm.state.value.suggestions.isEmpty())
+                assertFalse(vm.state.value.suggestionsVisible)
+                assertFalse(vm.dismissSuggestions())
+                assertNull(vm.state.value.results.failure)
+                assertTrue(vm.state.value.results.hasLoaded)
+            }
+        } finally { store.clear(); Dispatchers.resetMain() }
+    }
+
+    @Test fun lateEmptySuggestionsCannotCloseANewerResponseForTheSameQuery() = checkLateSuggestion(false)
+
+    @Test fun lateFailedSuggestionsCannotCloseANewerResponseForTheSameQuery() = checkLateSuggestion(true)
+
+    private fun checkLateSuggestion(fails: Boolean) = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val store = ViewModelStore()
+        try {
+            var repeatedCalls = 0
+            val catalog = object : Catalog({ CatalogPage(Page(emptyList())) }) {
+                override suspend fun suggestions(context: RequestContext, query: String): List<SearchSuggestion> {
+                    if (query == "repeated" && ++repeatedCalls == 1) return withContext(NonCancellable) {
+                        delay(1_000)
+                        if (fails) throw AppException(AppFailure(FailureKind.NETWORK, "stale offline"))
+                        emptyList()
+                    }
+                    return listOf(SearchSuggestion("latest-$query", "Latest $query", SuggestionKind.KEYWORD))
+                }
+            }
+            val vm = SearchViewModel(catalog, settings(), Accounts(), phone(), navigator())
+            store.put("search", vm)
+            vm.initialize(); runCurrent()
+            vm.edit("repeated"); advanceTimeBy(221); runCurrent()
+            vm.edit("other"); advanceTimeBy(221); runCurrent()
+            vm.edit("repeated"); advanceTimeBy(221); runCurrent()
+            assertEquals(listOf("latest-repeated"), vm.state.value.suggestions.map { it.key })
+            advanceTimeBy(1_001); runCurrent()
+            assertEquals("repeated", vm.state.value.query)
+            assertEquals(listOf("latest-repeated"), vm.state.value.suggestions.map { it.key })
+            assertTrue(vm.state.value.suggestionsVisible)
+        } finally { store.clear(); Dispatchers.resetMain() }
+    }
+
+    @Test fun lateSuggestionsCannotClearTheSameQueryUnderANewerAccountRevision() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val store = ViewModelStore()
+        try {
+            val accounts = Accounts()
+            val catalog = object : Catalog({ CatalogPage(Page(emptyList())) }) {
+                override suspend fun suggestions(context: RequestContext, query: String): List<SearchSuggestion> =
+                    if (context.accountRevision == 1L) withContext(NonCancellable) { delay(1_000); emptyList() }
+                    else listOf(SearchSuggestion("new-owner", "New owner", SuggestionKind.KEYWORD))
+            }
+            val vm = SearchViewModel(catalog, settings(), accounts, phone(), navigator())
+            store.put("search", vm)
+            vm.initialize(); runCurrent()
+            vm.edit("same"); advanceTimeBy(221); runCurrent()
+            accounts.mutable.value = AccountState(RequestContext("owner-a", 2)); runCurrent()
+            vm.edit("same"); advanceTimeBy(221); runCurrent()
+            advanceTimeBy(1_001); runCurrent()
+            assertEquals(listOf("new-owner"), vm.state.value.suggestions.map { it.key })
+            assertTrue(vm.state.value.suggestionsVisible)
+        } finally { store.clear(); Dispatchers.resetMain() }
+    }
+
+    @Test fun dismissingPendingSuggestionsPreventsALatePopupFromReopening() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val store = ViewModelStore()
+        try {
+            val catalog = object : Catalog({ CatalogPage(Page(emptyList())) }) {
+                override suspend fun suggestions(context: RequestContext, query: String) = withContext(NonCancellable) {
+                    delay(1_000)
+                    listOf(SearchSuggestion("late", "Late", SuggestionKind.KEYWORD))
+                }
+            }
+            val vm = SearchViewModel(catalog, settings(), Accounts(), phone(), navigator())
+            store.put("search", vm)
+            vm.initialize(); runCurrent()
+            vm.edit("same"); advanceTimeBy(221); runCurrent()
+            assertFalse(vm.dismissSuggestions())
+            advanceTimeBy(1_001); runCurrent()
+            assertTrue(vm.state.value.suggestions.isEmpty())
+            assertFalse(vm.state.value.suggestionsVisible)
+        } finally { store.clear(); Dispatchers.resetMain() }
+    }
+
     @Test fun discoverySeriesPlaysItsExactTypeWhileQueryOnlyGuessStartsSearch() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val store = ViewModelStore()

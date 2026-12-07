@@ -39,6 +39,7 @@ import rocks.aston.hongguotv.core.model.MediaRepository
 import rocks.aston.hongguotv.core.model.MediaRequest
 import rocks.aston.hongguotv.core.model.PlaybackResolver
 import rocks.aston.hongguotv.core.model.PreparedMedia
+import rocks.aston.hongguotv.core.model.PreparationFailureEvidence
 import rocks.aston.hongguotv.core.model.ReadingMode
 import rocks.aston.hongguotv.core.model.ResolveRequest
 import rocks.aston.hongguotv.core.model.ResolvedRendition
@@ -63,7 +64,16 @@ class NativeMediaRepository(
     private var closed = false
     private val mutableCache = MutableStateFlow(MediaCacheState(0, 0, 0))
     override val cacheState: StateFlow<MediaCacheState> = mutableCache.asStateFlow()
-    private val server = LoopbackMediaServer(scope, ::acquireRead)
+    private val server = LoopbackMediaServer(scope, ::acquireRead, wallClockMs)
+
+    override fun diagnostics(mediaId: String): MediaDiagnostics? = synchronized(guard) {
+        if (closed) return@synchronized null
+        val entry = endpoints[mediaId]?.entry ?: return@synchronized null
+        val status = server.status(mediaId)
+        MediaDiagnostics(cachedBytes = entry.bytes.cachedBytes, sourceBytes = entry.bytes.byteLength,
+            readingMode = entry.mode, preparationMs = entry.preparationMs,
+            localHttpStatus = status?.status, localHttpStatusAtMs = status?.atMs)
+    }
 
     init {
         require(maxCacheBytes in 1..CencMp4.MAX_FILE)
@@ -99,7 +109,21 @@ class NativeMediaRepository(
                     else -> null
                 }
                 if (mode != ReadingMode.RANGE || normalized.purpose != MediaPurpose.PLAYBACK || stage != "range_init") throw error
-                val full = prepareMode(normalized, ReadingMode.SEQUENTIAL)
+                val full = try { prepareMode(normalized, ReadingMode.SEQUENTIAL) }
+                catch (cancel: CancellationException) { throw cancel }
+                catch (fullError: Exception) {
+                    fun publicFailure(error: Exception) = when (error) {
+                        is AppException -> error.failure
+                        is MediaFailure -> error.publicFailure().failure
+                        else -> null
+                    }
+                    val current = publicFailure(fullError)
+                    val previous = publicFailure(error)
+                    if (current != null && previous != null) throw AppException(current.copy(precedingRangeFailure =
+                        PreparationFailureEvidence(previous.kind, previous.code, previous.stage, previous.httpStatus,
+                            previous.networkReason, previous.responseBytes)))
+                    throw fullError
+                }
                 WrappedLease(full, full.media.copy(diagnostics = full.media.diagnostics.copy(rangeFallback = true)))
             }
         } catch (error: CancellationException) { throw error }
@@ -450,5 +474,5 @@ private fun MediaFailure.publicFailure(): AppException {
         }
     }
     return AppException(AppFailure(kind, "媒体准备失败", code, stage.wire, status,
-        retryable = sourceFallbackAllowed))
+        retryable = sourceFallbackAllowed, networkReason = networkReason, responseBytes = responseBytes))
 }

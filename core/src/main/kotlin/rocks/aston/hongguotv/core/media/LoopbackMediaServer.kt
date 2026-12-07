@@ -23,6 +23,7 @@ import kotlinx.coroutines.sync.Semaphore
 internal class LoopbackMediaServer(
     private val scope: CoroutineScope,
     private val acquire: suspend (String) -> MediaReadLease?,
+    private val nowMs: () -> Long = System::currentTimeMillis,
 ) : AutoCloseable {
     private val listener = ServerSocket().apply {
         reuseAddress = false
@@ -33,6 +34,7 @@ internal class LoopbackMediaServer(
     private val connections = Collections.synchronizedSet(mutableSetOf<Socket>())
     private val permits = Semaphore(16)
     private var acceptJob: Job? = null
+    private val statuses = linkedMapOf<String, LocalMediaHttpStatus>()
     init { acceptJob = scope.launch(Dispatchers.IO) {
         try {
             while (!closed.get()) {
@@ -54,6 +56,23 @@ internal class LoopbackMediaServer(
 
     val port: Int get() = listener.localPort
     fun uri(token: String): String = "http://127.0.0.1:$port/minireel-proxy/media/$token.mp4"
+
+    fun status(mediaId: String): LocalMediaHttpStatus? = synchronized(statuses) {
+        pruneStatuses(nowMs())
+        statuses[mediaId]
+    }
+
+    private fun recordStatus(mediaId: String, status: Int) = synchronized(statuses) {
+        val now = nowMs()
+        pruneStatuses(now)
+        statuses.remove(mediaId)
+        statuses[mediaId] = LocalMediaHttpStatus(status, now)
+        while (statuses.size > 24) statuses.remove(statuses.keys.first())
+    }
+
+    private fun pruneStatuses(now: Long) {
+        statuses.entries.removeAll { now - it.value.atMs !in 0 until 30 * 60 * 1000L }
+    }
 
     private suspend fun serve(socket: Socket) {
         socket.soTimeout = 5_000
@@ -88,12 +107,12 @@ internal class LoopbackMediaServer(
         }
         if (method != "GET" && method != "HEAD") { send(output, 405, mapOf("Allow" to "GET, HEAD, OPTIONS")); return }
         val lease = acquire(token)
-        if (lease == null) { send(output, 404); return }
+        if (lease == null) { send(output, 404, mediaId = token); return }
         lease.use {
             val source = it.bytes
             var range = try { ByteRange.parse(headers["range"], source.byteLength) }
             catch (_: UnsatisfiableRange) {
-                send(output, 416, mapOf("Content-Range" to "bytes */${source.byteLength}"))
+                send(output, 416, mapOf("Content-Range" to "bytes */${source.byteLength}"), mediaId = token)
                 return
             }
             if (range.partial && !headers["if-range"].isNullOrEmpty() && headers["if-range"] != source.validator)
@@ -107,12 +126,12 @@ internal class LoopbackMediaServer(
             )
             if (range.partial) responseHeaders["Content-Range"] = "bytes ${range.start}-${range.end}/${source.byteLength}"
             val status = if (range.partial) 206 else 200
-            if (method == "HEAD") { send(output, status, responseHeaders); return }
+            if (method == "HEAD") { send(output, status, responseHeaders, mediaId = token); return }
             val firstEnd = minOf(range.end, range.start + RangeSource.CHUNK_BYTES - 1)
             val first = try { source.read(range.start, firstEnd) }
             catch (error: CancellationException) { throw error }
-            catch (_: Exception) { send(output, 502); return }
-            send(output, status, responseHeaders, flush = false)
+            catch (_: Exception) { send(output, 502, mediaId = token); return }
+            send(output, status, responseHeaders, flush = false, mediaId = token)
             output.write(first)
             output.flush()
             var position = firstEnd + 1
@@ -134,6 +153,7 @@ internal class LoopbackMediaServer(
         listener.close()
         synchronized(connections) { connections.toList() }.forEach { runCatching { it.close() } }
         acceptJob?.cancel()
+        synchronized(statuses) { statuses.clear() }
     }
 
     private fun readLine(input: BufferedInputStream, limit: Int): String? {
@@ -157,6 +177,7 @@ internal class LoopbackMediaServer(
         status: Int,
         headers: Map<String, String> = emptyMap(),
         flush: Boolean = true,
+        mediaId: String? = null,
     ) {
         val reason = when (status) {
             200 -> "OK"; 204 -> "No Content"; 206 -> "Partial Content"; 400 -> "Bad Request"
@@ -170,11 +191,14 @@ internal class LoopbackMediaServer(
             append("\r\n")
         }
         output.write(response.toByteArray(Charsets.ISO_8859_1))
+        if (mediaId != null) recordStatus(mediaId, status)
         if (flush) output.flush()
     }
 
     companion object { private val PATH = Regex("/minireel-proxy/media/([a-f0-9]{24})\\.mp4") }
 }
+
+internal data class LocalMediaHttpStatus(val status: Int, val atMs: Long)
 
 internal class MediaReadLease(val bytes: MediaBytes, private val release: () -> Unit) : AutoCloseable {
     private val closed = AtomicBoolean(false)

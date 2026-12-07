@@ -47,6 +47,26 @@
 
 `PresentationReady` 要求文件加载、有效已绑定 Surface、正的窗口/视频尺寸、期望 VO/HWDEC、`vo-configured` 与restart。它不是光学首帧。`END_FILE` 的真实原因/有符号错误与固定原生失败枚举保留，不能用等待超时覆盖提前发生的媒体、EGL或音频错误。公开诊断只给固定字段/枚举及有界数值，不输出原始 native 日志、上游URL、签名、账号或密钥。
 
+## 片尾续播、确认与讨论
+
+EOF 先处理真实下一集，再在单条 continuation lane 中核对相邻季。未完整的集目录不作“全剧结束”；未上线优先于矛盾的可播标记，未确认的主选择器不能自动跨季。fallback/错误证据只能提供手动相关推荐，不弹追更/预约或启动自动播放。隐藏/后台 EOF 延后处理，旧任务即使不响应取消，也须完成清理后才能开启下一条 lane。
+
+[PlayerViewModel](../feature/src/main/kotlin/rocks/aston/hongguotv/feature/player/PlayerViewModel.kt) 捕获当前源、账号及播放代次，按预约→追更→相关推荐推进。预约要求已登录、下一季待上线、有预约 ID 且未预约；追更只在专门播放器、已登录、明确连载、尚未追更时提示。每个确认默认焦点为“稍后/暂不追更”；确认写入须获服务端确认才推进，失败保留重试和取消。取消使该次写入尝试失效，并按原顺序进入后续步骤。换源、换号或离开后迟到结果不能关闭下一层或写到新上下文。
+
+下一季预告仅在当前季最后一集实际播放、剩余时间大于0且不超过3秒、已呈现当前来源首帧并且全屏/前台/窗口获焦、没有遮挡面板时显示。它只读取已缓存季目录中的唯一严格相邻可播季，不发专用元数据请求，不占焦点或触发播放；媒体预取与EOF关系查询各自保留。
+
+相关推荐来自打开当前源时的 `SeriesDetail.related`，过滤当前剧、空身份/标题、待上线及明确不可播项，去重并最多20项。专门播放器用底部海报横排；推荐 feed 不打开该面板。首图成功/失败或2500ms兜底与220ms入场等待并行，再等两帧和首卡真实焦点后通知 VM；VM 用单调时钟启动该 offer 唯一一次30秒倒计时。按键/指针、首卡失焦或窗口失焦永久取消本次倒计时，回焦不重启；手动选择仍限定于该 offer。UI 不另起计时器或从通用推荐接口造片尾数据。
+
+评论抽屉宽度由共享 helper 统一计算，主视频与控制区按该宽度让位；评论发送仍为两行编辑区，扫码仅保留在原弹幕发送入口。评论单请求，回复按父 ID 单请求/游标；展开/收起与独立失败保留原路径。可见尾部和 DPAD 边界自动续页，不增“加载更多”；同游标立即停止，连续三页无新增有效 ID 也停止。收起、换源、关层或切号拒绝旧响应，失败暂停自动续页并保留显式重试。完整规则见 [分页契约](../.trellis/spec/android/paging-and-scroll.md) 与 [片尾契约](../.trellis/spec/android/player-completion-and-diagnostics.md)。
+
+## 当前片源诊断
+
+[PlayerDiagnosticGuidance](../feature/src/main/kotlin/rocks/aston/hongguotv/feature/player/PlayerDiagnosticGuidance.kt) 只解释当前请求的类型化事实，生成判断、最多两条建议和依据；不因此重试、解析新源或改变播放。`AppFailure.networkReason`、`httpStatus`、实际 `responseBytes` 和单层 `precedingRangeFailure` 由网络/规则/媒体边界提供。只有实际源请求阶段、HTTP200且已知响应字节为0，才判“上游空响应”；缺字节数、缺遥测、未采集掉帧不能当实测0。没有实际测量的单次请求耗时、重试次数或分阶段耗时保持未知。
+
+`MediaRepository.diagnostics(mediaId)` 读取该活动端点的缓存/读取模式和本地 HTTP 状态；未知或已释放 ID 返回 null。Loopback 只记录实际发出的响应，最多24来源、保留30分钟；MPV 按当前 `target.media.id` 合入源快照，不读取全局“最近失败”，不额外发网络或媒体准备。Range 初始化后完整准备仍失败时，保留一层安全 Range 原因作依据，最终失败仍为主判断。
+
+面板保留顶部支持、可聚焦滚动的判断/建议/依据和字段、底部刷新/关闭；诊断支持直接显示一张大二维码，微信/支付宝方式切换替换同一图片与标题，Back或关闭一次返回诊断支持按钮。面板与内部报告分别使用固定安全字段，MediaCodec 报告格式、fallback/override与copy布局分别解释，面板缺值显示不可用；刷新不把旧源失败或保留帧重判为新源失败。C3直接显示/硬解限定路径不提供软解建议。内部报告及分享回调仍保留，当前诊断面板没有可见导出入口。这些当前实现不代替实际 DPAD、失败向量、真实写入或物理音画验收。
+
 ## 媒体准备与 demux 预取
 
 [PlayerViewModel](../feature/src/main/kotlin/rocks/aston/hongguotv/feature/player/PlayerViewModel.kt) 和 [PrefetchLane](../feature/src/main/kotlin/rocks/aston/hongguotv/feature/player/PrefetchLane.kt) 协调推荐、下一集及其身份；[NativeMediaRepository](../core/src/main/kotlin/rocks/aston/hongguotv/core/media/NativeMediaRepository.kt) 只拥有媒体字节/缓存/租约；MPV控制器只拥有原生 demux候选。三者不能互相以“预取完成”代替实际画面就绪。
@@ -91,6 +111,6 @@
 | `docs/episode-prefetch.md` | 单后台通道/推荐优先、相邻集与账号身份、完整文件复用/取消、提示不等于超时 | `PrefetchLaneTest`、`PlayerViewModelTest`、`NativeMediaRepositoryTest`；当前接管契约见上表 |
 | `docs/portrait-background.md` | 装饰与主播放隔离、单任务PixelCopy、迟到回调和Bitmap所有权 | `MpvPortraitBackdropGeometryTest`、`SharedPlayerStage`；旧性能预算不视为当前实现 |
 
-主机原生测试入口 [run_tests.py](../native/mpv/tests/run_tests.py) 对真实C++布局解析器与从保留补丁提取的兼容性代码测试，使用真实libavcodec context；不以另写的mock兼容性模型代替。Kotlin生命周期/设备策略测试位于 [core播放测试](../core/src/test/java/rocks/aston/hongguotv/core/playback/)，预取和页面协调位于 [feature播放测试](../feature/src/test/kotlin/rocks/aston/hongguotv/feature/player/)。第30轮core/feature/app JVM为261/83/18项全部通过，core Android8项、feature Android16项通过；第32轮旧树裁剪后的feature Android17/17通过。主机测试、模拟器可播放和最终C3物理验收分别记录，不互相替代；Linux全量libmpv重编译未执行。
+主机原生测试入口 [run_tests.py](../native/mpv/tests/run_tests.py) 对真实C++布局解析器与从保留补丁提取的兼容性代码测试，使用真实libavcodec context；不以另写的mock兼容性模型代替。Kotlin生命周期/设备策略测试位于 [core播放测试](../core/src/test/java/rocks/aston/hongguotv/core/playback/)，预取、讨论、EOF和诊断协调位于 [feature播放测试](../feature/src/test/kotlin/rocks/aston/hongguotv/feature/player/)。各轮实际执行及失败/修正记录由 [中央验收](native-validation.md) 管理，新增测试清单不等于已经通过。主机测试、模拟器与物理C3证据不互相替代；完整 Linux libmpv 重编译仍须单列。
 
 本次Emulator `36.5.10` 的两条图形路径均未通过完整视觉验收：guest ANGLE/MoltenVK能播放但丢失Compose文字，旧KosmicKrisp使Skia崩溃/黑屏。主会话在 `37.3.10` + API34 + KosmicKrisp 已观察文字、清晰视频与时间 `00:12 / 02:48` 同时出现；真实EGL仪器探针1/1通过，固定/最小属性均为 `true/0x3000`。这些是本轮文字/视频/EGL三项环境门槛，原始XML和硬件加速证据由 [环境记录](android-tv-emulator-graphics.md) 定位，完整业务及最终产物绑定结果以 [验收记录](native-validation.md) 为准。模拟器输出不证明C3硬解直出、MEMC/超分或主解码器复用；本页不把历史设备探针改写为本次最终APK已通过。

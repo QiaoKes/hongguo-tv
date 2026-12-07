@@ -57,13 +57,15 @@ class HomeChannelFocusTest {
         val real = compose.onNode(hasText("真人剧") and isFocusable())
         real.assertIsFocused().assertIsNotSelected()
         recommended.assertIsSelected()
+        real.performKeyInput { pressKey(Key.DirectionUp) }
+        compose.runOnIdle { assertEquals(1, sidebarEntries) }
         real.performKeyInput { pressKey(Key.DirectionDown) }
         compose.onNode(hasText("feed") and isFocusable()).assertIsFocused()
         compose.runOnIdle { registry.restore("home-channel", "home-channel:RECOMMENDED") }
         real.assertIsFocused()
         compose.runOnIdle { registry.request("home-channel:FOLLOWING") }
         compose.onNode(hasText("关注") and isFocusable()).performKeyInput { pressKey(Key.DirectionLeft) }
-        compose.runOnIdle { assertEquals(1, sidebarEntries); registry.request("home-channel:refresh") }
+        compose.runOnIdle { assertEquals(2, sidebarEntries); registry.request("home-channel:refresh") }
         compose.onNode(hasText("换一批") and isFocusable()).performKeyInput { pressKey(Key.DirectionCenter) }
         compose.runOnIdle { assertEquals(1, refreshes) }
     }

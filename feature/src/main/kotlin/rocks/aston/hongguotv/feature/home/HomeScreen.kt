@@ -5,12 +5,17 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -45,10 +50,7 @@ import kotlinx.coroutines.delay
 import rocks.aston.hongguotv.core.designsystem.HongguoColors
 import rocks.aston.hongguotv.core.designsystem.LocalTvFocusRegistry
 import rocks.aston.hongguotv.core.designsystem.LocalTvLayout
-import rocks.aston.hongguotv.core.designsystem.TvEmpty
-import rocks.aston.hongguotv.core.designsystem.TvError
 import rocks.aston.hongguotv.core.designsystem.TvFocusZone
-import rocks.aston.hongguotv.core.designsystem.TvLoading
 import rocks.aston.hongguotv.core.designsystem.rememberTvFocusRegistry
 import rocks.aston.hongguotv.core.designsystem.tvDp
 import rocks.aston.hongguotv.core.designsystem.tvFocus
@@ -68,6 +70,7 @@ fun HomeRoute(
     modifier: Modifier = Modifier,
     showChrome: Boolean = true,
     stageIsExternal: Boolean = false,
+    showCounter: Boolean = true,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val registry = LocalTvFocusRegistry.current ?: rememberTvFocusRegistry()
@@ -82,20 +85,10 @@ fun HomeRoute(
         Box(modifier.fillMaxSize().background(if (stageIsExternal) Color.Transparent else HongguoColors.Background)) {
             playerStage(state)
             when {
-                state.loading -> TvLoading(text = tvText("ui.readingRecommendations"))
-                state.loginRequired -> TvEmpty(
-                    title = tvText("ui.followLoginShort"),
-                    actionText = tvText("account.login"),
-                    onAction = onLogin,
-                    actionFocusKey = "home-status:login",
-                )
-                state.failure != null -> TvError(tvText("ui.recommendationFailed"), viewModel::refresh, focusKey = "home-status:retry")
-                state.loaded && state.items.isEmpty() -> TvEmpty(
-                    title = tvText("ui.noRecommendations"),
-                    actionText = tvText("channel.refresh"),
-                    onAction = viewModel::refresh,
-                    actionFocusKey = "home-status:refresh",
-                )
+                state.loading -> HomeStatus(tvText("ui.readingRecommendations"))
+                state.loginRequired -> HomeStatus(tvText("ui.followLoginShort"), tvText("ui.loginInAccount"))
+                state.failure != null -> HomeStatus(tvText("ui.recommendationFailed"), state.failure?.message)
+                state.loaded && state.items.isEmpty() -> HomeStatus(tvText("ui.noRecommendations"))
             }
             if (showChrome) HomeChannelBar(
                 state = state,
@@ -103,17 +96,11 @@ fun HomeRoute(
                 onRefresh = viewModel::refresh,
                 onSidebarFocus = onSidebarFocus,
                 onFeedFocus = {
-                    when {
-                        state.loading -> Unit
-                        state.loginRequired -> registry.request("home-status:login")
-                        state.failure != null -> registry.request("home-status:retry")
-                        state.items.isEmpty() -> registry.request("home-status:refresh")
-                        else -> onFeedFocus()
-                    }
+                    if (!state.loading && !state.loginRequired && state.failure == null && state.items.isNotEmpty()) onFeedFocus()
                 },
                 modifier = Modifier.align(Alignment.TopCenter),
             )
-            if (showChrome && !state.loading && state.items.isNotEmpty()) {
+            if (showChrome && showCounter && !state.loading && state.items.isNotEmpty()) {
                 val counterDescription = tvText(
                     if (state.hasMore) "ui.feedPositionAtLeast" else "ui.feedPositionTotal",
                     "current" to (state.index + 1).coerceAtLeast(0), "count" to state.items.size,
@@ -135,6 +122,20 @@ fun HomeRoute(
                     fontSize = tvSp(17),
                 )
             }
+        }
+    }
+}
+
+/** The TV feed keeps loading/empty/login states in its original left-aligned hero area. */
+@Composable
+internal fun HomeStatus(title: String, message: String? = null) {
+    val titleSize = LocalTvLayout.current.sp((LocalTvLayout.current.viewportWidth * .03f).coerceIn(28f, 48f))
+    BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
+        Column(Modifier.offset(x = maxWidth * .08f, y = maxHeight * .33f)
+            .width((maxWidth * .84f).coerceAtMost(tvDp(500)))) {
+            Text(title, Modifier.padding(top = tvDp(12), bottom = tvDp(10)), color = HongguoColors.Text,
+                fontSize = titleSize, lineHeight = titleSize * 1.2f, fontWeight = FontWeight.Bold)
+            if (!message.isNullOrBlank()) Text(message, color = Color(0xFFC3C3CB), fontSize = tvSp(16), lineHeight = tvSp(16) * 1.7f)
         }
     }
 }
@@ -168,9 +169,11 @@ internal fun HomeChannelBar(
                 Modifier.background(Color(0xFF121217).copy(alpha = .66f), RoundedCornerShape(tvDp(24)))
                     .padding(tvDp(4)).horizontalScroll(rememberScrollState())
                     .onPreviewKeyEvent { event ->
-                        if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionDown) {
-                            onFeedFocus(); true
-                        } else false
+                        if (event.type != KeyEventType.KeyDown) false else when (event.key) {
+                            Key.DirectionDown -> { onFeedFocus(); true }
+                            Key.DirectionUp -> { onSidebarFocus(); true }
+                            else -> false
+                        }
                     },
                 horizontalArrangement = Arrangement.spacedBy(tvDp(4)),
             ) {
@@ -209,8 +212,8 @@ private fun HomeChannelButton(
     val selectedBackground = if (selected) Color.White.copy(alpha = .18f) else Color.Transparent
     Button(
         onClick = onClick,
-        modifier = modifier.widthIn(min = tvDp(if (refresh) 1 else 76)).height(tvDp(38))
-            .tvFocus(focusKey).semantics { this.selected = selected },
+        modifier = modifier.widthIn(min = tvDp(if (refresh) 1 else 76)).heightIn(min = tvDp(38))
+            .tvFocus(focusKey).semantics { this.selected = selected }.width(IntrinsicSize.Max).height(IntrinsicSize.Min),
         shape = ButtonDefaults.shape(shape),
         scale = ButtonDefaults.scale(focusedScale = 1f),
         colors = ButtonDefaults.colors(
@@ -222,6 +225,8 @@ private fun HomeChannelButton(
         border = ButtonDefaults.border(focusedBorder = Border(BorderStroke(tvDp(3), Color.White), shape = shape)),
         contentPadding = PaddingValues(horizontal = tvDp(if (refresh) 12 else 18), vertical = tvDp(9)),
     ) {
-        Text(text, fontSize = tvSp(16), lineHeight = tvSp(20), fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal, maxLines = 1)
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text(text, fontSize = tvSp(16), lineHeight = tvSp(20), fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal, maxLines = 1)
+        }
     }
 }

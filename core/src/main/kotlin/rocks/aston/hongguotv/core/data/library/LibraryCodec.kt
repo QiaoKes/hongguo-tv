@@ -81,6 +81,7 @@ internal object LibraryCodec {
         followCount = row.optionalLong("follow_count"), updateFrequency = row.text("show_update_frequency").ifEmpty { null },
         followUpdatedAtMs = row.optionalLong("follow_update_time"), latestWatchedEpisode = row.optionalLong("latest_watched_episode")?.toInt(),
         hasWatchedLatest = row.flag("has_watched_latest_episode"), seriesStatus = row.text("series_status").ifEmpty { null },
+        playable = (row["playable"] as? JsonPrimitive)?.booleanOrNull,
     )
 
     fun clean(value: Drama): Drama = value.copy(videoId = null, videoIds = emptyList(), episodes = emptyList(), coverFallback = coverFallback(value.cover) ?: value.coverFallback,
@@ -103,6 +104,7 @@ internal object LibraryCodec {
             v.updateFrequency?.let { put("show_update_frequency", it) }; v.followUpdatedAtMs?.let { put("follow_update_time", it) }
             v.latestWatchedEpisode?.let { put("latest_watched_episode", it) }; put("has_watched_latest_episode", v.hasWatchedLatest)
             v.seriesStatus?.let { put("series_status", it) }
+            v.playable?.let { put("playable", it) }
         }
     }
 }

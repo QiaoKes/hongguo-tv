@@ -12,6 +12,19 @@ enum class FailureKind {
     DECODER, OUTPUT, STORAGE, MIGRATION,
 }
 
+/** Transport facts only; no URL, upstream message or request/account identity. */
+enum class NetworkReason { DNS, TLS, TIMEOUT, REFUSED, RESET, UNREACHABLE, CONNECTION, INTERRUPTED }
+
+/** One preceding Range attempt, without messages or recursively nested failures. */
+data class PreparationFailureEvidence(
+    val kind: FailureKind,
+    val code: String? = null,
+    val stage: String? = null,
+    val httpStatus: Int? = null,
+    val networkReason: NetworkReason? = null,
+    val responseBytes: Long? = null,
+)
+
 /** Safe, structured failure. Producers must not put credentials or signed URLs in message. */
 data class AppFailure(
     val kind: FailureKind,
@@ -21,6 +34,10 @@ data class AppFailure(
     val httpStatus: Int? = null,
     val retryable: Boolean = false,
     val retryAfterMs: Long? = null,
+    val networkReason: NetworkReason? = null,
+    /** Actual received body size, when known. Null is not an empty response. */
+    val responseBytes: Long? = null,
+    val precedingRangeFailure: PreparationFailureEvidence? = null,
 )
 
 class AppException(val failure: AppFailure) : Exception(failure.message)

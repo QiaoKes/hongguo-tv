@@ -25,6 +25,45 @@ import rocks.aston.hongguotv.core.model.*
 class NativeMediaRepositoryTest {
     private val request = MediaRequest(RequestContext("", 0), "123456789", "987654321")
 
+    @Test fun `diagnostic read follows actual current media endpoint instead of global errors`() = runBlocking {
+        MediaTestServer().use { server ->
+            server.serve(CencMp4Test.fixture("hevc-stco-iv8", true))
+            val resolver = TestResolver { _, _ -> listOf(MediaTestServer.rendition(server.url, key = null)) }
+            withRepository(resolver) { repository ->
+                val lease = repository.prefetch(request)
+                assertNull(repository.diagnostics(lease.media.id)?.localHttpStatus)
+                get(lease.media.uri)
+                val current = repository.diagnostics(lease.media.id)!!
+                assertEquals(200, current.localHttpStatus)
+                assertNotNull(current.localHttpStatusAtMs)
+                assertEquals(lease.media.diagnostics.preparationMs, current.preparationMs)
+                assertNull(repository.diagnostics("not-the-current-media"))
+                lease.close()
+            }
+        }
+    }
+
+    @Test fun `Range then full failure retains preceding facts without replacing current cause`() = runBlocking {
+        MediaTestServer().use { server ->
+            val bytes = CencMp4Test.fixture("hevc-stco-iv8")
+            server.handler = { response -> MediaTestServer.respond(response, bytes, "W/\"weak\"") }
+            val resolver = TestResolver { _, number ->
+                if (number > 1) throw AppException(AppFailure(FailureKind.HTTP, "safe", "VIDEO_MODEL_HTTP", "video_model", 503, responseBytes = 7))
+                listOf(MediaTestServer.rendition(server.url))
+            }
+            withRepository(resolver) { repository ->
+                try { repository.prepare(request); fail("failed fallback accepted") }
+                catch (error: AppException) {
+                    assertEquals("VIDEO_MODEL_HTTP", error.failure.code)
+                    assertEquals(503, error.failure.httpStatus)
+                    assertEquals(7L, error.failure.responseBytes)
+                    assertEquals("range_init", error.failure.precedingRangeFailure?.stage)
+                    assertEquals("RANGE_INIT_INVALID", error.failure.precedingRangeFailure?.code)
+                }
+            }
+        }
+    }
+
     @Test fun `canceling one waiter preserves shared preparation and the other lease`() = runBlocking {
         MediaTestServer().use { server ->
             server.serve(CencMp4Test.fixture("hevc-stco-iv8", true))

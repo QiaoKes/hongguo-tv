@@ -1,6 +1,6 @@
 # Android TV 原生架构
 
-本页描述 `v2` 原生迁移的当前实现。最低系统为 Android 14 / API 34，`compileSdk=36`、`targetSdk=35`；正式包名仍为 `rocks.aston.hongguotv.mpv`，调试包追加 `.debug`。构建、签名及 APK 校验见 [构建说明](native-build.md)，协议迁移见 [接口清单](native-api-migration.md)，保留的设备结论与补丁依据见 [播放说明](native-playback.md)。实现存在不代表已完成 UI 等量、整包升级或物理设备验收；文末列出证据边界。
+本页描述 `v2` 原生迁移的当前实现，维护的产品仅为 Android TV。[Manifest](../app/src/main/AndroidManifest.xml) 要求 `android.software.leanback`，不要求触屏。最低系统为 Android 14 / API 34，`compileSdk=36`、`targetSdk=35`；正式包名仍为 `rocks.aston.hongguotv.mpv`，调试包追加 `.debug`。构建、签名及 APK 校验见 [构建说明](native-build.md)，协议迁移见 [接口清单](native-api-migration.md)，保留的设备结论与补丁依据见 [播放说明](native-playback.md)。实现存在不代表已完成 UI 等量、整包升级或物理设备验收；文末列出证据边界。
 
 源码对照基线为 `v2@dbe3517`；旧生产APK为 `0.2.204`，其实际 `/status` 返回的Go构建版本是 `0.2.204-4838f86a358f9c75002a6003d229b14f8c28d8a7`。源码检出提交与该APK内嵌构建标识分别记录，不将 `dbe3517` 当作旧APK的构建提交。
 
@@ -21,10 +21,10 @@
 | `feature/.../home/` | 推荐频道、自动推荐方向过滤、推荐选中状态；视频本体使用共享播放器 |
 | `feature/.../discover/` | 搜索、建议/历史/热榜、分类、榜单/雷达、新剧/日历及页面状态 |
 | `feature/.../detail/` | 剧集详情、选集/选季、演员与作品；详情面板返回恢复 |
-| `feature/.../player/` | 共享视频舞台、遥控器控制、首帧展示门槛、互动、弹幕、预取与观看记录协调 |
+| `feature/.../player/` | 共享视频舞台、遥控器控制、首帧展示门槛、互动/讨论、片尾流程、安全诊断、预取与观看记录协调 |
 | `feature/.../library/` | 历史、收藏/点赞、追更/预约、提醒和统计；分页、管理、返回焦点 |
 | `feature/.../account/` | 手机号/区号/验证码、官方 App 验证码、上行短信 MFA、扫码登录、访客导入 |
-| `feature/.../settings/` | 设置、公告、播放规则、诊断、许可证、应用更新；`platform/` 封装 Android 安装与导出 |
+| `feature/.../settings/` | 设置、公告、播放规则、许可证、应用更新；`platform/` 封装 Android 安装与导出 |
 | `native/mpv/` | JNI、设备布局解析、固定源码/二进制摘要、AudioTrack 与主解码器复用补丁、原生测试 |
 | `scripts/`、`gradle/` | 资源生成、规则生成、原生准备、构建、验证、源码/重链接包；Gradle Wrapper 和版本目录 |
 | `licenses/` | 实际运行依赖审计、来源与许可证；应用可读全文位于所属模块 assets |
@@ -49,8 +49,10 @@ flowchart TD
 | --- | --- | --- |
 | `RequestContext(ownerId, accountRevision)` | 账号仓库 | 所有读写在调用前捕获并在提交前核对；退出/切账号后旧结果不提交给新账号 |
 | 查询键和 `PageCursor` | 各仓库及页面 ViewModel | 包含账号代次、搜索/筛选身份；换筛选不能复用原游标；游标格式由端点决定 |
+| 评论/回复分页 | PlayerViewModel | 评论单请求，回复按父 ID 独立请求/游标；收起取消该父请求，关闭/换源/切号使讨论代次失效 |
 | `PlaybackIdentity` | PlayerViewModel | 同一账号下的换剧/重新选择也递增播放会话代次 |
 | `PlaybackSourceIdentity` | MPV 控制器 | 换源单独递增；旧 MPV 事件、首帧、截图与进度不能覆盖新源 |
+| EOF 确认和推荐 offer | PlayerViewModel | 捕获源、账号和播放代次；确认结果、就绪回调与一次性倒计时不能控制替换后的来源 |
 | Surface epoch | 共享舞台与 MPV 控制器 | Surface 替换或销毁拒绝迟到 attach/detach；停止栅栏完成后才释放旧引用 |
 | 媒体租约 | media；player 持有 | 取消一个消费者只释放自己的引用，最后一位等待者取消才停止未完成准备 |
 | LAN 搜索/编辑租约 | PhoneInputRepository 与当前页面 | 稳定搜索书签独立于前台租约；后台、覆盖、账号/表单替换撤销输入提交能力 |
@@ -58,6 +60,12 @@ flowchart TD
 [Foundation](../core/src/main/kotlin/rocks/aston/hongguotv/core/model/Foundation.kt) 定义 `AppFailure`、`LoadState` 和 `MutationReceipt`。网络、鉴权、挑战、限流、签名/数据、存储/迁移、规则、媒体和原生输出失败保持类型与阶段；协程取消继续抛出。重试由产生失败的层决定，不能把界面消失后的取消显示成新页面错误。
 
 历史进度和收藏在本地原子提交后即可返回 `LOCAL_COMMITTED` 或 `SYNC_PENDING`，云端操作留在持久队列；每视频点赞、追更/预约与评论发布按其端点保留服务端确认语义。发布结果不明确时不自动重发。历史删除完成后发送带账号身份的删除事件，清除对应“继续观看”入口；收藏删除不等于历史删除。
+
+页面通过可见尾部和遥控器边界自动续页，不新增“加载更多”业务按钮；失败保留已有内容并暂停自动请求，提供显式重试。目录页连续三页没有新增有效身份即停止，评论/回复还会在游标不前进时立即停止；回复无进展计数按父 ID 隔离。等待追加时保留原焦点，只有锚点仍有效才移到新增内容。具体边界见 [分页契约](../.trellis/spec/android/paging-and-scroll.md)。
+
+按钮与选项在实际内容区域内居中，保留原有固定、最小或自然尺寸；图标/文字、标签/计数作为整体，多行居中文案逐行居中。共享控件先保留调用方尺寸和 padding，再用 intrinsic 外部尺寸及内部填满对齐，避免把自然宽按钮拉满整行。原本左对齐的子导航、标题和正文继续左对齐；几何约束与实际验收入口见 [导航与焦点契约](../.trellis/spec/android/navigation-and-focus.md)。
+
+官网详情的实际元数据、演员、评价和 `SeriesDetail.related` 与校验过的播放目录合并后继续传给页面与播放器；片尾相关推荐使用该源打开时的 `related`，不以首页推荐接口替代。官网延迟数据只解析已知 `mergeLoaderData` 属性里的 JSON，不执行网站脚本。状态、未上线/可播放和追更等字段必须保留，不能以删冗余文案为由丢掉业务数据。
 
 ## 播放、预取与 Surface
 
@@ -86,7 +94,7 @@ sequenceDiagram
 
 预取分为媒体准备和 MPV demux 候选，两者都不代表已分配第二个解码器。`PrefetchLane` 只有一个后台通道，下一推荐优先于下一集；暂停、后台、换账号、清晰度/方向/来源变化会撤销旧票据。当前 arm64 补丁保留健康的主 MediaCodec 实例，遵守编码参数和 Surface 兼容性；armv7/x86_64 不声明同一补丁能力。
 
-所有 MPV 变更和事件归约在 Android 主线程执行；JNI 保留 `rocks.aston.hongguotv.MPVLib` 及其 17 个 native 方法 ABI。诊断只公开固定字段和枚举，不公开 URL、密钥、Cookie 或原生原始日志。`PresentationReady` 是配置后的输出就绪门槛，不是光学首帧测量。
+所有 MPV 变更和事件归约在 Android 主线程执行；JNI 保留 `rocks.aston.hongguotv.MPVLib` 及其 17 个 native 方法 ABI。诊断只公开固定字段/枚举及有界实际值，不公开 URL、密钥、Cookie 或原生原始日志。`AppFailure` 的类型化网络原因、实际响应字节数与单层先前 Range 失败来自生产边界；缺值不补零、不按任意错误文本分类。`MediaRepository.diagnostics(mediaId)` 只读该媒体端点的状态，控制器按当前源接入快照。片尾与诊断的跨层规则见 [专门契约](../.trellis/spec/android/player-completion-and-diagnostics.md)。`PresentationReady` 是配置后的输出就绪门槛，不是光学首帧测量。
 
 ### 保留的设备结论
 
@@ -123,18 +131,18 @@ API34 TV模拟器已实际完成正式同包同签 `154 → 155` 覆盖安装，
 
 ## 仍然存在的 JS 与本地 HTTP
 
-动态播放修复必须可随签名规则更新，因此保留 Rhino 的受限 JS 环境与锁定的 Buffer 兼容实现；Kotlin 是默认业务/播放源实现，JS 只承担必要动态修复。宿主仅提供 hash、cipher、random、gzip、gunzip、HTTP 六类能力，阻断 Java 类访问，限制输入/输出、HTTP范围与次数，使用真实解释器指令中断。Rhino 共用 JVM 堆，不能声称有单独的硬内存配额。
+动态播放修复必须可随签名规则更新，因此保留 Rhino 的受限 JS 环境与锁定的 Buffer 兼容实现；Kotlin 是默认业务/播放源实现，JS 只承担必要动态修复。规则源中的 `network-diagnostic.js` 随规则构建，用于保留固定安全网络原因，不是恢复旧 UI 或 Node 业务服务。宿主仅提供 hash、cipher、random、gzip、gunzip、HTTP 六类能力，阻断 Java 类访问，限制输入/输出、HTTP范围与次数，使用真实解释器指令中断。Rhino 共用 JVM 堆，不能声称有单独的硬内存配额。
 
 本地服务仅有两个具体消费者：libmpv 使用回环媒体 Range 端点，手机浏览器使用 LAN 输入/可收藏搜索页面。它们均由 Kotlin 实现，不是旧 Go 业务 HTTP API 的长期代理；外部手机页面的 JS 不用于电视应用界面。
 
 ## 证据边界与维护入口
 
-截至 2026-12-07，第30轮中央core JVM261项、feature JVM83项、app JVM18项全部通过；core Android8项、feature Android16项通过，新增Android验签/旧搜索schema与弹幕像素裁剪/离页清理回归。第32轮删除旧代码后feature Android17/17通过，新增完整10条热榜在真实Route中滚动的测试。已记录app/feature/core lint均0 fatal、0 error，warning分别41/21/8；这些是各轮实际结果，最终干净源码与APK绑定仍以 [验收记录](native-validation.md) 为准。
+各轮 JVM、Android、lint、安装升级和图形环境的实际命令、结果与日志统一见 [验收记录](native-validation.md)。本轮 UI、评论分页、EOF 和诊断契约的测试清单不代表已经执行；新增修复必须绑定实际运行结果，不沿用较早包的通过数。
 
 第33轮手动开启的真实只读smoke为1项通过、17.148秒，15次domain读取全部必需检查通过：推荐、分类、搜索/建议/发现、榜单、雷达、新剧/日历、三类续页、两份详情和演员作品。演员作品真实返回83项并严格核对演员身份、姓名与非空作品；本轮默认榜单没有演员selector，相关选择器路径记为不适用，详情cast仍为0样本。候选输入不替代真实网络响应验证；15次调用也不是底层HTTP请求总数。安全报告位于 `/Users/saki/Downloads/hongguo-tv-reference/native-live-final-thirty-third.json`，方法与边界见 [接口清单](native-api-migration.md#真实只读验证)。
 
-原生调试APK已安装，真实推荐、详情、互动计数及媒体下载已发生。本轮仓库外截图 `/Users/saki/Downloads/hongguo-tv-reference/native-20-star-counts.png` 显示原生播放画面和完整的 `7.0万` / `231.0万` 计数、五角星收藏图标，底部已移除上下箭头操作说明；它验证这些显示修复，不代表所有页面的UI等量验收通过。
+计数、五角星收藏、原 TV 各页结构、自动续页、焦点/Back 与弹层使用 [统一 UI 矩阵](../.trellis/tasks/12-06-android-tv-native/research/ui-tab-acceptance-matrix.md) 分项记录。单张播放截图、媒体下载或受控 UI 回归不代表所有 tab、真实账号写入和物理设备等价通过。
 
-旧 Emulator `36.5.10` 的环境路径均未通过完整视觉验收：guest ANGLE/MoltenVK可播但丢失Compose文字，旧KosmicKrisp会使Skia崩溃/黑屏；此前新旧APK均遇到的 `EGL_BAD_ATTRIBUTE` 属于该轮环境证据。主会话在 `37.3.10` + API34 + KosmicKrisp 已观察文字、视频与时间同时出现，真实EGL仪器探针1项通过，固定/最小属性均为 `true/0x3000`；环境门槛见 [图形环境记录](android-tv-emulator-graphics.md)。旧跨平台实现等1079个tracked文件已实际删除，保留来源与替代清单见 [裁剪记录](native-pruning.md)。最终提交/干净检出构建、正式APK与对应源码包摘要、所有页面UI对照、真实账号写入和物理C3验收仍未完成；Linux全量libmpv重编译也未执行。有测试源码、历史探针或媒体下载不能代替这些门禁。
+旧 Emulator `36.5.10` 的文字丢失/Skia失败与新 `37.3.10` + API34 + KosmicKrisp 的文字、视频、时间和 EGL 观察分别保存在 [图形环境记录](android-tv-emulator-graphics.md)。旧跨平台实现等1079个tracked文件的删除与保留来源见 [裁剪记录](native-pruning.md)。最终提交、干净检出、正式APK/对应源码包摘要和清理状态以 [构建说明](native-build.md) 与中央验收为准；真实账号写入、全部 UI、物理 C3 及完整 Linux libmpv 重编译须保留各自证据边界。
 
 新改动首先遵循 [Android 契约](../.trellis/spec/android/index.md)。可执行入口包括模块 JVM/Android 测试、`native/mpv/tests/run_tests.py`、构建脚本与 APK 校验器；最终交付应以与最终 APK/源码摘要绑定的验收记录为准。

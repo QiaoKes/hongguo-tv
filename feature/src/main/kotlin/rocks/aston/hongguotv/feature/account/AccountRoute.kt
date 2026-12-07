@@ -9,6 +9,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -22,6 +23,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.text.font.FontWeight
@@ -104,8 +107,8 @@ fun AccountRoute(viewModel: AccountViewModel, modifier: Modifier = Modifier) {
                         }
                         if (sms.qr.isNotBlank()) {
                             val qrShape = RoundedCornerShape(tvDp(10))
-                            Button({ viewModel.enlargeQr(sms.qr) }, Modifier.width(tvDp(194)).tvFocus("account:sms-qr"), shape = ButtonDefaults.shape(qrShape), scale = ButtonDefaults.scale(focusedScale = 1f), colors = ButtonDefaults.colors(containerColor = Color.White, focusedContainerColor = Color.White), contentPadding = PaddingValues(tvDp(10))) {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Button({ viewModel.enlargeQr(sms.qr) }, Modifier.width(tvDp(194)).tvFocus("account:sms-qr").height(IntrinsicSize.Min), shape = ButtonDefaults.shape(qrShape), scale = ButtonDefaults.scale(focusedScale = 1f), colors = ButtonDefaults.colors(containerColor = Color.White, focusedContainerColor = Color.White), contentPadding = PaddingValues(tvDp(10))) {
+                                Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                                     AsyncImage(sms.qr, tvText("account.smsQrAlt"), Modifier.size(tvDp(170)))
                                     Text(tvText("account.scanSms"), Modifier.padding(top = tvDp(7)), color = Color(0xFF4A4A58), fontSize = tvSp(12))
                                 }
@@ -119,9 +122,9 @@ fun AccountRoute(viewModel: AccountViewModel, modifier: Modifier = Modifier) {
                         TvButton(tvText("account.cancelVerification"), viewModel::cancelLogin)
                     }
                 } else {
-                    if (account.qrLoginAvailable) Row(horizontalArrangement = Arrangement.spacedBy(tvDp(8))) {
-                        TvChip(tvText("account.qrLogin"), state.method == LoginMethod.QR_CODE, { viewModel.chooseMethod(LoginMethod.QR_CODE) }, enabled = !state.busy, focusKey = "account:qr")
-                        TvChip(tvText("account.phoneLogin"), state.method != LoginMethod.QR_CODE, { viewModel.chooseMethod(LoginMethod.PHONE_CODE) }, enabled = !state.busy, focusKey = "account:phone")
+                    if (account.qrLoginAvailable) FlowRow(Modifier.padding(bottom = tvDp(8)), horizontalArrangement = Arrangement.spacedBy(tvDp(13)), verticalArrangement = Arrangement.spacedBy(tvDp(8))) {
+                        AccountLoginMethod(tvText("account.qrLogin"), state.method == LoginMethod.QR_CODE, { viewModel.chooseMethod(LoginMethod.QR_CODE) }, enabled = !state.busy, focusKey = "account:qr")
+                        AccountLoginMethod(tvText("account.phoneLogin"), state.method != LoginMethod.QR_CODE, { viewModel.chooseMethod(LoginMethod.PHONE_CODE) }, enabled = !state.busy, focusKey = "account:phone")
                     }
                     if (state.method == LoginMethod.QR_CODE) {
                         Text(tvText("account.qrLogin"), fontSize = tvSp(23), fontWeight = FontWeight.Bold)
@@ -130,11 +133,11 @@ fun AccountRoute(viewModel: AccountViewModel, modifier: Modifier = Modifier) {
                             if (qr.image.isNotBlank()) AsyncImage(qr.image, tvText("account.qrAlt"), Modifier.size(tvDp(280)).background(Color.White, RoundedCornerShape(tvDp(8))).align(Alignment.CenterHorizontally))
                             Text(tvText(when (qr.phase) {
                                 QrLoginPhase.WAITING -> "account.qrPending"; QrLoginPhase.SCANNED -> "account.qrScanned"; QrLoginPhase.CONFIRMED -> "account.qrProcessing"; QrLoginPhase.EXPIRED -> "account.qrExpired"; QrLoginPhase.CANCELED -> "account.qrCancelled"; QrLoginPhase.FAILED -> "account.qrFailed"
-                            }))
-                            if (qr.expiresAtMs > now) Text(tvText("account.qrExpiry", "value" to ((qr.expiresAtMs - now) / 1000)), color = HongguoColors.Muted)
+                            }), Modifier.fillMaxWidth(), fontSize = tvSp(18), textAlign = TextAlign.Center)
+                            if (qr.expiresAtMs > now) Text(tvText("account.qrExpiry", "value" to ((qr.expiresAtMs - now) / 1000)), Modifier.fillMaxWidth(), color = HongguoColors.Muted, textAlign = TextAlign.Center)
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(tvDp(12))) {
-                            TvButton(tvText("account.qrRefresh"), viewModel::refreshQr, enabled = !state.busy)
+                            TvButton(tvText("account.qrRefresh"), viewModel::refreshQr, enabled = !state.busy, selected = true)
                             TvButton(tvText("common.cancel"), viewModel::cancelLogin)
                         }
                     } else {
@@ -149,7 +152,6 @@ fun AccountRoute(viewModel: AccountViewModel, modifier: Modifier = Modifier) {
                             Text(tvText("ui.codeLabel"), color = Color(0xFFBBBCC8), fontSize = tvSp(16))
                             AccountInput(state.code.ifEmpty { tvText("ui.inputCode") }, { viewModel.edit(if (state.method == LoginMethod.APP_CODE) PhoneInputPurpose.APP_CODE else PhoneInputPurpose.VERIFICATION_CODE) }, Modifier.fillMaxWidth(), enabled = !state.busy, focusKey = "account:code-input", empty = state.code.isEmpty())
                         }
-                        Text(accountLabel("确认键输入，返回键关闭键盘", "確認鍵輸入，返回鍵關閉鍵盤", "決定で入力、戻るでキーボードを閉じます"), color = HongguoColors.Muted, fontSize = tvSp(14))
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(tvDp(13)), verticalArrangement = Arrangement.spacedBy(tvDp(10))) {
                             val seconds = ((account.retryAtMs ?: 0L) - now).coerceAtLeast(0) / 1000
                             TvButton(tvText("account.getCode") + if (seconds > 0) " ($seconds)" else "", viewModel::sendCode, enabled = !state.busy && seconds <= 0, focusKey = "account:send")
@@ -176,53 +178,94 @@ fun AccountRoute(viewModel: AccountViewModel, modifier: Modifier = Modifier) {
                 Text(tvText("account.cloudSync"), fontSize = tvSp(24))
                 Text(if (account.loggedIn) syncLabel(library.sync) else accountLabel("未登录", "未登入", "ログインしていません"), color = if (library.sync.failure != null) HongguoColors.Accent else Color.White, fontSize = tvSp(20))
                 if (account.loggedIn && library.sync.pendingCount > 0) Text(tvText("ui.pendingRecords", "value" to library.sync.pendingCount), color = Color(0xFFA9A9B5))
-                TvButton(tvText("account.syncNow"), viewModel::sync, enabled = account.loggedIn && !state.busy, focusKey = "account:sync")
-                TvButton(tvText("account.mergeHistory") + " (${account.guestHistory.available})", viewModel::importHistory, enabled = account.loggedIn && !state.busy && account.guestHistory.available > 0, focusKey = "account:import")
+                TvButton(tvText("account.syncNow"), viewModel::sync, enabled = account.loggedIn && !state.busy, selected = true, focusKey = "account:sync")
+                TvButton(tvText("account.mergeHistory"), viewModel::importHistory, enabled = account.loggedIn && !state.busy && account.guestHistory.available > 0, focusKey = "account:import")
+                if (account.loggedIn && account.guestHistory.available > 0) Text(tvText("ui.mergeAvailable", "value" to account.guestHistory.available), color = Color(0xFFA9A9B5), fontSize = tvSp(14))
                 state.imported?.let { Text(tvText("ui.merged", "value" to it.imported), color = HongguoColors.Accent); if (it.remaining > 0) Text(tvText("ui.mergeRemaining", "value" to it.remaining), color = Color(0xFFA9A9B5)) }
             }
         }
     }
-    if (state.choosingCountry) AccountModal(tvText("ui.phoneLabel"), { viewModel.chooseCountry(false) }, width = 620) {
-        LazyColumn(Modifier.heightIn(max = tvDp(390)), verticalArrangement = Arrangement.spacedBy(tvDp(8))) {
-            items(phoneCountries, key = { it.code }) { country -> TvButton(tvText(country.labelKey) + " " + country.code, { viewModel.country(country) }, Modifier.fillMaxWidth(), selected = country == state.country, focusKey = "country:${country.code}") }
-        }
-    }
-    if (state.editor != null) NumericInputDialog(state, input, viewModel) {
+    if (state.choosingCountry) AccountCountryDialog(state.country, viewModel::country) { viewModel.chooseCountry(false) }
+    if (state.editor != null) NumericInputDialog(state, input, viewModel, done = {
+        val codePhase = account.phase == LoginPhase.CODE_SENT || account.appCodeAvailable || state.method == LoginMethod.APP_CODE || account.smsDeliveryState == SmsDeliveryState.UNCERTAIN
+        returnFocus = if (state.editor == PhoneInputPurpose.PHONE_NUMBER) if (codePhase) "account:code-input" else "account:send" else "account:login"
+        viewModel.closeEditor()
+    }) {
         returnFocus = if (state.editor == PhoneInputPurpose.PHONE_NUMBER) "account:phone-input" else "account:code-input"
         viewModel.closeEditor()
     }
     state.enlargedQr?.let { qr -> AccountModal(tvText("account.smsQrAlt"), { viewModel.enlargeQr(null) }) { AsyncImage(qr, tvText("account.smsQrAlt"), Modifier.size(tvDp(380))) } }
-    if (state.confirmLogout) AccountModal(tvText("account.logout"), viewModel::dismissLogout) {
-        Row(horizontalArrangement = Arrangement.spacedBy(tvDp(16))) { TvButton(tvText("common.cancel"), viewModel::dismissLogout); TvButton(tvText("common.confirm"), viewModel::logout) }
+    if (state.confirmLogout) AccountModal(tvText("ui.logoutTitle"), viewModel::dismissLogout, width = 540, showClose = false) {
+        Text(tvText("ui.logoutCopy"), color = HongguoColors.Muted, fontSize = tvSp(16))
+        Row(horizontalArrangement = Arrangement.spacedBy(tvDp(16))) { TvButton(tvText("common.cancel"), viewModel::dismissLogout); TvButton(tvText("ui.logout"), viewModel::logout, selected = true) }
     }
 }
 
 @Composable
-private fun NumericInputDialog(state: AccountUiState, input: PhoneInputState, viewModel: AccountViewModel, close: () -> Unit) {
+private fun AccountCountryDialog(selected: PhoneCountry, choose: (PhoneCountry) -> Unit, close: () -> Unit) {
+    val list = rememberLazyListState()
+    val focus = LocalTvFocusRegistry.current
+    val height = (LocalConfiguration.current.screenHeightDp * .82f).dp
+    LaunchedEffect(Unit) {
+        list.scrollToItem(phoneCountries.indexOf(selected).coerceAtLeast(0))
+        focus?.request("country:${selected.code}")
+    }
+    Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        val shape = RoundedCornerShape(tvDp(12))
+        Column(Modifier.width(tvDp(620)).heightIn(min = tvDp(280), max = tvDp(680)).height(height).background(Color(0xFF1C1D27), shape).border(tvDp(1), Color(0xFF474653), shape).padding(horizontal = tvDp(24), vertical = tvDp(20))) {
+            Row(Modifier.fillMaxWidth().heightIn(min = tvDp(44)).padding(bottom = tvDp(8)), verticalAlignment = Alignment.CenterVertically) {
+                Text(tvText("modal.country"), Modifier.weight(1f), fontSize = tvSp(22), fontWeight = FontWeight.Bold)
+                val closeShape = RoundedCornerShape(tvDp(6))
+                Button(close, Modifier.size(tvDp(42)).tvFocus("country:close"), shape = ButtonDefaults.shape(closeShape), scale = ButtonDefaults.scale(focusedScale = 1f), colors = ButtonDefaults.colors(containerColor = Color.Transparent, contentColor = Color(0xFFC2C3CE), focusedContainerColor = Color(0xFF393A47)), border = ButtonDefaults.border(focusedBorder = Border(BorderStroke(tvDp(2), Color.White), shape = closeShape)), contentPadding = PaddingValues(0.dp)) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("×", fontSize = tvSp(30)) }
+                }
+            }
+            LazyColumn(Modifier.weight(1f), state = list) {
+                items(phoneCountries, key = { it.code }) { country ->
+                    val isSelected = country == selected
+                    val itemShape = RoundedCornerShape(tvDp(5))
+                    Button({ choose(country) }, Modifier.fillMaxWidth().heightIn(min = tvDp(48)).tvFocus("country:${country.code}").semantics { this.selected = isSelected }.height(IntrinsicSize.Min), shape = ButtonDefaults.shape(itemShape), scale = ButtonDefaults.scale(focusedScale = 1f), colors = ButtonDefaults.colors(containerColor = if (isSelected) Color(0xFFE64254).copy(alpha = .16f) else Color.Transparent, contentColor = Color(0xFFECECF1), focusedContainerColor = Color(0xFF343541)), border = ButtonDefaults.border(focusedBorder = Border(BorderStroke(tvDp(2), Color.White), shape = itemShape)), contentPadding = PaddingValues(horizontal = tvDp(12), vertical = tvDp(8))) {
+                        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text(tvText(country.labelKey), fontSize = tvSp(16))
+                            Text(country.code, color = if (isSelected) Color(0xFFFFC3CB) else Color(0xFFAEB0BD), fontSize = tvSp(16))
+                        }
+                    }
+                    Box(Modifier.fillMaxWidth().height(tvDp(1)).background(Color.White.copy(alpha = .08f)))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NumericInputDialog(state: AccountUiState, input: PhoneInputState, viewModel: AccountViewModel, done: () -> Unit, close: () -> Unit) {
     val isPhone = state.editor == PhoneInputPurpose.PHONE_NUMBER
     val value = if (isPhone) state.phone else state.code
-    AccountModal(tvText(if (isPhone) "ui.keypadPhone" else "ui.keypadCode"), close, width = 780) {
+    var invalid by remember(value) { mutableStateOf(false) }
+    AccountModal(tvText(if (isPhone) "ui.keypadPhone" else "ui.keypadCode"), close, width = 780, showClose = false) {
         Row(Modifier.onPreviewKeyEvent { event ->
             val native = event.nativeKeyEvent
             if (native.action == AndroidKeyEvent.ACTION_UP && native.keyCode in AndroidKeyEvent.KEYCODE_0..AndroidKeyEvent.KEYCODE_9) {
                 viewModel.editValue(value + (native.keyCode - AndroidKeyEvent.KEYCODE_0)); true
             } else if (native.action == AndroidKeyEvent.ACTION_UP && native.keyCode == AndroidKeyEvent.KEYCODE_DEL) { viewModel.editValue(value.dropLast(1)); true } else false
-        }, horizontalArrangement = Arrangement.spacedBy(tvDp(24))) {
+        }, horizontalArrangement = Arrangement.spacedBy(tvDp(30))) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(tvDp(10))) {
                 Text(value.ifEmpty { "—" }, Modifier.fillMaxWidth().background(Color(0xFF101016), RoundedCornerShape(tvDp(8))).padding(tvDp(12)), fontSize = tvSp(if (value.isEmpty()) 22 else 30), color = if (value.isEmpty()) Color(0xFF9293A3) else Color.White, textAlign = TextAlign.Center, letterSpacing = tvSp(2))
-                listOf(listOf("1", "2", "3"), listOf("4", "5", "6"), listOf("7", "8", "9"), listOf("", "0", "⌫")).forEach { row ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(tvDp(8))) { row.forEach { digit -> NumericKey(digit, { viewModel.editValue(if (digit == "⌫") value.dropLast(1) else value + digit) }, Modifier.weight(1f)) } }
+                listOf(listOf("1", "2", "3"), listOf("4", "5", "6"), listOf("7", "8", "9"), listOf("delete", "0", "done")).forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(tvDp(10))) { row.forEach { digit -> NumericKey(digit, {
+                        when (digit) {
+                            "delete" -> viewModel.editValue(value.dropLast(1))
+                            "done" -> if (if (isPhone) validAccountPhone(value, state.country) else value.length in 4..8) done() else invalid = true
+                            else -> viewModel.editValue(value + digit)
+                        }
+                    }, Modifier.weight(1f)) } }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(tvDp(12))) {
-                    TvButton(tvText("common.clear"), { viewModel.editValue("") })
-                    TvButton(tvText("ui.keypadDone"), close, enabled = if (isPhone) validAccountPhone(value, state.country) else value.length in 4..8)
-                }
-                Text(tvText("ui.keypadHelp"), color = HongguoColors.Muted, fontSize = tvSp(14))
+                if (invalid) Text(if (isPhone) tvText("content.phoneInvalid", "country" to tvText(state.country.labelKey)) else tvText("content.codeInvalid"), color = HongguoColors.Accent, fontSize = tvSp(14))
             }
             Column(Modifier.width(tvDp(270)), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(tvText("ui.phoneInputByMobile"), Modifier.padding(bottom = tvDp(14)), fontSize = tvSp(20))
                 input.editor?.takeIf { it.id == state.editorSessionId }?.let { editor ->
-                    Text(tvText("search.scanInput"), Modifier.padding(bottom = tvDp(14)), fontSize = tvSp(20))
-                    AsyncImage(editor.qr, tvText("search.scanInput"), Modifier.size(tvDp(240)).background(Color.White, RoundedCornerShape(tvDp(8))))
+                    AsyncImage(editor.qr, tvText("ui.phoneQrAlt"), Modifier.size(tvDp(240)).background(Color.White, RoundedCornerShape(tvDp(8))))
                     if (editor.phase == PhoneInputPhase.EXPIRED || editor.phase == PhoneInputPhase.FAILED) TvButton(tvText("common.retry"), { state.editor?.let(viewModel::edit) })
                 }
                 input.failure?.let { Text(it.message, color = HongguoColors.Accent, fontSize = tvSp(14)) }
@@ -232,10 +275,10 @@ private fun NumericInputDialog(state: AccountUiState, input: PhoneInputState, vi
 }
 
 @Composable
-private fun AccountModal(title: String, close: () -> Unit, width: Int = 650, content: @Composable ColumnScope.() -> Unit) {
+private fun AccountModal(title: String, close: () -> Unit, width: Int = 650, showClose: Boolean = true, content: @Composable ColumnScope.() -> Unit) {
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Column(Modifier.width(tvDp(width)).heightIn(max = tvDp(650)).background(Color(0xFF1C1D27), RoundedCornerShape(tvDp(16))).border(tvDp(1), Color(0xFF474653), RoundedCornerShape(tvDp(16))).verticalScroll(rememberScrollState()).padding(tvDp(24)), verticalArrangement = Arrangement.spacedBy(tvDp(16))) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) { Text(title, fontSize = tvSp(24)); TvButton(tvText("common.close"), close) }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) { Text(title, fontSize = tvSp(24)); if (showClose) TvButton(tvText("common.close"), close) }
             content()
         }
     }
@@ -258,10 +301,27 @@ private fun AccountCard(modifier: Modifier, content: @Composable ColumnScope.() 
 @Composable
 private fun AccountInput(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean, focusKey: String, empty: Boolean = false, country: Boolean = false) {
     val shape = RoundedCornerShape(tvDp(10))
-    Button(onClick, modifier.heightIn(min = tvDp(52)).tvFocus(focusKey), enabled = enabled, shape = ButtonDefaults.shape(shape), scale = ButtonDefaults.scale(focusedScale = 1f),
+    Button(onClick, modifier.heightIn(min = tvDp(52)).tvFocus(focusKey).width(IntrinsicSize.Max).height(IntrinsicSize.Min), enabled = enabled, shape = ButtonDefaults.shape(shape), scale = ButtonDefaults.scale(focusedScale = 1f),
         colors = ButtonDefaults.colors(containerColor = Color(0xFF101016), contentColor = if (empty) Color(0xFFA9A9B5) else Color.White, focusedContainerColor = Color(0xFF242432), focusedContentColor = Color.White),
         border = ButtonDefaults.border(border = Border(BorderStroke(tvDp(2), Color(0xFF41414C)), shape = shape), focusedBorder = Border(BorderStroke(tvDp(3), Color.White), shape = shape)), contentPadding = PaddingValues(horizontal = tvDp(16), vertical = tvDp(14))) {
-        Text(text, Modifier.fillMaxWidth(), fontSize = tvSp(if (country) 16 else 21), textAlign = TextAlign.Start, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterStart) {
+            Text(text, Modifier.fillMaxWidth(), fontSize = tvSp(if (country) 16 else 21), textAlign = TextAlign.Start, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+internal fun AccountLoginMethod(text: String, selected: Boolean, onClick: () -> Unit, enabled: Boolean, focusKey: String, modifier: Modifier = Modifier) {
+    val layout = LocalTvLayout.current
+    val shape = RoundedCornerShape(layout.dp(9.6f))
+    Button(onClick, modifier.heightIn(min = tvDp(55)).tvFocus(focusKey).semantics { this.selected = selected }.width(IntrinsicSize.Max).height(IntrinsicSize.Min), enabled = enabled,
+        shape = ButtonDefaults.shape(shape), scale = ButtonDefaults.scale(focusedScale = 1f),
+        colors = ButtonDefaults.colors(containerColor = if (selected) Color(0xFFB92F45) else Color(0xFF333340), focusedContainerColor = Color(0xFF484856)),
+        border = ButtonDefaults.border(focusedBorder = Border(BorderStroke(tvDp(2), Color.White), shape = shape)),
+        contentPadding = PaddingValues(horizontal = layout.dp(22.8f), vertical = layout.dp(16.4f))) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text(text, fontSize = layout.sp(18.4f), lineHeight = layout.sp(22.08f), maxLines = 1)
+        }
     }
 }
 
@@ -276,8 +336,12 @@ private fun AccountProfileIcon() {
 }
 
 @Composable
-private fun NumericKey(digit: String, onClick: () -> Unit, modifier: Modifier) {
+internal fun NumericKey(digit: String, onClick: () -> Unit, modifier: Modifier) {
     val shape = RoundedCornerShape(tvDp(9))
-    Button(onClick, modifier.heightIn(min = tvDp(if (LocalConfiguration.current.screenHeightDp <= 600) 48 else 58)).tvFocus("keypad:$digit"), enabled = digit.isNotEmpty(), shape = ButtonDefaults.shape(shape), scale = ButtonDefaults.scale(focusedScale = 1f),
-        colors = ButtonDefaults.colors(containerColor = Color(0xFF333440), focusedContainerColor = Color(0xFF585B73)), border = ButtonDefaults.border(focusedBorder = Border(BorderStroke(tvDp(3), Color.White), shape = shape)), contentPadding = PaddingValues(tvDp(8))) { Text(digit, fontSize = tvSp(if (digit == "⌫") 21 else 26)) }
+    Button(onClick, modifier.heightIn(min = tvDp(if (LocalConfiguration.current.screenHeightDp <= 600) 48 else 58)).tvFocus("keypad:$digit").width(IntrinsicSize.Max).height(IntrinsicSize.Min), shape = ButtonDefaults.shape(shape), scale = ButtonDefaults.scale(focusedScale = 1f),
+        colors = ButtonDefaults.colors(containerColor = if (digit == "done") Color(0xFFC73555) else Color(0xFF333440), contentColor = Color.White, focusedContainerColor = Color(0xFF585B73), focusedContentColor = Color.White), border = ButtonDefaults.border(focusedBorder = Border(BorderStroke(tvDp(3), Color.White), shape = shape)), contentPadding = PaddingValues(tvDp(8))) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text(when (digit) { "delete" -> tvText("ui.keypadDelete"); "done" -> tvText("ui.keypadDone"); else -> digit }, fontSize = tvSp(if (digit == "delete" || digit == "done") 21 else 26), maxLines = 1)
+        }
+    }
 }

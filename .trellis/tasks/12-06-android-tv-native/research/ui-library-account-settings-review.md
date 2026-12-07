@@ -1,0 +1,77 @@
+# Library / Account / Settings UI review
+
+Date: 2026-12-07. Owner: `ui_library_account_settings_review`.
+
+Baseline: `dbe3517887cb53556340bcdb549e4fda80b18e8f`, the deleted TV Web UI under `core/cmd/hongguotv/ui/`. Old anchors below mean `git show dbe3517887cb53556340bcdb549e4fda80b18e8f:<path>`. The official phone application is not a visual baseline. Current anchors are relative to `feature/src/main/kotlin/rocks/aston/hongguotv/feature/`.
+
+This is a source-backed review and implementation handoff, not a claim of screenshot or authenticated-device acceptance. No Gradle, ADB, emulator, MCP, login, SMS, cloud write or commit was run by this worker. The root session owns integration and device validation.
+
+## Scope and interface contract
+
+- Exclusive code: `library/**`, `account/**`, `settings/**` and the matching library tests. No shared model/design-system/string, app/navigation, other-feature or build files were edited.
+- `LibraryViewModel.remove(entry)` removes exactly one visible history/favorite/like entry while managing. Activating its poster in manage mode requests that entry's `library-remove:<id>` focus; it does not play or remove it. Success preserves management mode and the existing loaded-depth/adjacent-focus refresh behavior.
+- `cancelReservation(entry)` submits the single cancellation directly, matching the old publication action. The existing repository mutation receipt, account owner and current-query fences remain in force. Changing accounts or queries cannot apply an obsolete mutation's UI completion to the replacement list.
+- Clear remains a separate confirmation action. The newly invented multi-selection state and bulk-delete API have been removed from the ViewModel and callers. No repository interface changed.
+- Country and keypad dialogs retain the same account/country/input repository contracts. Done validates the input and returns focus to the next code/send/login action; Back preserves the edited value and returns to the original field.
+- New local visual helpers reproduce specific old CSS styles; they are not new user actions. No shared component was changed or requested.
+
+## Page and subtab checklist
+
+| Page / subtab / state | Old source anchors | Current source anchors and result |
+|---|---|---|
+| History: All / Unfinished / Finished | `index.html:265-297`; `app.js:4003-4130`; `app.css:698-735` | `library/LibraryRoutes.kt:44` and `LibraryChrome.kt:54`. Preserved rectangular history filters and catalog grid. Restored toolbar sizing, filter-specific empty titles, dashed empty panel/history symbol and Find Drama action. No Load More button exists; continuation remains scroll driven. |
+| Favorites: All / Real / Comic / AI | `index.html:270-297`; `app.css:1130-1133`; `app.js:4003-4130` | `LibraryRoutes.kt:77-144`, `LibraryChrome.kt:65`. Restored 40px round filled type filters, 10px gaps / 15px lower margin; retained poster grid, count and history-independent type query. |
+| Likes: All / Real / Comic / AI | Same library anchors; `app.js:4038-4108` includes liked-video badge data | Same library route. Retained like episode badge and underlying likes kind. Favorites/Likes still share underline heading tabs; heading-to-tabs gap restored independently from the tab-to-tab gap. |
+| History/Favorites/Likes management | `app.js:4062-4079,4103-4110,9053-9057`; `app.css:730-731` | `LibraryViewModel.kt:171-220`, `LibraryRoutes.kt:130-144`, `LibraryChrome.kt:85`. Removed added All / Delete(n) row, circle/check selection, bulk confirmation and forced management exit. Restored per-card Remove action, direct single mutation and card-confirm-to-remove focus. Clear confirmation remains. |
+| Clear confirmation | `app.js:4138-4152`; `app.css:740-747` | `LibraryRoutes.kt:144,233`. Restored the kind-specific clear title, 540px dialog, right-aligned Cancel / Clear actions, danger color and initial Cancel focus. No per-item delete confirmation is added. |
+| Follow family heading: Updates / Following / Reservations | `index.html:230-261`; `app.js:7920-7948`; `app.css:1081-1088` | `LibraryChrome.kt:122`, `LibraryRoutes.kt:74,165`. Three underline tabs and unread badge retained. Refresh is visible only for Following, matching the old `follow-actions` visibility. |
+| Following: populated / guest / empty | `app.js:7640-7660`; `app.css:1089-1099,1210-1211` | `LibraryRoutes.kt:118-139`, `FollowEmptyState:196`. Retained FOLLOW poster style and follow-column breakpoints. Restored the guest login-required message and a plain empty result. No new Login button was added to Following; the original Login button belongs to Reservations. Removed helper prose from the empty title in accordance with the user's instruction. |
+| Updates: unread/read notification list and empty/guest state | `app.js:2723-2755`; `index.html:242-249`; `app.css:1106-1129,1213-1214` | `NotificationsRoute:165`, `NotificationRow:204`. Restored 22px secondary title, normal notification empty/guest result, 1400px cover breakpoint (98x132 at 1280), persistent 176px row minimum, compact internal 12px gap, time in its right column and 94px pink Detail action. Mark All Read and separate play/detail destinations remain. |
+| Reservations: Online | `app.js:7835-7861,7878-7898`; `app.css:760-765` | `LibraryRoutes.kt:106-139`. Confirmed that the old online reservation layout is `new-grid`, not a vertical publication list; the current NEW poster grid is retained. Restored 94x42px round status pills and removed the additional Refresh button. Guest retains the original login action. |
+| Reservations: Upcoming | `app.js:7841-7861`; `app.css:614-622,756,760-765` | `UpcomingReservation:148`, `LibraryViewModel.kt:177`. Retained the 86x120 cover / copy / right action row. Restored the Upcoming schedule prefix, filled 110x48 action and direct cancellation. No new confirmation or multi-select is introduced. |
+| Statistics: summary and Recent 7 Days | `index.html:298-315`; `watch-statistics.css:1-106,125-145` | `LibraryStatistics.kt:38-119,135`. Confirmed three summary cards, one full-width chart and responsive 1200px / short-height geometry; the old analysis layout is stacked. No side-by-side chart redesign was made. Source-only scope/footer implementation prose remains removed per user instruction. |
+| Statistics: Content Types / Genres / empty / Reset | `index.html:310-314`; `watch-statistics.css:44-75,85-106`; `watch-statistics.js` preference rendering | `LibraryStatistics.kt:84-115,122`. Replaced generic pink chips with the original small gray selected toggle, restored compact Reset / Back styles and retained 1/2/4 preference columns, all categories and Reset confirmation. |
+| Account: overall layout / phone code / app-code fallback | `index.html:319-355`; `app.css:878-908,952-965` | `account/AccountRoute.kt:48-204`. Confirmed two equal cards, 1120px maximum, 24px gap and 32px card padding. Retained phone/country/code order, existing send/login/change-phone actions, rate-limit/uncertain-send results and app-code instructions. No removed TV function was restored. |
+| Account: QR / Phone method tabs, QR states | `index.html:323-338`; `app.css:1219-1226` | `AccountRoute.kt:124-148`, `AccountLoginMethod:312`. Replaced invented pill chips with original account-action rectangles and dark-red selection. Restored centered QR status/expiry and the primary Refresh action. QR expiry/failure/cancel flows remain. |
+| Country / Region dialog | `index.html:663`; `app.css:911-925` | `AccountCountryDialog:206`. Replaced the oversized action-button list with 48px transparent rows, right-aligned country codes, subtle selected fill, row dividers and the compact close symbol. Restored the correct Country and Region title, 620px width / 82% height, selected-row focus and internal list scrolling. |
+| Phone / verification-code / app-code keypad | `numeric-keypad.js:19,53-70`; `index.html:664`; `app.css:925-947`; `app.js:9650-9693,9807-9814` | `NumericInputDialog:240`, `NumericKey` at end of `AccountRoute.kt`. Restored the 4x3 `1..9 / Delete / 0 / Done` order. Removed the invented blank key, backspace glyph, extra Clear/Done row and extra header Close action. Done remains focusable and reports invalid input rather than silently disappearing from the key path. Physical digits/Delete and close-with-value semantics remain. Restored the phone-input QR title and 30px two-column gap. |
+| Outgoing SMS verification / enlarged QR | `index.html:341-349`; `app.css:965-1008`; `app.js:4244-4248,4262-4275` | `AccountRoute.kt:88-121,198`. Retained recipient / content / QR arrangement, manual sending warning, expiry/waiting results and Sent / Cancel actions. This review does not send SMS or claim live account verification. |
+| Logged-in profile / Logout confirmation | `index.html:351`; `app.js:4430-4451` | `AccountRoute.kt:84-88,199-203`. Retained native original user symbol, name, masked phone and Logout. Removed the extra Close action from the confirmation, restored its actual question/Exit label and kept the necessary retained-cloud/pending-data result notice. |
+| Cloud sync / Import guest history | `index.html:354`; `app.js:4254-4257,9017-9027` | `AccountRoute.kt:177-186`. Restored primary Sync and the unmodified Import label; available-record count appears as the original result under the action, not a new button suffix. Pending/imported/remaining counts and all repository mutations remain. Technical storage explanations remain removed. |
+| Settings: overall / Announcements | `index.html:357-367`; `app.css:878-895`; announcement rendering in `app.js` | `settings/SettingsRoute.kt:35-65,181`. Confirmed single-column 1120px cards and 32px card padding. Retained announcement title/body/action/acknowledgement and relevant rule result; no additional navigation or explanatory onboarding was introduced. |
+| Settings: Rules / automatic repair | `index.html:369-384`; `app.css:1228-1257`; `repair.restore` is “Turn off automatic repair” | `RulesSettingsCard:202`. Retained current rule/version, toggle, Check, offered Apply, result/error and checked time. Removed newly invented Restore Previous Repair / Default Rule buttons. Repository/VM rollback and runtime recovery capability remain; the old visible rule-off action is the existing toggle. |
+| Settings: Sidebar / Startup Page / Language | `index.html:385-409` | `SettingsRoute.kt:67-69`. Confirmed the original expanded/icons choice, the retained startup destinations and Chinese / Traditional Chinese / Japanese choice order. Uses the existing account-action component, not generic chips. |
+| Settings: Recommendation Direction / automatic cinema switches | `index.html:410-426` | `SettingsRoute.kt:70-72`. Confirmed All/Landscape/Portrait and two independent cinema switches in baseline order. Necessary scope descriptions remain; connection/status filler is not reintroduced. |
+| Settings: Portrait Background / Danmaku Region / Size | `index.html:427-442` | `SettingsRoute.kt:73-76,189`. Confirmed Black/Blur, Full/Half/Quarter, original preview and size order. Restored all complete localized size labels (125% Larger through 200% Largest), instead of unexplained bare percentages. The heart in the sample represents danmaku likes and is unrelated to the user's corrected favorite star. |
+| Settings: Episode Prefetch / Decode | `index.html:443-455` | `SettingsRoute.kt:77-78`. Confirmed Partial/Full and Auto/Software choices and original order. Removed desktop/webOS choices stay absent; duplicated old Android decode markup is not reproduced. |
+| Settings: Update / permission / save / licenses | `index.html:467-473`; `app.js:9950-10040,10393`; retained Android update/install/save code from baseline | `SettingsRoute.kt:79-120,144`. Retained check/current/available/download/verify/install/save/error states and license access. Android installer and SAF save remain platform actions; no fabricated success result is substituted. License sublist/body and Back remain. Actual update/install/save/device return behavior is pending root validation. |
+
+## Removed additions and retained exceptions
+
+Removed additions: bulk-selection toolbar, circle/check card selection, selected-count Delete, per-item delete/cancel confirmation, reservation Refresh, account method pill design, numeric blank/backspace/Clear/separate Done layout, keypad/header Close, redundant logout Close, bare danmaku percentage labels and two previously unsupported visible rule rollback actions.
+
+The native framework may render focus, font metrics and Android system dialogs differently. Existing mandatory error/retry/result states, login/MFA/QR instructions, clear/reset/logout confirmations, license attribution and platform update/save handoffs remain. The user-requested five-point favorite star, removal of connection/implementation filler and full `万` glyph fixes were not touched or reverted.
+
+No explicit Load More button was found in these three packages before this review. Their scroll-driven continuation is retained; a retry action appears only for a failed request. No new paging focus target was introduced.
+
+## Checks performed and pending acceptance
+
+Performed:
+
+- Read the active task implementation context and baseline source anchors; reviewed all owned route/subroute source.
+- `git diff --check` for all owned source/test packages: passed, no output.
+- Locale presence check for 28 referenced restoration keys in `zh-CN`, `zh-TW`, `ja-JP`: all present. No shared locale changes required.
+- Reference scan for obsolete bulk-selection calls/state in owned production and tests: removed.
+- Updated `LibraryViewModelTest` for single-item focus/removal, preserving management mode, adjacent focus and clear-confirmation/direct-reservation distinction.
+- Updated `LibraryReturnFocusTest` to press D-pad Center on the real card and the newly focused Remove action, then assert the adjacent card and retained management mode. This is a behavioral test, not a source mirror.
+
+Pending root acceptance; these are not worker passes:
+
+1. Compile/unit/lint and the updated library instrumentation test.
+2. At 1280x720 and 1920x1080: all history filters, favorites/likes type filters, follow tabs, both reservation modes, populated notification row width and statistics modes; capture the actual composed layout and focus ring with long CJK titles/counts.
+3. Manage: Center on poster -> Remove; Center removes one; clear can be cancelled; repeated removal keeps loaded depth; last-item removal, Back/Done exit and adjacent-row focus remain reachable.
+4. Account: selected country row opens focused and scrolls; change +86/+852/+81; keypad Delete/0/Done; physical digits; invalid Done; Back retains value; completed phone focuses Send/code and completed code focuses Login. Scan input and live QR/MFA states require a real or fixture-backed account session.
+5. Authenticated following/notification/reservation data and mutations need an authorized real/fixture account; do not infer them from guest-empty screenshots or send real SMS during visual checks.
+6. Settings: all choices in three locales and short/wide viewport; prefetch/decode persistence; offered-rule application/recovery via existing core tests; update verification/install permission/SAF save/system return and license readability. Android system transitions and physical TV input remain separate from this source review.
+
+The worker makes no claim that pending physical-TV, authenticated write or update/install checks passed.

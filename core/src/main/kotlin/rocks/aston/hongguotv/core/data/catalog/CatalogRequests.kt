@@ -24,7 +24,7 @@ internal class CatalogRequests(
                 NetworkFailure.TLS->FailureKind.TLS;NetworkFailure.CONNECTION->FailureKind.NETWORK;NetworkFailure.SCHEMA->FailureKind.INVALID_DATA
                 NetworkFailure.SIGNATURE->FailureKind.SIGNATURE;NetworkFailure.BUSINESS->FailureKind.BUSINESS;NetworkFailure.AUTH->FailureKind.LOGIN_REQUIRED;NetworkFailure.RATE_LIMIT->FailureKind.RATE_LIMITED
             }
-            throw AppException(AppFailure(kind,"网络请求失败，请重试",code=e.code,httpStatus=e.status,retryable=kind in setOf(FailureKind.NETWORK,FailureKind.TIMEOUT),retryAfterMs=e.retryAfterSeconds?.toLong()?.times(1000)))
+            throw AppException(AppFailure(kind,"网络请求失败，请重试",code=e.code,httpStatus=e.status,retryable=kind in setOf(FailureKind.NETWORK,FailureKind.TIMEOUT),retryAfterMs=e.retryAfterSeconds?.toLong()?.times(1000),networkReason=e.networkReason,responseBytes=e.responseBytes))
         }
         fence(context);return result
     }

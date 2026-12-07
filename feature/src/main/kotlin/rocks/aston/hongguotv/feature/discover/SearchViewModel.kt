@@ -36,6 +36,7 @@ class SearchViewModel(
     private val mutableState = MutableStateFlow(SearchUiState())
     val state = mutableState.asStateFlow()
     private var generation = 0L
+    private var suggestionGeneration = 0L
     private var queryJob: Job? = null
     private var suggestionJob: Job? = null
     private var leaseJob: Job? = null
@@ -53,7 +54,7 @@ class SearchViewModel(
         viewModelScope.launch { phoneInput.state.collect { phone -> mutableState.update { it.copy(phone = phone) } } }
         viewModelScope.launch {
             accounts.state.map { it.context }.distinctUntilChanged().collect { context ->
-                queryJob?.cancel(); suggestionJob?.cancel(); generation++
+                queryJob?.cancel(); cancelSuggestionRequest(); generation++
                 mutableState.update { it.copy(results = CatalogUiState(), discovery = null, suggestions = emptyList(), suggestionsVisible = false) }
                 if (phoneContext != context) {
                     phoneContext = context
@@ -136,24 +137,42 @@ class SearchViewModel(
 
     fun edit(value: String, suggestions: Boolean = true) {
         val normalized = value.take(100)
-        mutableState.update { it.copy(query = normalized, suggestionsVisible = suggestions && normalized.isNotBlank()) }
-        suggestionJob?.cancel()
-        if (!suggestions || normalized.isBlank()) { mutableState.update { it.copy(suggestions = emptyList()) }; return }
+        val token = cancelSuggestionRequest()
+        val enabled = suggestions && normalized.isNotBlank()
+        mutableState.update { it.copy(query = normalized, suggestions = if (enabled) it.suggestions else emptyList(), suggestionsVisible = enabled && it.suggestionsVisible && it.suggestions.isNotEmpty()) }
+        if (!enabled) return
         val context = accounts.state.value.context
         suggestionJob = viewModelScope.launch {
             delay(220)
             try {
                 val result = catalog.suggestions(context, normalized.trim())
-                if (context == accounts.state.value.context && state.value.query == normalized) mutableState.update { it.copy(suggestions = result.take(10)) }
-            } catch (e: CancellationException) { throw e } catch (_: Exception) { /* Suggestions are optional, results remain usable. */ }
+                publishSuggestions(token, context, normalized, result.take(10))
+            } catch (e: CancellationException) { throw e } catch (_: Exception) {
+                // Optional suggestions close on failure without replacing usable search results.
+                publishSuggestions(token, context, normalized, emptyList())
+            }
+        }
+    }
+
+    private fun cancelSuggestionRequest(): Long {
+        suggestionJob?.cancel()
+        suggestionJob = null
+        return ++suggestionGeneration
+    }
+
+    private fun publishSuggestions(token: Long, context: RequestContext, query: String, items: List<SearchSuggestion>) {
+        mutableState.update {
+            if (token == suggestionGeneration && context == accounts.state.value.context && it.query == query) {
+                it.copy(suggestions = items, suggestionsVisible = items.isNotEmpty())
+            } else it
         }
     }
 
     fun dismissSuggestions(): Boolean {
-        if (!state.value.suggestionsVisible) return false
-        suggestionJob?.cancel()
+        val visible = state.value.suggestionsVisible
+        cancelSuggestionRequest()
         mutableState.update { it.copy(suggestionsVisible = false) }
-        return true
+        return visible
     }
 
     /** Root calls before restoring a suggestion-origin modal, because opening it hid the list. */
@@ -167,14 +186,14 @@ class SearchViewModel(
     fun search(query: String = state.value.query) {
         val value = query.trim().take(100)
         if (value.isBlank()) { browse(); return }
-        suggestionJob?.cancel()
+        cancelSuggestionRequest()
         mutableState.update { it.copy(query = value, submittedQuery = value, browsing = false, suggestionsVisible = false) }
         viewModelScope.launch { try { settings.recordSearch(value) } catch (e: CancellationException) { throw e } catch (e: Exception) { mutableState.update { it.copy(discoveryFailure = e.discoveryFailure()) } } }
         refresh()
     }
 
     fun browse() {
-        suggestionJob?.cancel()
+        cancelSuggestionRequest()
         mutableState.update { it.copy(query = "", browsing = true, submittedQuery = "", suggestionsVisible = false) }
         refresh()
     }
@@ -243,5 +262,5 @@ class SearchViewModel(
             catch (e: Exception) { if (context == accounts.state.value.context) mutableState.update { it.copy(discoveryFailure = e.discoveryFailure()) } }
         }
     }
-    override fun onCleared() { active = false; closePhone(); stopPhoneLease(); super.onCleared() }
+    override fun onCleared() { active = false; cancelSuggestionRequest(); closePhone(); stopPhoneLease(); super.onCleared() }
 }

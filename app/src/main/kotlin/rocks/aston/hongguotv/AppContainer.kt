@@ -38,7 +38,7 @@ class AppContainer(private val context: Context) {
     private val api = HongguoApi()
     private var currentController: MpvPlaybackController? = null
     /** A controller belongs to one retained PlayerViewModel; a finished Activity cannot revive it. */
-    fun createPlayerController() = MpvPlaybackController(context).also { currentController = it }
+    fun createPlayerController() = MpvPlaybackController(context, mediaDiagnostics = media::diagnostics).also { currentController = it }
     var beforeAccountChange: suspend (RequestContext) -> Unit = { currentController?.stop(); Unit }
     private lateinit var libraryDelegate: NativeLibraryRepository
     private val bridge = object : AccountLibraryBridge {

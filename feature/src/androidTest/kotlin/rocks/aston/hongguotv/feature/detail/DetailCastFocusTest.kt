@@ -66,7 +66,7 @@ class DetailCastFocusTest {
             compose.waitUntil { fixture.vm.state.value.detail != null }
             activate(fixture, "detail-tab:SEASONS", hasText("系列剧"))
             compose.runOnIdle { assertEquals(DetailTab.SEASONS, fixture.vm.state.value.tab) }
-            activate(fixture, "detail:all-cast", hasText("全部演员"))
+            activate(fixture, "detail:all-cast", hasText("全部 12 位"))
             activate(fixture, "detail-cast-actor:actor-6", hasText("Actor 6"))
             compose.onNodeWithText("Open same series").assertExists()
             activate(fixture, "test-actor:series", hasText("Open same series"))
@@ -106,6 +106,19 @@ class DetailCastFocusTest {
         } finally { compose.runOnIdle { fixture.store.clear() } }
     }
 
+    @Test fun fiveActorsKeepTheirHeaderActionsWithoutAnExtraAllCastEntryAndUseBusinessEpisodeTotal() {
+        val fixture = DetailFixture(actorCount = 5)
+        try {
+            compose.setContent { fixture.Content() }
+            activate(fixture, "test-search:result", hasText("Search result"))
+            compose.waitUntil { fixture.vm.state.value.detail != null }
+            compose.onNode(hasText("Actor 5") and isFocusable()).assertExists()
+            compose.onNodeWithText("全部 5 位").assertDoesNotExist()
+            compose.onNodeWithText("全部演员").assertDoesNotExist()
+            compose.onNodeWithText("当前第1集 · 共30集").assertExists()
+        } finally { compose.runOnIdle { fixture.store.clear() } }
+    }
+
     private fun activate(fixture: DetailFixture, focusKey: String, target: SemanticsMatcher) {
         compose.runOnIdle { fixture.registry.request(focusKey) }
         // A native Dialog has its own focus owner; the covered window retains its
@@ -114,7 +127,7 @@ class DetailCastFocusTest {
     }
 
     /** Real Route/VM with isolated repositories; only the parent navigation host is modeled. */
-    private inner class DetailFixture {
+    private inner class DetailFixture(private val actorCount: Int = 12) {
         val store = ViewModelStore()
         private val context = RequestContext("owner", 1)
         private val account = MutableStateFlow(AccountState(context))
@@ -128,7 +141,7 @@ class DetailCastFocusTest {
             object : SeriesRepository {
                 override suspend fun detail(context: RequestContext, seriesId: String, contentType: String): SeriesDetail {
                     reads++
-                    return SeriesDetail(Drama(seriesId, "Same series"), listOf(Episode(1, "video-1")), actors = (1..12).map { Actor("actor-$it", "Actor $it") })
+                    return SeriesDetail(Drama(seriesId, "Same series", episodeCount = 30), listOf(Episode(1, "video-1")), actors = (1..actorCount).map { Actor("actor-$it", "Actor $it") })
                 }
                 override suspend fun seasons(context: RequestContext, seriesId: String) = emptyList<SeriesSeason>()
                 override suspend fun nextSeason(context: RequestContext, seriesId: String): SeriesSeason? = null

@@ -521,7 +521,7 @@ class NativeAccountRepository internal constructor(
                 NetworkFailure.TLS -> FailureKind.TLS; NetworkFailure.CONNECTION -> FailureKind.NETWORK; NetworkFailure.SCHEMA -> FailureKind.INVALID_DATA
                 NetworkFailure.SIGNATURE -> FailureKind.SIGNATURE; NetworkFailure.BUSINESS -> FailureKind.BUSINESS; NetworkFailure.AUTH -> FailureKind.LOGIN_REQUIRED; NetworkFailure.RATE_LIMIT -> FailureKind.RATE_LIMITED
             }, when (error.kind) { NetworkFailure.RATE_LIMIT -> "操作过于频繁，请稍后重试"; NetworkFailure.TIMEOUT -> "连接超时，请重试"; NetworkFailure.AUTH -> "登录状态已失效，请重新登录"; else -> "账号请求未完成，请重试" },
-                code = error.code, httpStatus = error.status, retryAfterMs = error.retryAfterSeconds?.toLong()?.times(1000), retryable = error.kind in setOf(NetworkFailure.CONNECTION, NetworkFailure.TIMEOUT))
+                code = error.code, httpStatus = error.status, retryAfterMs = error.retryAfterSeconds?.toLong()?.times(1000), retryable = error.kind in setOf(NetworkFailure.CONNECTION, NetworkFailure.TIMEOUT), networkReason = error.networkReason, responseBytes = error.responseBytes)
             else -> AppFailure(FailureKind.INVALID_DATA, "账号操作未完成，请重试", code = "ACCOUNT_FAILURE")
         }
     }
