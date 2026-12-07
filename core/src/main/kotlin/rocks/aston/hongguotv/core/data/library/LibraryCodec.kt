@@ -29,7 +29,8 @@ internal object LibraryCodec {
             }
             for (field in listOf("position", "duration")) {
                 val number = (row[field] as? JsonPrimitive)?.doubleOrNull
-                if (row[field] != null && (number == null || !number.isFinite() || number < 0 || number > 86400)) storageFailure("本地播放进度无效")
+                // Old cloud sync persisted series durations beyond one day, in seconds.
+                if (row[field] != null && (number == null || !number.isFinite() || number < 0 || field == "position" && number > 86400)) storageFailure("本地播放进度无效")
             }
         }
         val cloud = value["cloud"]

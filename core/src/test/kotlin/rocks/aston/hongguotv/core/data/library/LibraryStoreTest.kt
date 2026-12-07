@@ -14,6 +14,32 @@ class LibraryStoreTest {
         val entry = LibraryCodec.entry(Json.parseToJsonElement("""{"drama":{"series_id":"7351234567890123456","title":"原有短剧"},"position":1.001,"duration":60.001}""").jsonObject)
         assertEquals(1001L, entry.positionMs); assertEquals(60001L, entry.durationMs)
     }
+    @Test fun legacyCloudDurationsAboveOneDayLoadWithoutRewriting() = runTest {
+        val root = Files.createTempDirectory("library-legacy-duration").toFile()
+        try {
+            val context = RequestContext("7123456789012345678", 1)
+            val source = """{
+                "version":1,"owner_id":"7123456789012345678","unknown_root":{"retained":true},
+                "entries":[
+                    {"drama":{"series_id":"7351234567890123456","title":"原有短剧"},"position":1.001,"duration":155277.551,"unknown_entry":"retained"},
+                    {"drama":{"series_id":"7351234567890123457","title":"另一部短剧"},"position":2.002,"duration":247284.526}
+                ],
+                "cloud":{"sequence":1,"unknown_cloud":true,"pending":[
+                    {"sequence":"1","kind":"progress","series_id":"7351234567890123457","entry":{"drama":{"series_id":"7351234567890123457","title":"另一部短剧"},"position":2.002,"duration":247284.526,"unknown_pending":"retained"}}
+                ]}
+            }""".trimIndent().toByteArray()
+            val file = root.resolve(libraryPath(context.ownerId)).also { it.parentFile.mkdirs(); it.writeBytes(source) }
+            val store = LibraryStore(AtomicJsonStore(root), { context })
+
+            store.prepareOwner(context.ownerId)
+            val entries = store.entries(context)
+            assertEquals(listOf(155277551L, 247284526L), entries.map { it.durationMs })
+            assertEquals(listOf(1001L, 2002L), entries.map { it.positionMs })
+            val pending = store.read(context).obj("cloud").array("pending").single().jsonObject.obj("entry")
+            assertEquals(247284526L, LibraryCodec.entry(pending).durationMs)
+            assertArrayEquals(source, file.readBytes())
+        } finally { root.deleteRecursively() }
+    }
     @Test fun offlineProgressFavoriteAndOutboxSurviveRestartWithoutTruncation() = runTest {
         val root = Files.createTempDirectory("library-store").toFile()
         try {
