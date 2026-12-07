@@ -37,6 +37,7 @@ data class AppPreferences(
     val playback: PlaybackPreferences = PlaybackPreferences(),
     val countryCode: String = "+86",
     val lastAutomaticRecommendationSeriesId: String? = null,
+    val highResolutionUi: Boolean = true,
 )
 
 /** Narrow changes avoid lost updates when independent screens edit different settings. */
@@ -58,6 +59,7 @@ sealed interface PreferenceChange {
     data class PlaybackMenuHint(val enabled: Boolean) : PreferenceChange
     data class CountryCode(val value: String) : PreferenceChange
     data class LastAutomaticRecommendation(val seriesId: String?) : PreferenceChange
+    data class HighResolutionUi(val enabled: Boolean) : PreferenceChange
 }
 
 data class MigrationReport(

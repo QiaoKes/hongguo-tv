@@ -3,7 +3,9 @@ package rocks.aston.hongguotv.feature.settings
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -34,8 +36,13 @@ class SettingsViewModel(
     val updateState = updates.state
     private val mutable = MutableStateFlow(SettingsUiState())
     val state = mutable.asStateFlow()
+    private val restartNotices = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val restartRequired = restartNotices.asSharedFlow()
     init { refreshAnnouncements() }
-    fun change(change: PreferenceChange) = operation { settings.update(change) }
+    fun change(change: PreferenceChange) = operation {
+        settings.update(change)
+        if (change is PreferenceChange.HighResolutionUi) restartNotices.emit(Unit)
+    }
     fun checkRules() = operation { rules.check() }
     fun applyRules() = operation { rules.applyAvailable() }
     fun rollbackRules(kind: RuleArtifactKind) = operation { rules.rollback(kind) }

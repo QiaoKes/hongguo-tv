@@ -20,7 +20,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.window.Dialog
+import rocks.aston.hongguotv.core.designsystem.TvDialog as Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -43,7 +43,7 @@ import rocks.aston.hongguotv.feature.player.playerDiscussionPanelWidth
 import rocks.aston.hongguotv.feature.settings.SettingsRoute
 
 @Composable
-fun AppRoot(container: AppContainer, navigation: AppNavigation, screenModels: () -> ScreenModels, onExit: () -> Unit, onExportDiagnostics: (String) -> Unit) {
+fun AppRoot(container: AppContainer, navigation: AppNavigation, screenModels: () -> ScreenModels, onExit: () -> Unit, onExportDiagnostics: (String) -> Unit, platformReady: Boolean = true) {
     val startup by container.startup.collectAsStateWithLifecycle()
     val preferences by container.settings.preferences.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
@@ -53,7 +53,7 @@ fun AppRoot(container: AppContainer, navigation: AppNavigation, screenModels: ()
         CompositionLocalProvider(LocalTvFocusRegistry provides focus) {
             Box(Modifier.fillMaxSize().background(HongguoColors.Background)) {
                 when {
-                    startup.loading -> TvLoading(text = tvText("common.loadingShort"))
+                    startup.loading || startup.ready && !platformReady -> TvLoading(text = tvText("common.loadingShort"))
                     startup.failure != null -> TvError(startup.failure!!, onRetry = { scope.launch { container.initialize() } })
                     startup.ready -> {
                         val models = remember(container) { screenModels() }
@@ -62,7 +62,7 @@ fun AppRoot(container: AppContainer, navigation: AppNavigation, screenModels: ()
                     }
                 }
                 val migration = startup.migration
-                if (startup.ready && migration?.needsUserAttention() == true && !migrationDismissed) {
+                if (startup.ready && platformReady && migration?.needsUserAttention() == true && !migrationDismissed) {
                     Dialog(onDismissRequest = { migrationDismissed = true }) {
                         Column(Modifier.widthIn(max = tvDp(620)).background(HongguoColors.Raised, RoundedCornerShape(tvDp(18))).padding(tvDp(28)), verticalArrangement = Arrangement.spacedBy(tvDp(18))) {
                             Text(tvText("app.migrationPending"), fontSize = tvSp(23))

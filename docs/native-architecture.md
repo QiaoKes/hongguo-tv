@@ -41,6 +41,16 @@ flowchart TD
 
 当前使用 Kotlin、Compose for TV、ViewModel、Coroutines/StateFlow、Kotlin Serialization、OkHttp、Coil、Rhino、Bouncy Castle 和 ZXing。没有引入 Hilt、Retrofit、Room、DataStore；现有 JSON/SharedPreferences 格式与精确签名字节已有具体需求，增加另一套数据库或 HTTP 代理层会增加迁移与维护成本。依赖版本以 [版本目录](../gradle/libs.versions.toml) 为准，实际发行与调试依赖以 [审计清单](../licenses/runtime-dependencies.json) 为准。
 
+## 高清界面
+
+`0.2.206 / 156` 增加一个默认开启的“高清界面”设置，沿用 `playback` SharedPreferences 的 Boolean `highResolutionUi`，缺失键按开启读取。开启、关闭均在下次完整启动应用后生效；关闭只撤销本应用的显示偏好，跟随系统，不强制降为1080p。保存成功后仅给一次“重启应用后生效”，不加常驻技术说明或独立高刷选项。
+
+`app/platform/display` 在偏好初始化后、播放器建立前只申请设备枚举的3840×2160/60Hz家族模式（包含59.94Hz），不支持则保持系统模式。`StartupDisplayState` 保留本次启动的选择与请求前逻辑视口，Activity配置重建不使用新保存的设置；`TvViewport` 仅在已有请求时用真实根像素保持原控件占屏比例，统一Compose本地Density/Configuration且保留fontScale，不改系统density。单窗口请求不引入视频帧率匹配、MEMC/ALLM、JNI或MPV策略变更。
+
+Compose 的 Dialog/Popup 会建立独立 Android owner，应用通过 `TvDialog` / `TvPopup` 在其内容内继承启用的逻辑 viewport，统一主页面、弹窗和继续观看提示的比例；关闭时沿用平台行为。
+
+4K物理输出不保证应用UI图层以4K渲染。验收须独立记录实际UI layer/buffer、window、输出mode/Hz、逻辑视口和视频Surface；只有模式请求或被放大的截图不算原生4K通过。真实投影仪4K60与后处理仍需物理设备验证，见[显示契约](../.trellis/spec/android/display-and-ui-resolution.md)与[验收记录](native-validation.md)。
+
 ## 契约与状态所有权
 
 业务实体 ID 使用十进制 `String`，视频序号从 1 开始；卡片的可选 `videoId/videoIds` metadata hint 可以为 opaque 字符串，不能当成已校验的播放目录。实际播放目录仍严格验证非零数字 VID。领域播放进度、时长和时间窗口使用命名为 `*Ms` 的 `Long`；旧磁盘进度以秒存储，由 `LibraryCodec` 在边界转换。缺失统计使用 `null`，不推断为零。协议 DTO/原始 JSON 留在 network/data/rules 边界，页面接收领域对象。

@@ -67,6 +67,7 @@ class NativeSettingsRepository(
             is PreferenceChange.PlaybackMenuHint -> old.copy(playback = p.copy(menuHint = change.enabled))
             is PreferenceChange.CountryCode -> { if (!Regex("\\+[0-9]{1,4}").matches(change.value)) invalid(); old.copy(countryCode = change.value) }
             is PreferenceChange.LastAutomaticRecommendation -> { if (change.seriesId != null && !validId(change.seriesId)) invalid(); old.copy(lastAutomaticRecommendationSeriesId = change.seriesId) }
+            is PreferenceChange.HighResolutionUi -> old.copy(highResolutionUi = change.enabled)
         }
         withContext(Dispatchers.IO + NonCancellable) {
             // Preserve unrecognized settings fields until their owning platform adapter has consumed them.
@@ -86,6 +87,7 @@ class NativeSettingsRepository(
                 is PreferenceChange.PlaybackMenuHint -> editor.putString("playbackMenuHint", if(next.playback.menuHint) "unseen" else "seen")
                 is PreferenceChange.CountryCode -> editor.putString("phoneCountryCode", next.countryCode)
                 is PreferenceChange.LastAutomaticRecommendation -> editor.putString("lastAutoRecommendationSeries", next.lastAutomaticRecommendationSeriesId)
+                is PreferenceChange.HighResolutionUi -> editor.putBoolean("highResolutionUi", next.highResolutionUi)
                 else -> editor.putString("settings", saved.toString())
             }
             commit(editor)
@@ -110,17 +112,20 @@ class NativeSettingsRepository(
         val saved = parseSettings()
         val system = Locale.getDefault().language
         val locale = AppLocale.entries.firstOrNull { it.languageTag == prefs.getString("locale", null) } ?: if(system == "ja") AppLocale.JAPANESE else if(Locale.getDefault().script == "Hant" || Locale.getDefault().country in setOf("TW", "HK", "MO")) AppLocale.TRADITIONAL_CHINESE else AppLocale.SIMPLIFIED_CHINESE
-        return AppPreferences(locale,
-            if(prefs.getString("sidebarDisplay", "expanded") == "icons") SidebarMode.ICONS else SidebarMode.EXPANDED,
-            when(prefs.getString("startupPage", "recommend")) { "rank" -> StartupPage.RANKS; "new" -> StartupPage.NEW_SERIES; "history" -> StartupPage.HISTORY; "favorites" -> StartupPage.FAVORITES; else -> StartupPage.RECOMMENDED },
-            prefs.getString("autoCinema", "enabled") != "disabled", prefs.getString("recommendationAutoCinema", "disabled") == "enabled",
-            when(prefs.getString("recommendationDirection", "all")) { "landscape" -> RecommendationDirection.LANDSCAPE; "portrait" -> RecommendationDirection.PORTRAIT; else -> RecommendationDirection.ALL },
-            PlaybackPreferences(saved.decimal("speed", 1.0).takeIf { it in speeds } ?: 1.0, saved.text("quality").takeIf { quality.matches(it) }, readDecode(),
+        return AppPreferences(locale = locale,
+            sidebar = if(prefs.getString("sidebarDisplay", "expanded") == "icons") SidebarMode.ICONS else SidebarMode.EXPANDED,
+            startupPage = when(prefs.getString("startupPage", "recommend")) { "rank" -> StartupPage.RANKS; "new" -> StartupPage.NEW_SERIES; "history" -> StartupPage.HISTORY; "favorites" -> StartupPage.FAVORITES; else -> StartupPage.RECOMMENDED },
+            autoCinema = prefs.getString("autoCinema", "enabled") != "disabled",
+            recommendationAutoCinema = prefs.getString("recommendationAutoCinema", "disabled") == "enabled",
+            recommendationDirection = when(prefs.getString("recommendationDirection", "all")) { "landscape" -> RecommendationDirection.LANDSCAPE; "portrait" -> RecommendationDirection.PORTRAIT; else -> RecommendationDirection.ALL },
+            playback = PlaybackPreferences(saved.decimal("speed", 1.0).takeIf { it in speeds } ?: 1.0, saved.text("quality").takeIf { quality.matches(it) }, readDecode(),
                 when(saved.text("prefetch_mode", "full")) { "range" -> PrefetchMode.PARTIAL; "disabled" -> PrefetchMode.DISABLED; else -> PrefetchMode.FULL },
                 if(saved.text("portrait_background") == "blur") PortraitBackground.BLUR else PortraitBackground.BLACK,
                 DanmakuPreferences(saved.flag("danmaku"), when(saved.text("danmaku_region")) { "half" -> DanmakuRegion.HALF; "quarter" -> DanmakuRegion.QUARTER; else -> DanmakuRegion.FULL }, saved.number("danmaku_size", 100).toInt().takeIf { it in sizes } ?: 100),
                 prefs.getString("playbackMenuHint", "unseen") != "seen"),
-            prefs.getString("phoneCountryCode", "+86") ?: "+86", prefs.getString("lastAutoRecommendationSeries", null))
+            countryCode = prefs.getString("phoneCountryCode", "+86") ?: "+86",
+            lastAutomaticRecommendationSeriesId = prefs.getString("lastAutoRecommendationSeries", null),
+            highResolutionUi = prefs.getBoolean("highResolutionUi", true))
     }
     private fun parseSettings(): JsonObject = try { Json.parseToJsonElement(prefs.getString("settings", "{}") ?: "{}") as? JsonObject ?: JsonObject(emptyMap()) } catch (_: IllegalArgumentException) { JsonObject(emptyMap()) }
     private fun history(data: JsonObject): List<String> = data.array("items").mapNotNull { (it as? JsonPrimitive)?.content?.let { raw -> runCatching { normalizeSearch(raw) }.getOrNull() } }.distinct().take(10)

@@ -485,6 +485,8 @@
   "account.syncNow": "立即同步",
   "account.login": "登入紅果帳號",
   "settings.title": "設定",
+  "settings.highResolutionUi": "高畫質介面",
+  "settings.restartRequired": "重新啟動應用程式後生效",
   "settings.sidebar": "側邊欄顯示方式",
   "settings.sidebarDescription": "選擇側邊欄是常駐展開，還是隻顯示圖標。",
   "settings.sidebarExpanded": "展開顯示",

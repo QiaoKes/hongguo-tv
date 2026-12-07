@@ -1,5 +1,8 @@
 package rocks.aston.hongguotv.core.data.settings
 
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.SharedPreferences
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
@@ -14,10 +17,57 @@ import org.junit.runner.RunWith
 import rocks.aston.hongguotv.core.data.storage.AtomicJsonStore
 import rocks.aston.hongguotv.core.model.DecodeMode
 import rocks.aston.hongguotv.core.model.MigrationReport
+import rocks.aston.hongguotv.core.model.PreferenceChange
 
 /** Android runtime proof: the JDK accepts inline (?U), but Android's ICU does not. */
 @RunWith(AndroidJUnit4::class)
 class NativeSettingsRepositoryTest {
+    @Test fun highResolutionUiDefaultsOnAndRestartsWithoutChangingLegacySettings() = runBlocking {
+        val base = InstrumentationRegistry.getInstrumentation().targetContext
+        val preferenceName = "settings-high-resolution-${UUID.randomUUID()}"
+        val context = object : ContextWrapper(base) {
+            override fun getSharedPreferences(name: String, mode: Int): SharedPreferences =
+                base.getSharedPreferences(if (name == "playback") preferenceName else name, mode)
+        }
+        val directory = File(context.cacheDir, preferenceName).apply { mkdirs() }
+        val prefs = context.getSharedPreferences("playback", Context.MODE_PRIVATE)
+        try {
+            val oldSettings = """{"speed":1.5,"quality":"720P","prefetch_mode":"range","danmaku":true,"retained":{"value":"unchanged"}}"""
+            assertTrue(prefs.edit().putString("settings", oldSettings)
+                .putString("locale", "ja-JP").putString("sidebarDisplay", "icons")
+                .putString("startupPage", "history").putString("autoCinema", "disabled")
+                .putString("phoneCountryCode", "+81").putString("unknown", "keep")
+                .putLong("unknownCount", 42L).commit())
+            val oldValues = prefs.all.toMap()
+            val historyFile = File(directory, "search-history.json")
+            val historyBytes = "{\"items\":[\"旧查询\"],\"retained\":true}\n".toByteArray()
+            historyFile.writeBytes(historyBytes)
+
+            val settings = repository(directory, context)
+            settings.initialize()
+            val original = settings.preferences.value
+            assertTrue("Upgrades without the new key default to enabled", original.highResolutionUi)
+            assertFalse("Reading defaults must not rewrite old preferences", prefs.contains("highResolutionUi"))
+
+            settings.update(PreferenceChange.HighResolutionUi(false))
+            assertEquals(original.copy(highResolutionUi = false), settings.preferences.value)
+            assertEquals(oldValues + ("highResolutionUi" to false), prefs.all)
+            val restarted = repository(directory, context)
+            restarted.initialize()
+            assertEquals(original.copy(highResolutionUi = false), restarted.preferences.value)
+
+            restarted.update(PreferenceChange.HighResolutionUi(true))
+            assertEquals(oldValues + ("highResolutionUi" to true), prefs.all)
+            val enabledRestart = repository(directory, context)
+            enabledRestart.initialize()
+            assertEquals(original, enabledRestart.preferences.value)
+            assertArrayEquals("Display changes must leave old history untouched", historyBytes, historyFile.readBytes())
+        } finally {
+            base.deleteSharedPreferences(preferenceName)
+            directory.deleteRecursively()
+        }
+    }
+
     @Test fun legacyTwoQuerySchemaReadsWithoutChangingOriginalBytes() = runBlocking {
         withStore { directory, settings ->
             val original = "{\"items\":[\"升级回归一\",\"升级回归二\"],\"retained\":\"unchanged\"}\n".toByteArray()
@@ -54,8 +104,8 @@ class NativeSettingsRepositoryTest {
         try { block(directory, repository(directory)) } finally { directory.deleteRecursively() }
     }
 
-    private fun repository(directory: File) = NativeSettingsRepository(
-        InstrumentationRegistry.getInstrumentation().targetContext,
+    private fun repository(directory: File, context: Context = InstrumentationRegistry.getInstrumentation().targetContext) = NativeSettingsRepository(
+        context,
         AtomicJsonStore(directory),
         migrate = { MigrationReport(true, setOf("search-history.json")) },
         readDecode = { DecodeMode.AUTO },

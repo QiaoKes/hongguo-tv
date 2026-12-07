@@ -1,5 +1,6 @@
 package rocks.aston.hongguotv.feature.settings
 
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -23,11 +24,12 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import coil3.compose.AsyncImage
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.window.Dialog
+import rocks.aston.hongguotv.core.designsystem.TvDialog as Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -49,9 +51,14 @@ fun SettingsRoute(viewModel: SettingsViewModel, modifier: Modifier = Modifier) {
     val rules by viewModel.ruleState.collectAsStateWithLifecycle()
     val update by viewModel.updateState.collectAsStateWithLifecycle()
     val owner = LocalLifecycleOwner.current
+    val context = LocalContext.current
+    val restartMessage = tvText("settings.restartRequired")
     val list = rememberLazyListState()
     val focus = LocalTvFocusRegistry.current
     val visibleAnnouncements = state.announcements.filter { it.id in state.unreadAnnouncements }
+    LaunchedEffect(viewModel, context, restartMessage) {
+        viewModel.restartRequired.collect { Toast.makeText(context, restartMessage, Toast.LENGTH_SHORT).show() }
+    }
     LaunchedEffect(state.focusRequest, visibleAnnouncements.isNotEmpty()) {
         state.focusRequest?.let { key -> list.scrollToItem(if (visibleAnnouncements.isNotEmpty()) 2 else 1); withFrameNanos { }; focus?.request(key); viewModel.consumeFocusRequest() }
     }
@@ -79,6 +86,7 @@ fun SettingsRoute(viewModel: SettingsViewModel, modifier: Modifier = Modifier) {
         item(key = "sidebar") { SettingsChoices("settings.sidebar", null, listOf(SidebarMode.EXPANDED to tvText("settings.sidebarExpanded"), SidebarMode.ICONS to tvText("settings.sidebarIcons")), preferences.sidebar) { viewModel.change(PreferenceChange.Sidebar(it)) } }
         item(key = "startup") { SettingsChoices("settings.startupPage", null, StartupPage.entries.map { it to tvText(when (it) { StartupPage.RECOMMENDED -> "nav.recommend"; StartupPage.RANKS -> "nav.rank"; StartupPage.NEW_SERIES -> "nav.new"; StartupPage.HISTORY -> "nav.history"; StartupPage.FAVORITES -> "nav.favorites" }) }, preferences.startupPage) { viewModel.change(PreferenceChange.Startup(it)) } }
         item(key = "locale") { SettingsChoices("settings.language", null, listOf(AppLocale.SIMPLIFIED_CHINESE to "简体中文", AppLocale.TRADITIONAL_CHINESE to "繁體中文", AppLocale.JAPANESE to "日本語"), preferences.locale) { viewModel.change(PreferenceChange.Locale(it)) } }
+        item(key = "highResolutionUi") { SettingsToggle("settings.highResolutionUi", null, preferences.highResolutionUi) { viewModel.change(PreferenceChange.HighResolutionUi(it)) } }
         item(key = "direction") { SettingsChoices("settings.recommendationDirection", "settings.recommendationDirectionDescription", listOf(RecommendationDirection.ALL to tvText("settings.recommendationDirectionAll"), RecommendationDirection.LANDSCAPE to tvText("settings.recommendationDirectionLandscape"), RecommendationDirection.PORTRAIT to tvText("settings.recommendationDirectionPortrait")), preferences.recommendationDirection) { viewModel.change(PreferenceChange.Direction(it)) } }
         item(key = "autoCinema") { SettingsToggle("settings.autoCinema", "settings.autoCinemaDescription", preferences.autoCinema) { viewModel.change(PreferenceChange.AutoCinema(it)) } }
         item(key = "recommendationCinema") { SettingsToggle("settings.recommendationAutoCinema", "settings.recommendationAutoCinemaDescription", preferences.recommendationAutoCinema) { viewModel.change(PreferenceChange.RecommendationAutoCinema(it)) } }
@@ -178,8 +186,8 @@ private fun <T> SettingsChoices(titleKey: String, descriptionKey: String?, optio
     }
 }
 @Composable
-private fun SettingsToggle(titleKey: String, descriptionKey: String, enabled: Boolean, onChange: (Boolean) -> Unit) {
-    SettingsCard(tvText(titleKey), tvText(descriptionKey)) { TvButton(tvText(if (enabled) "settings.autoCinemaEnabled" else "settings.autoCinemaDisabled"), { onChange(!enabled) }, selected = enabled, focusKey = "settings:$titleKey") }
+private fun SettingsToggle(titleKey: String, descriptionKey: String?, enabled: Boolean, onChange: (Boolean) -> Unit) {
+    SettingsCard(tvText(titleKey), descriptionKey?.let { tvText(it) }) { TvButton(tvText(if (enabled) "settings.autoCinemaEnabled" else "settings.autoCinemaDisabled"), { onChange(!enabled) }, selected = enabled, focusKey = "settings:$titleKey") }
 }
 @Composable
 private fun SettingsModal(title: String, close: () -> Unit, content: @Composable ColumnScope.() -> Unit) {

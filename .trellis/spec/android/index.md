@@ -9,6 +9,7 @@ Read this file before writing native Kotlin. Find the `android-tv-native` migrat
 | Activity/navigation/overlays, detail return focus, player counters | [Navigation and focus](navigation-and-focus.md) |
 | Catalog/comment pagination, lazy-list boundary focus, default scroll policy | [Paging and scroll](paging-and-scroll.md) |
 | Models, endpoint mapping, account ownership, disk schema, direct upgrade | [Data and upgrade](data-and-upgrade.md) |
+| Startup display preference, 4K60 mode, UI buffer and logical sizing | [Display and UI resolution](display-and-ui-resolution.md) |
 | MPV/Surface/native patches, prefetch and media leases | [Playback and media](playback-and-media.md) |
 | EOF continuation/prompts/related autoplay, current-source diagnostic guidance | [Player completion and diagnostics](player-completion-and-diagnostics.md) |
 

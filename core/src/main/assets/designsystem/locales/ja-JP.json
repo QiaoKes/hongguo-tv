@@ -485,6 +485,8 @@
   "account.syncNow": "今すぐ同期",
   "account.login": "Hongguoアカウントにログイン",
   "settings.title": "設定",
+  "settings.highResolutionUi": "高精細表示",
+  "settings.restartRequired": "アプリの再起動後に反映されます",
   "settings.sidebar": "サイドバー表示方式",
   "settings.sidebarDescription": "サイドバーを常に展開するか、アイコンだけ表示するかを選択します。",
   "settings.sidebarExpanded": "展開表示",

@@ -2,6 +2,7 @@ package rocks.aston.hongguotv
 
 import android.content.ClipData
 import android.content.Intent
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
@@ -13,12 +14,17 @@ import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import java.io.File
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
+import rocks.aston.hongguotv.core.designsystem.TvViewport
 import rocks.aston.hongguotv.core.model.*
 import rocks.aston.hongguotv.feature.account.AccountViewModel
 import rocks.aston.hongguotv.feature.detail.*
@@ -28,10 +34,15 @@ import rocks.aston.hongguotv.feature.library.LibraryViewModel
 import rocks.aston.hongguotv.feature.player.PlayerViewModel
 import rocks.aston.hongguotv.feature.settings.SettingsViewModel
 import rocks.aston.hongguotv.platform.tvhome.TvHomeChannelManager
+import rocks.aston.hongguotv.platform.display.StartupDisplayPolicy
 
 class MainActivity : ComponentActivity() {
     private val container get() = (application as HongguoApplication).container
     private val navigation by lazy { ViewModelProvider(this)[AppNavigation::class.java] }
+    private val displayStartup by lazy { ViewModelProvider(this)[StartupDisplayState::class.java] }
+    private val displayPolicy = StartupDisplayPolicy()
+    private var displayReady by mutableStateOf(false)
+    private var displayViewport by mutableStateOf<StartupDisplayActivation?>(null)
     private var screens: ScreenModels? = null
     private var launchIntent: Intent? = null
     private var externalLaunchConsumed = false
@@ -61,8 +72,17 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+        lifecycleScope.launch {
+            container.startup.first { it.ready }
+            val config = resources.configuration
+            val activation = displayStartup.capture(container.settings.preferences.value.highResolutionUi,
+                config.screenWidthDp, config.screenHeightDp)
+            if (displayPolicy.apply(window, display, activation.enabled) != null) displayViewport = activation
+            displayReady = true
+        }
         lifecycleScope.launch { container.initialize() }
         setContent {
+          TvViewport(displayViewport?.widthDp, displayViewport?.heightDp) {
             AppRoot(container, navigation, screenModels = {
                 screens ?: ScreenModels(this, container, navigation).also { model ->
                     screens = model
@@ -79,7 +99,8 @@ class MainActivity : ComponentActivity() {
                     screens?.player?.closeAndFlush()
                     finish()
                 }
-            }, onExportDiagnostics = ::exportDiagnostics)
+            }, onExportDiagnostics = ::exportDiagnostics, platformReady = displayReady)
+          }
         }
     }
 
@@ -88,7 +109,7 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         externalLaunchConsumed = false
         launchIntent = intent
-        if (container.startup.value.ready) consumeLaunchIntent()
+        if (displayReady && screens != null) consumeLaunchIntent()
     }
 
     private fun consumeLaunchIntent() {
@@ -105,6 +126,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        displayPolicy.clearInvalidRequest(window, display)
         screens?.player?.setForeground(true)
         lifecycleScope.launch { container.updates.refreshInstallPermission() }
     }
@@ -113,6 +135,11 @@ class MainActivity : ComponentActivity() {
         screens?.player?.setForeground(false)
         container.scope.launch { container.accounts.cancelLogin() }
         super.onStop()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        displayPolicy.clearInvalidRequest(window, display)
     }
 
     private fun exportDiagnostics(text: String) {
