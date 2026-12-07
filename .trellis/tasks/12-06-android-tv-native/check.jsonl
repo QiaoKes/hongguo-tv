@@ -1,0 +1,13 @@
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "Single-owner data/model/unit/identity/cursor contracts across layers"}
+{"file": ".trellis/tasks/12-06-android-tv-native/research/ui-parity.md", "reason": "Source-backed parity, compatibility and review evidence: ui-parity"}
+{"file": ".trellis/tasks/12-06-android-tv-native/research/business-contracts.md", "reason": "Source-backed parity, compatibility and review evidence: business-contracts"}
+{"file": ".trellis/tasks/12-06-android-tv-native/research/playback-media.md", "reason": "Source-backed parity, compatibility and review evidence: playback-media"}
+{"file": ".trellis/tasks/12-06-android-tv-native/research/build-cleanup.md", "reason": "Source-backed parity, compatibility and review evidence: build-cleanup"}
+{"file": ".trellis/tasks/12-06-android-tv-native/research/reference-app.md", "reason": "Source-backed parity, compatibility and review evidence: reference-app"}
+{"file": ".trellis/tasks/12-06-android-tv-native/research/kotlin-toolchain-rules.md", "reason": "Source-backed parity, compatibility and review evidence: kotlin-toolchain-rules"}
+{"file": ".trellis/tasks/12-06-android-tv-native/research/plan-review.md", "reason": "Source-backed parity, compatibility and review evidence: plan-review"}
+{"file": ".trellis/tasks/12-06-android-tv-native/research/business-persistence.md", "reason": "Complete persistence, migration and rule contracts; read with business-contracts"}
+{"file": ".trellis/spec/android/index.md", "reason": "Current executable native Android TV contracts and quality gate"}
+{"file": ".trellis/spec/android/navigation-and-focus.md", "reason": "Current executable native Android TV contracts and quality gate"}
+{"file": ".trellis/spec/android/data-and-upgrade.md", "reason": "Current executable native Android TV contracts and quality gate"}
+{"file": ".trellis/spec/android/playback-and-media.md", "reason": "Current executable native Android TV contracts and quality gate"}

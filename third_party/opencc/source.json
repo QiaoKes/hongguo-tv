@@ -4,7 +4,7 @@
   "source": "https://github.com/BYVoid/OpenCC",
   "tree": "025f371dc76b598d77384fbdab90c937471844d8",
   "config": "s2twp",
-  "note": "Text exported by official OpenCC 1.4.2 opencc_dict from the same version wheel; default first alternatives are selected at build time. See docs/traditional-content.md.",
+  "note": "Text exported by official OpenCC 1.4.2 opencc_dict from the same version wheel; default first alternatives are selected at build time. Native asset regeneration and provenance: docs/native-build.md.",
   "files": [
     {
       "file": "CJK_Compatibility_Ideographs.txt.gz",

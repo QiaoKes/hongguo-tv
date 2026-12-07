@@ -8,7 +8,7 @@ from pathlib import Path
 import shutil
 import subprocess
 
-from prepare_mpv import ROOT, fetch
+from prepare_native_mpv import ROOT, fetch
 from rebuild_mpv_libraries import rebuild
 
 NDK_VERSION = '25.2.9519653'
@@ -16,9 +16,9 @@ MARKER = 'mpv_hongguo_audiotrack_instance_safe'
 REQUIRED_EXPORTS = (MARKER, 'mpv_lavc_set_java_vm', 'mpv_hongguo_mediacodec_reuse_safe')
 
 def build_key():
-    paths = [ROOT/'scripts/mpv_sources.json', ROOT/'scripts/build_patched_mpv.py',
+    paths = [ROOT/'native/mpv/mpv_sources.json', ROOT/'scripts/build_patched_mpv.py',
              ROOT/'scripts/rebuild_mpv_libraries.py']
-    paths += sorted((ROOT/'scripts/mpv-patches').glob('*.patch'))
+    paths += sorted((ROOT/'native/mpv/patches').glob('*.patch'))
     digest = hashlib.sha256()
     for path in paths:
         digest.update(str(path.relative_to(ROOT)).encode())
@@ -37,34 +37,34 @@ def verify_cached(directory):
         raise ValueError('Patched MPV cache identity, architecture or required symbols differ')
     return library
 
-def build(cache, output, work):
-    if os.environ.get('GITHUB_ACTIONS') != 'true':
-        raise RuntimeError('MPV native builds run only in GitHub Actions')
+def build(cache, output, work, sdk=None):
+    if os.uname().sysname != 'Linux':
+        raise RuntimeError('The pinned full MPV builder requires Linux; JNI-only preparation also supports macOS')
     try:
         library = verify_cached(output)
         print('Reusing verified patched arm64 MPV:', library)
         return
     except (OSError, ValueError):
         pass
-    pins = json.loads((ROOT/'scripts/mpv_sources.json').read_text())
+    pins = json.loads((ROOT/'native/mpv/mpv_sources.json').read_text())
     kit = work/'kit'
     (kit/'sources').mkdir(parents=True, exist_ok=False)
     for name, pin in pins.items():
         url = f'https://codeload.github.com/{pin["repo"]}/tar.gz/{pin["commit"]}'
         archive = fetch(url, pin['sha256'], cache/(name+'.tar.gz'))
         (kit/'sources'/(name+'.tar.gz')).symlink_to(archive.resolve())
-    (kit/'scripts').mkdir()
-    shutil.copytree(ROOT/'scripts/mpv-patches', kit/'scripts/mpv-patches')
+    (kit/'native/mpv').mkdir(parents=True)
+    shutil.copytree(ROOT/'native/mpv/patches', kit/'native/mpv/patches')
     source = work/'builder'
     rebuild(kit, source)
     scripts = source/'buildscripts'
-    sdk = Path(os.environ['ANDROID_HOME']).resolve()
+    sdk = Path(sdk if sdk is not None else os.environ['ANDROID_HOME']).resolve()
     ndk = sdk/'ndk'/NDK_VERSION
     if not ndk.is_dir():
         raise RuntimeError('Install Android NDK '+NDK_VERSION+' before building patched MPV')
     (scripts/'sdk').mkdir()
     (scripts/'sdk/android-sdk-linux').symlink_to(sdk)
-    env = dict(os.environ, cores=str(min(os.cpu_count() or 2, 4)))
+    env = dict(os.environ, ANDROID_HOME=str(sdk), cores=str(min(os.cpu_count() or 2, 4)))
     subprocess.run(['bash', 'build.sh', '--arch', 'arm64'], cwd=scripts, env=env, check=True)
     built = scripts/'prefix/arm64-v8a/lib/libmpv.so'
     tools = ndk/'toolchains/llvm/prebuilt/linux-x86_64/bin'
@@ -83,7 +83,7 @@ def build(cache, output, work):
                 'mpv_commit': pins['mpv']['commit'], 'ndk': NDK_VERSION,
                 'upstream_fix': '46fe3cded03a0505ad92830a5de7a98f1c5a592d',
                 'patches': {p.name: hashlib.sha256(p.read_bytes()).hexdigest()
-                            for p in sorted((ROOT/'scripts/mpv-patches').glob('*.patch'))}}
+                            for p in sorted((ROOT/'native/mpv/patches').glob('*.patch'))}}
     (output/'manifest.json').write_text(json.dumps(manifest, indent=2)+'\n')
     verify_cached(output)
 

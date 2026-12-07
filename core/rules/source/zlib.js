@@ -1,0 +1,1 @@
+module.exports={gzipSync:function(b,o){return __resolverHost.gzip(b,o&&o.level!=null?o.level:-1)},gunzipSync:function(b){return __resolverHost.gunzip(b)}};

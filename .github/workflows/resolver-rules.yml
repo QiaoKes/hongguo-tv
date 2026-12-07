@@ -30,52 +30,79 @@ jobs:
   publish:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-node@v4
         with:
-          go-version: '1.25.x'
-          cache-dependency-path: go.mod
-      - name: Verify the shared resolver and updater
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: core/rules/source/tooling/package-lock.json
+      - name: Verify locked generated rules and publisher contracts
         run: |
-          go run ./scripts/profile_codegen -check
-          go run ./scripts/resolver_js_codegen -check
-          go test -race ./core/internal/jsresolver ./core/internal/jsupdate ./core/internal/playbackprofile
-      - name: Clone public distribution repository
+          npm ci --ignore-scripts --no-audit --no-fund --prefix core/rules/source/tooling
+          node scripts/build_playback_rules.mjs --buffer --check
+          node --test scripts/tests/playback_rules_publish.test.mjs
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - name: Install Android compile SDK
+        run: sdkmanager 'platforms;android-36' 'build-tools;35.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+      - name: Prepare candidate without signing credentials
         env:
-          GH_TOKEN: ${{ secrets.HONGGUO_RELEASES_TOKEN }}
+          RULE_KIND: ${{ inputs.kind }}
+          RULE_VERSION: ${{ inputs.module_version }}
+          RULE_DISABLE: ${{ inputs.disable }}
         run: |
-          test -n "$GH_TOKEN"
-          gh auth setup-git
-          gh repo clone aston314/hongguo-tv-releases "$RUNNER_TEMP/public-rules" -- --depth 1
+          node scripts/publish_playback_rules.mjs prepare \
+            --kind "$RULE_KIND" --version "$RULE_VERSION" --disable "$RULE_DISABLE" \
+            --out "$RUNNER_TEMP/prepared-rules"
+      - name: Validate candidate with production Kotlin rule runtime
+        env:
+          PLAYBACK_RULE_CANDIDATE_DIR: ${{ runner.temp }}/prepared-rules
+        run: |
+          ./gradlew --no-daemon --build-cache --max-workers=2 --rerun-tasks :core:testDebugUnitTest \
+            --tests 'rocks.aston.hongguotv.core.rules.*'
+          test -f "$PLAYBACK_RULE_CANDIDATE_DIR/validated.json"
+      - name: Clone public distribution repository
+        run: git clone --depth 1 --branch main https://github.com/aston314/hongguo-tv-releases.git "$RUNNER_TEMP/public-rules"
       - name: Create and verify signed control
         env:
           PLAYBACK_RESOLVER_SIGNING_SEED: ${{ secrets.PLAYBACK_RESOLVER_SIGNING_SEED }}
           RULE_KIND: ${{ inputs.kind }}
           RULE_REVISION: ${{ inputs.revision }}
-          RULE_VERSION: ${{ inputs.module_version }}
-          RULE_DISABLE: ${{ inputs.disable }}
         run: |
           channel=resolver-js
           if [[ "$RULE_KIND" == json ]]; then channel=resolver-profile; fi
-          args=(-kind "$RULE_KIND" -revision "$RULE_REVISION" -version "$RULE_VERSION" -out "$RUNNER_TEMP/signed-rules")
+          args=(sign --prepared "$RUNNER_TEMP/prepared-rules" --revision "$RULE_REVISION" --out "$RUNNER_TEMP/signed-rules")
           previous="$RUNNER_TEMP/public-rules/$channel/manifest.json"
-          if [[ -f "$previous" ]]; then args+=(-previous "$previous"); fi
-          if [[ "$RULE_DISABLE" == true ]]; then args+=(-disable); fi
-          go run ./core/cmd/resolver-publish "${args[@]}"
+          if [[ -f "$previous" ]]; then args+=(--previous "$previous"); fi
+          node scripts/publish_playback_rules.mjs "${args[@]}"
       - name: Publish static rules without an application release
         env:
           RULE_KIND: ${{ inputs.kind }}
           GH_TOKEN: ${{ secrets.HONGGUO_RELEASES_TOKEN }}
         run: |
+          test -n "$GH_TOKEN"
           channel=resolver-js
           if [[ "$RULE_KIND" == json ]]; then channel=resolver-profile; fi
+          # Refresh before copying. A concurrent higher revision must never be rebased away.
+          git -C "$RUNNER_TEMP/public-rules" pull --ff-only origin main
+          args=(verify --kind "$RULE_KIND" --manifest "$RUNNER_TEMP/signed-rules/manifest.json" --artifact-root "$RUNNER_TEMP/signed-rules")
+          previous="$RUNNER_TEMP/public-rules/$channel/manifest.json"
+          if [[ -f "$previous" ]]; then args+=(--previous "$previous"); fi
+          node scripts/publish_playback_rules.mjs "${args[@]}"
           mkdir -p "$RUNNER_TEMP/public-rules/$channel"
           cp -R "$RUNNER_TEMP/signed-rules/". "$RUNNER_TEMP/public-rules/$channel/"
-          cd "$RUNNER_TEMP/public-rules"
-          git config user.name github-actions[bot]
-          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
-          git add "$channel"
-          git commit -m "chore: update signed playback resolver rules"
-          git pull --rebase origin main
-          git push origin main
+          gh auth setup-git
+          git -C "$RUNNER_TEMP/public-rules" config user.name github-actions[bot]
+          git -C "$RUNNER_TEMP/public-rules" config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          git -C "$RUNNER_TEMP/public-rules" add "$channel"
+          git -C "$RUNNER_TEMP/public-rules" commit -m "chore: update signed playback resolver rules"
+          # Reject a non-fast-forward race; rerun with a new revision rather than overwriting it.
+          git -C "$RUNNER_TEMP/public-rules" push origin HEAD:main

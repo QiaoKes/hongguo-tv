@@ -1,0 +1,136 @@
+Native Android TV application third-party inventory
+Reviewed: 2026-12-07
+
+Exact Gradle artifacts: 92 release runtime coordinates; 98 debug runtime coordinates.
+Six debug-only coordinates are labelled in third-party-index.json. Platform/BOM and
+multiplatform metadata coordinates are recorded separately in licenses/runtime-dependencies.json.
+Every listed software entry opens its full licence text and retained copyright/NOTICE.
+This record verifies dependencies and notice delivery; it is not legal compliance approval.
+
+Release versions include Kotlin 2.3.21 (empty JDK 7/8 compatibility artifacts 1.8.21),
+Compose UI/Foundation/Animation 1.10.3, Compose for TV Material 1.1.0, Activity 1.12.2,
+Lifecycle 2.10.0, Core 1.17.0, TV Provider 1.1.0, Coil 3.3.0, OkHttp 4.12.0,
+Okio 3.15.0, Coroutines 1.10.2, Serialization 1.9.0, Rhino 1.9.2,
+Bouncy Castle 1.83 and ZXing 3.5.3. All reachable external artifacts are listed below.
+
+Rhino includes MPL-2.0, V8 BSD-3-Clause and number-conversion MIT notices; the
+unmodified exact corresponding sources are linked from its notice text.
+Bouncy Castle retains the exact artifact's 2000–2023 MIT licence, NTRU CC0 source
+provenance, Serpent origin acknowledgement and public-domain implementation notices.
+OkHttp's bundled Public Suffix List has its own MPL-2.0 resource notice and source link.
+AndroidX Emoji2 embeds shaded FlatBuffers Java 1.12.0; it bundles no font file.
+AndroidX graphics-path's native C++/headers carry Apache-2.0 AOSP notices.
+
+The retained libmpv/FFmpeg distribution has its own pinned native inventory,
+source archive, patches and replacement tools. See native/mpv/ and mpv-notices.txt.
+The application JNI bridge is MIT licensed. Playback signing/rules/profile ports
+preserve GPL-3.0-only origins and corresponding source attribution.
+
+OpenCC 1.4.2 dictionary notices are retained. Buffer 6.0.3, the Browserify Buffer
+5.2.1 global shim, base64-js 1.5.1 and generated Babel helpers retain MIT notices;
+ieee754 1.2.1 retains BSD-3-Clause. Browserify is a build tool, not a shipped Node runtime.
+The inherited bracket-code emoji pack has source provenance but independently
+unconfirmed artwork permissions. Its provenance record grants no new licence.
+
+=== Exact external runtime artifacts ===
+androidx.activity:activity-compose:1.12.2
+androidx.activity:activity-ktx:1.12.2
+androidx.activity:activity:1.12.2
+androidx.annotation:annotation-experimental:1.4.1
+androidx.annotation:annotation-jvm:1.9.1
+androidx.appcompat:appcompat-resources:1.7.1
+androidx.arch.core:core-common:2.2.0
+androidx.arch.core:core-runtime:2.2.0
+androidx.autofill:autofill:1.0.0
+androidx.collection:collection-jvm:1.5.0
+androidx.collection:collection-ktx:1.5.0
+androidx.compose.animation:animation-android:1.10.3
+androidx.compose.animation:animation-core-android:1.10.3
+androidx.compose.foundation:foundation-android:1.10.3
+androidx.compose.foundation:foundation-layout-android:1.10.3
+androidx.compose.material:material-android:1.10.2 [debug only]
+androidx.compose.material:material-icons-core-android:1.7.8
+androidx.compose.material:material-ripple-android:1.10.2 [debug only]
+androidx.compose.runtime:runtime-android:1.10.3
+androidx.compose.runtime:runtime-annotation-android:1.10.3
+androidx.compose.runtime:runtime-retain-android:1.10.3
+androidx.compose.runtime:runtime-saveable-android:1.10.3
+androidx.compose.ui:ui-android:1.10.3
+androidx.compose.ui:ui-geometry-android:1.10.3
+androidx.compose.ui:ui-graphics-android:1.10.3
+androidx.compose.ui:ui-test-manifest:1.10.3 [debug only]
+androidx.compose.ui:ui-text-android:1.10.3
+androidx.compose.ui:ui-tooling-android:1.10.3 [debug only]
+androidx.compose.ui:ui-tooling-data-android:1.10.3 [debug only]
+androidx.compose.ui:ui-tooling-preview-android:1.10.3 [debug only]
+androidx.compose.ui:ui-unit-android:1.10.3
+androidx.compose.ui:ui-util-android:1.10.3
+androidx.concurrent:concurrent-futures:1.1.0
+androidx.core:core-ktx:1.17.0
+androidx.core:core-viewtree:1.0.0
+androidx.core:core:1.17.0
+androidx.customview:customview-poolingcontainer:1.0.0
+androidx.documentfile:documentfile:1.0.0
+androidx.dynamicanimation:dynamicanimation:1.0.0
+androidx.emoji2:emoji2:1.4.0
+androidx.exifinterface:exifinterface:1.4.1
+androidx.graphics:graphics-path:1.0.1
+androidx.interpolator:interpolator:1.0.0
+androidx.legacy:legacy-support-core-utils:1.0.0
+androidx.lifecycle:lifecycle-common-jvm:2.10.0
+androidx.lifecycle:lifecycle-livedata-core-ktx:2.10.0
+androidx.lifecycle:lifecycle-livedata-core:2.10.0
+androidx.lifecycle:lifecycle-livedata:2.10.0
+androidx.lifecycle:lifecycle-process:2.10.0
+androidx.lifecycle:lifecycle-runtime-android:2.10.0
+androidx.lifecycle:lifecycle-runtime-compose-android:2.10.0
+androidx.lifecycle:lifecycle-runtime-ktx-android:2.10.0
+androidx.lifecycle:lifecycle-viewmodel-android:2.10.0
+androidx.lifecycle:lifecycle-viewmodel-compose-android:2.10.0
+androidx.lifecycle:lifecycle-viewmodel-ktx:2.10.0
+androidx.lifecycle:lifecycle-viewmodel-savedstate-android:2.10.0
+androidx.lifecycle:lifecycle-viewmodel:2.10.0
+androidx.loader:loader:1.0.0
+androidx.localbroadcastmanager:localbroadcastmanager:1.0.0
+androidx.navigationevent:navigationevent-android:1.0.1
+androidx.navigationevent:navigationevent-compose-android:1.0.1
+androidx.print:print:1.0.0
+androidx.profileinstaller:profileinstaller:1.4.1
+androidx.savedstate:savedstate-android:1.4.0
+androidx.savedstate:savedstate-compose-android:1.4.0
+androidx.savedstate:savedstate-ktx:1.4.0
+androidx.startup:startup-runtime:1.1.1
+androidx.tracing:tracing:1.2.0
+androidx.transition:transition:1.6.0
+androidx.tv:tv-material:1.1.0
+androidx.tvprovider:tvprovider:1.1.0
+androidx.vectordrawable:vectordrawable-animated:1.1.0
+androidx.vectordrawable:vectordrawable:1.1.0
+androidx.versionedparcelable:versionedparcelable:1.1.1
+androidx.window:window-core-android:1.5.0
+androidx.window:window:1.5.0
+com.google.accompanist:accompanist-drawablepainter:0.37.3
+com.google.guava:listenablefuture:1.0
+com.google.zxing:core:3.5.3
+com.squareup.okhttp3:okhttp:4.12.0
+com.squareup.okio:okio-jvm:3.15.0
+io.coil-kt.coil3:coil-android:3.3.0
+io.coil-kt.coil3:coil-compose-android:3.3.0
+io.coil-kt.coil3:coil-compose-core-android:3.3.0
+io.coil-kt.coil3:coil-core-android:3.3.0
+io.coil-kt.coil3:coil-network-core-android:3.3.0
+io.coil-kt.coil3:coil-network-okhttp-jvm:3.3.0
+org.bouncycastle:bcprov-jdk18on:1.83
+org.jetbrains.kotlin:kotlin-stdlib-jdk7:1.8.21
+org.jetbrains.kotlin:kotlin-stdlib-jdk8:1.8.21
+org.jetbrains.kotlin:kotlin-stdlib:2.3.21
+org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2
+org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.10.2
+org.jetbrains.kotlinx:kotlinx-serialization-core-jvm:1.9.0
+org.jetbrains.kotlinx:kotlinx-serialization-json-jvm:1.9.0
+org.jetbrains:annotations:23.0.0
+org.jspecify:jspecify:1.0.0
+org.mozilla:rhino:1.9.2
+
+Full machine-readable index: licenses/third-party-index.json
+Source, POM, artifact and text hashes: repository licenses/runtime-dependencies.json

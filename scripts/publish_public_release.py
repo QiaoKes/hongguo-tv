@@ -10,6 +10,8 @@ import shutil
 import re
 import zipfile
 from urllib.parse import quote
+from package_mpv_sources import expected_entries, HEADER_FILE
+from prepare_native_mpv import PINS
 
 REPOSITORY = 'aston314/hongguo-tv-releases'
 
@@ -59,15 +61,8 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 def verify_library_kit(path, pins=None):
-    if pins is None: pins = json.loads((Path(__file__).parent / 'mpv_sources.json').read_text())
-    bridge = {'android/mpv-jni/bridge.cpp', 'android/mpv-jni/media_codec_layout_parser.h', 'android/mpv-jni/LICENSE',
-        'android/app/src/mpv/java/rocks/aston/hongguotv/MPVLib.java',
-        'scripts/prepare_mpv.py', 'scripts/mpv_sources.json',
-        'scripts/replace_mpv_library.py', 'scripts/rebuild_mpv_libraries.py',
-        'scripts/build_patched_mpv.py', 'scripts/mpv-patches/0001-audiotrack-multi-instance.patch',
-        'docs/mpv-library-source.md', 'android/mpv-jni/include/mpv/client.h',
-        'BINARY-PINS.json', 'NOTICE.txt', 'KIT-SHA256SUMS.txt'}
-    expected = bridge | {'sources/' + name + '.tar.gz' for name in pins}
+    if pins is None: pins = json.loads((Path(__file__).resolve().parents[1] / 'native/mpv/mpv_sources.json').read_text())
+    expected = expected_entries(pins)
     with zipfile.ZipFile(path) as kit:
         if len(kit.namelist()) != len(expected) or set(kit.namelist()) != expected:
             raise ValueError('Library kit contains missing or unapproved files')
@@ -77,8 +72,14 @@ def verify_library_kit(path, pins=None):
             if hashlib.sha256(kit.read(name)).hexdigest() != checksum: raise ValueError('Library kit file differs: ' + name)
         for name, pin in pins.items():
             if sums['sources/' + name + '.tar.gz'] != pin['sha256']: raise ValueError('Wrong corresponding library source')
-        if json.loads(kit.read('scripts/mpv_sources.json')) != pins:
+        if json.loads(kit.read('native/mpv/mpv_sources.json')) != pins:
             raise ValueError('Library source metadata differs')
+        if json.loads(kit.read('native/mpv/binary-pins.json')) != PINS:
+            raise ValueError('Library binary pins differ')
+        binary_pins = json.loads(kit.read('BINARY-PINS.json'))
+        binary_pins.pop('prepared', None)
+        if binary_pins != PINS or sums[HEADER_FILE] != PINS['clientHeader']['sha256']:
+            raise ValueError('Library header/binary provenance differs')
 
 def parse_sums(text):
     result = {}
@@ -107,9 +108,7 @@ def verify_bundle(directory):
     base = f'https://github.com/{REPOSITORY}/releases/download/v{version}/'
     if manifest['download_url'] != base + apk.name: raise ValueError('Invalid public download URL')
     binaries.append(apk)
-    # The private signed release may carry the LGPL source kit. The
-    # public download release intentionally omits it to keep the user
-    # download repository small; APK users do not need the kit.
+    # Corresponding source stays available alongside a newly distributed binary.
     if 'library_source' in manifest:
         source = directory / f'hongguo-tv-mpv-library-source-{version}.zip'
         info = manifest.get('library_source', {})
@@ -132,17 +131,21 @@ def read_channel(channel):
     return None, None
 
 def stage_public_bundle(source, destination):
-    """Copy exact signed APK bytes; retain only public manifests and checksums."""
+    """Copy exact APK/source bytes, public manifests and their checksums."""
     manifests, _ = verify_bundle(source)
     destination.mkdir(parents=True, exist_ok=True)
     binaries = []
     for channel, original in manifests.items():
         manifest = dict(original)
-        manifest.pop('library_source', None)
         filename = manifest['download_url'].rsplit('/', 1)[-1]
         target = destination / filename
         shutil.copyfile(source / filename, target)
         binaries.append(target)
+        if 'library_source' in manifest:
+            source_name = manifest['library_source']['name']
+            target_source = destination / source_name
+            shutil.copyfile(source / source_name, target_source)
+            binaries.append(target_source)
         (destination / channel).write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + '\n')
     (destination / 'SHA256SUMS.txt').write_text(''.join(digest(p) + '  ' + p.name + '\n' for p in binaries))
     verify_bundle(destination)

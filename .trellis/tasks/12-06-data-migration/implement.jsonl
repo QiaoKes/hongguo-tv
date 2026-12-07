@@ -1,0 +1,3 @@
+{"file": ".trellis/tasks/12-06-android-tv-native/research/business-contracts.md", "reason": "implement evidence for data-migration"}
+{"file": ".trellis/tasks/12-06-android-tv-native/research/ui-parity.md", "reason": "implement evidence for data-migration"}
+{"file": ".trellis/tasks/12-06-android-tv-native/research/business-persistence.md", "reason": "Complete persistence, migration and rule contracts; read with business-contracts"}

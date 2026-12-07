@@ -1,0 +1,4 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <!-- Project-authored regular five-point star; see assets/player/icons-source.json. -->
+    <path android:pathData="M12.000,2.000 L14.645,8.359 L21.511,8.910 L16.280,13.391 L17.878,20.090 L12.000,16.500 L6.122,20.090 L7.720,13.391 L2.489,8.910 L9.355,8.359 Z" android:fillColor="#FFFFFF" android:strokeColor="#FFFFFF" android:strokeWidth="1.8" android:strokeLineJoin="round"/>
+</vector>

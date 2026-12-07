@@ -1,0 +1,31 @@
+{
+  "source": "core/cmd/hongguotv/ui/index.html SVG sprite, v2 commit dbe3517",
+  "sourceSha256": "0f1fd402039a10478ae530dff3e6d661e27a67a53f32ef08c03115e17da68721",
+  "conversion": "Original paths retained; SVG rect/circle geometry converted to equivalent Android vector paths; currentColor becomes tintable white.",
+  "icons": {
+    "play": "play",
+    "pause": "pause",
+    "episodes": "episodes",
+    "seasons": "seasons",
+    "quality": "quality",
+    "speed": "speed",
+    "diagnostics": "diagnostics",
+    "danmaku": "danmaku",
+    "danmaku_off": "danmaku-off",
+    "send": "send-danmaku",
+    "fullscreen": "fullscreen",
+    "fullscreen_exit": "fullscreen-exit",
+    "rank": "rank"
+  },
+  "projectAuthoredOverrides": {
+    "favorite": {
+      "resources": [
+        "player_ic_favorite.xml",
+        "player_ic_favorite_filled.xml"
+      ],
+      "reason": "User-requested five-point favorite star replaces the baseline heart. Outline means not saved; solid means saved. Favorite behavior, focus key and accessibility semantics are unchanged.",
+      "geometry": "Project-authored regular ten-vertex polygon: center (12,12), alternating outer radius 10 / inner radius 4.5, first angle -90 degrees, 36-degree increments; 24x24 viewport and 1.8-unit rounded stroke.",
+      "source": "Original project geometry; no external icon source."
+    }
+  }
+}

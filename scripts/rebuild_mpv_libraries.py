@@ -46,7 +46,7 @@ def rebuild(kit, out):
         if folder.name not in ('ffmpeg','mpv'): continue
         for patch in sorted(folder.glob('*.patch')):
             apply_source_patch(deps/folder.name, patch)
-    for patch in sorted((kit/'scripts/mpv-patches').glob('*.patch')):
+    for patch in sorted((kit/'native/mpv/patches').glob('*.patch')):
         apply_source_patch(deps/'mpv', patch)
     shutil.copyfile(scripts/'flavors/default.sh', scripts/'scripts/ffmpeg.sh')
     print('Prepared exact sources/default patches. See docs/mpv-library-source.md for toolchain and build commands.')

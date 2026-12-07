@@ -1,0 +1,357 @@
+package rocks.aston.hongguotv.feature.player
+
+import android.graphics.Bitmap
+import android.view.Surface
+import android.view.SurfaceView
+import androidx.lifecycle.ViewModelStore
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.test.*
+import org.junit.Assert.*
+import org.junit.Test
+import rocks.aston.hongguotv.core.model.*
+import rocks.aston.hongguotv.core.playback.*
+import java.lang.reflect.Proxy
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class PlayerViewModelTest {
+    private val guest = RequestContext("",0)
+    private class Lease(val video: String): MediaLease {
+        var closed = false
+        override val media = PreparedMedia(video,"s",video,"http://127.0.0.1/minireel-proxy/media/000000000000000000000000.mp4","720P",listOf("720P"),"h264",1280,720,60_000,null,MediaDiagnostics())
+        override fun close() { closed = true }
+    }
+    private class Engine: PlaybackController {
+        override val state = MutableStateFlow(PlaybackSnapshot(null))
+        override val events = MutableSharedFlow<PlaybackEvent>(extraBufferCapacity = 20)
+        var plays = 0; var stops = 0; var sequence = 0L
+        var playIntent = true
+        override fun play(identity: PlaybackIdentity,source: PreparedMedia,startMs:Long,playWhenReady:Boolean) {
+            plays++; playIntent = playWhenReady; state.value = PlaybackSnapshot(identity,PlaybackSourceIdentity(identity,++sequence,source.id),PlaybackPhase.PREPARING,positionMs = startMs,durationMs = source.durationMs ?: 0)
+        }
+        fun ready() { val old = state.value; state.value = old.copy(phase = if (playIntent) PlaybackPhase.PLAYING else PlaybackPhase.PAUSED,firstFrameReady = true); events.tryEmit(PlaybackEvent.PresentationReady(old.source!!,1280,720)) }
+        override fun attachSurface(surface:Surface,epoch:Long,width:Int,height:Int) {}
+        override fun detachSurface(epoch:Long) {}
+        override fun bindSurfaceView(view:SurfaceView?) {}
+        override suspend fun captureBackdrop():Bitmap? = null
+        override fun pause() { playIntent = false; state.value = state.value.copy(phase = PlaybackPhase.PAUSED) }
+        override fun resume() { playIntent = true; state.value = state.value.copy(phase = PlaybackPhase.PLAYING) }
+        override fun seekTo(positionMs:Long) { state.value = state.value.copy(positionMs = positionMs) }
+        override fun setSpeed(speed:Double) {}
+        override fun setDecodeMode(mode:DecodeMode) {}
+        override fun setVolume(volume:Double) {}
+        override fun setMuted(muted:Boolean) {}
+        override fun setForeground(foreground:Boolean) {}
+        override fun setVideoVisible(visible:Boolean) {}
+        override fun requestDiagnostics() {}
+        override fun prepareCandidate(ticket:String,source:PreparedMedia) {}
+        override fun cancelCandidate(ticket:String?) {}
+        override suspend fun stop() { stops++; state.value = PlaybackSnapshot(null) }
+        override suspend fun close() { stop() }
+    }
+    private class Accounts: AccountRepository {
+        override val state = MutableStateFlow(AccountState(RequestContext("",0)))
+        override suspend fun initialize() {}
+        override suspend fun refresh(context:RequestContext) {}
+        override suspend fun requestPhoneCode(phone:String,countryCode:String) { error("Not called") }
+        override suspend fun loginWithPhoneCode(phone:String,countryCode:String,code:String) { error("Not called") }
+        override suspend fun loginWithAppCode(phone:String,countryCode:String,code:String) { error("Not called") }
+        override suspend fun confirmOutgoingSms() { error("Not called") }
+        override suspend fun startQrLogin() { error("Not called") }
+        override suspend fun cancelLogin() {}
+        override suspend fun logout(context:RequestContext) {}
+        override suspend fun importGuestHistory(context:RequestContext) = GuestHistoryImport(0,0)
+    }
+    private class Settings: SettingsRepository {
+        override val preferences = MutableStateFlow(AppPreferences(playback = PlaybackPreferences(prefetch = PrefetchMode.DISABLED)))
+        override val searchHistory = MutableStateFlow(emptyList<String>())
+        override suspend fun initialize() = MigrationReport(true,emptySet())
+        override suspend fun update(change:PreferenceChange) {}
+        override suspend fun recordSearch(query:String) {}
+        override suspend fun removeSearch(query:String) {}
+        override suspend fun clearSearchHistory() {}
+        override suspend fun markAnnouncementRead(id:String) {}
+        override suspend fun isAnnouncementRead(id:String) = false
+    }
+    private class Input: PhoneInputRepository {
+        override val state = MutableStateFlow(PhoneInputState())
+        override val submissions = MutableSharedFlow<PhoneInputSubmission>()
+        var result: CompletableDeferred<PhoneInputSession>? = null
+        val canceled = mutableListOf<String>()
+        override suspend fun initialize() {}
+        override suspend fun acquireSearchLease():PhoneInputLease = error("Not called")
+        override suspend fun renewSearchLease(leaseId:String):PhoneInputLease = error("Not called")
+        override suspend fun releaseSearchLease(leaseId:String) {}
+        override suspend fun startEditor(purpose:PhoneInputPurpose,initialValue:String,countryCode:String):PhoneInputSession = result?.await() ?: error("Not called")
+        override suspend fun cancelEditor(sessionId:String) { canceled += sessionId }
+        override suspend fun acknowledge(submissionId:String,sessionId:String) {}
+        override suspend fun close() {}
+    }
+    private class Rules: RuleUpdateRepository {
+        override val state = MutableStateFlow(RuleUpdateState())
+        override val customDevice = MutableStateFlow(CustomPlaybackDevice())
+        override suspend fun setCustomDevice(value:CustomPlaybackDevice) {}
+        override suspend fun importExistingArtifacts() = MigrationReport(true,emptySet())
+        override suspend fun initialize() {}
+        override suspend fun check() {}
+        override suspend fun applyAvailable() {}
+        override suspend fun rollback(kind:RuleArtifactKind) {}
+        override suspend fun setRepairEnabled(enabled:Boolean) {}
+    }
+    private class Library(private val owner:RequestContext): LibraryRepository {
+        override val state = MutableStateFlow(LibraryState(owner))
+        val progress = mutableListOf<Pair<RequestContext,PlaybackProgress>>()
+        val watches = mutableListOf<Pair<RequestContext,WatchBatch>>()
+        override fun observeStatistics(context:RequestContext) = flowOf(WatchStatistics(context,"",0,null,emptyList()))
+        override suspend fun load(context:RequestContext) {}
+        override suspend fun page(context:RequestContext,query:LibraryQuery,cursor:PageCursor?) = Page<LibraryEntry>(emptyList())
+        override suspend fun progress(context:RequestContext,seriesId:String):LibraryEntry? = null
+        override suspend fun saveProgress(context:RequestContext,progress:PlaybackProgress):MutationReceipt { this.progress += context to progress; return MutationReceipt(context,MutationAcknowledgement.LOCAL_COMMITTED) }
+        override suspend fun setFavorite(context:RequestContext,drama:Drama,favorite:Boolean) = MutationReceipt(context,MutationAcknowledgement.LOCAL_COMMITTED)
+        override suspend fun setVideoLike(context:RequestContext,drama:Drama,videoId:String,episode:Int,liked:Boolean) = MutationReceipt(context,MutationAcknowledgement.SERVER_CONFIRMED)
+        override suspend fun remove(context:RequestContext,kind:LibraryKind,seriesIds:Set<String>) = MutationReceipt(context,MutationAcknowledgement.LOCAL_COMMITTED)
+        override suspend fun clear(context:RequestContext,kind:LibraryKind) = MutationReceipt(context,MutationAcknowledgement.LOCAL_COMMITTED)
+        override suspend fun synchronize(context:RequestContext) {}
+        override suspend fun setFollow(context:RequestContext,drama:Drama,followed:Boolean) = FollowState(drama.seriesId,followed)
+        override suspend fun setReservation(context:RequestContext,drama:Drama,reserved:Boolean) = ReservationState(drama.seriesId,null,reserved)
+        override suspend fun notifications(context:RequestContext,forceRefresh:Boolean) = NotificationInbox(emptyList(),0,null)
+        override suspend fun markNotificationsRead(context:RequestContext,ids:Set<String>) {}
+        override suspend fun markNotificationPopupsSeen(context:RequestContext,ids:Set<String>) {}
+        override suspend fun recordWatch(context:RequestContext,batch:WatchBatch) { watches += context to batch }
+        override suspend fun resetStatistics(context:RequestContext) = WatchStatistics(context,"new",0,null,emptyList())
+    }
+    private inline fun <reified T> unused(): T = Proxy.newProxyInstance(T::class.java.classLoader,arrayOf(T::class.java)) { _,method,_ -> error("Unexpected call ${method.name}") } as T
+    private class Media: MediaRepository {
+        override val cacheState = MutableStateFlow(MediaCacheState(0,0,0))
+        val leases = mutableListOf<Lease>()
+        val prefetchRequests = mutableListOf<MediaRequest>()
+        var prepareGate: CompletableDeferred<Unit>? = null
+        override suspend fun prepare(request:MediaRequest):MediaLease { prepareGate?.await(); return Lease(request.videoId).also { leases += it } }
+        override suspend fun prefetch(request:MediaRequest):MediaLease { prefetchRequests += request; return Lease(request.videoId) }
+        override suspend fun clearCache() {}
+        override suspend fun close() {}
+    }
+    private fun detail(id:String) = SeriesDetail(Drama(id,"Title $id",episodeCount = 2),listOf(Episode(1,id+"1"),Episode(2,id+"2")))
+
+    @Test fun partialAndFullPrefetchSendExplicitMediaReadingModes() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        try {
+            for ((preference,readingMode) in listOf(PrefetchMode.PARTIAL to ReadingMode.RANGE,PrefetchMode.FULL to ReadingMode.SEQUENTIAL)) {
+                val engine = Engine(); val media = Media(); val settings = Settings()
+                settings.preferences.value = AppPreferences(playback = PlaybackPreferences(prefetch = preference))
+                val series = object: SeriesRepository {
+                    override suspend fun detail(context:RequestContext,seriesId:String,contentType:String) = detail(seriesId)
+                    override suspend fun seasons(context:RequestContext,seriesId:String) = emptyList<SeriesSeason>()
+                    override suspend fun nextSeason(context:RequestContext,seriesId:String):SeriesSeason? = null
+                    override suspend fun continuation(context:RequestContext,seriesId:String) = SeasonContinuation(1,null,SeasonContinuationSource.PRIMARY_SELECTOR,true,true)
+                }
+                val vm = PlayerViewModel(engine,media,series,unused(),Library(guest),unused(),settings,Accounts(),Input(),Rules(),unused(),{ testScheduler.currentTime },{ 1_000_000+testScheduler.currentTime })
+                val store = ViewModelStore().apply { put("player",vm) }
+                try {
+                    runCurrent(); vm.open(PlayIntent("10")); runCurrent(); engine.ready(); runCurrent()
+                    advanceTimeBy(12_000); runCurrent()
+                    assertEquals(1,media.prefetchRequests.size)
+                    val request = media.prefetchRequests.single()
+                    assertEquals(readingMode,request.readingMode)
+                    assertEquals(MediaPurpose.PREFETCH,request.purpose)
+                    assertEquals("102",request.videoId)
+                    vm.closeAndFlush(); runCurrent()
+                } finally { store.clear(); runCurrent() }
+            }
+        } finally { Dispatchers.resetMain() }
+    }
+
+    @Test fun firstInstallRecordsWatchWithLegalEmptyStatisticsRevision() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val engine = Engine(); val media = Media(); val accounts = Accounts(); val library = Library(guest)
+        val series = object: SeriesRepository {
+            override suspend fun detail(context:RequestContext,seriesId:String,contentType:String) = detail(seriesId)
+            override suspend fun seasons(context:RequestContext,seriesId:String) = emptyList<SeriesSeason>()
+            override suspend fun nextSeason(context:RequestContext,seriesId:String):SeriesSeason? = null
+            override suspend fun continuation(context:RequestContext,seriesId:String) = SeasonContinuation(1,null,SeasonContinuationSource.PRIMARY_SELECTOR,true,true)
+        }
+        val vm = PlayerViewModel(engine,media,series,unused(),library,unused(),Settings(),accounts,Input(),Rules(),unused(),{ testScheduler.currentTime },{ 1_000_000+testScheduler.currentTime })
+        val store = ViewModelStore().apply { put("player",vm) }
+        try {
+            runCurrent(); vm.open(PlayIntent("10")); runCurrent(); engine.ready(); runCurrent()
+            repeat(12) {
+                advanceTimeBy(1_000)
+                engine.state.value = engine.state.value.copy(positionMs = (it+1)*1_000L)
+                runCurrent()
+            }
+            assertTrue(library.watches.isNotEmpty())
+            assertTrue(library.watches.all { it.first == guest && it.second.revision == "" })
+            assertTrue(library.watches.sumOf { it.second.segments.sumOf { segment -> segment.durationMs } } >= 10_000)
+            vm.closeAndFlush(); runCurrent()
+        } finally { store.clear(); runCurrent(); Dispatchers.resetMain() }
+    }
+
+    @Test fun closingComposerRetiresAStillCreatingPhoneEditor() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val input = Input().apply { result = CompletableDeferred() }
+        val vm = PlayerViewModel(Engine(),Media(),unused(),unused(),Library(guest),unused(),Settings(),Accounts(),input,Rules(),unused(),{ testScheduler.currentTime },{ 1_000_000+testScheduler.currentTime })
+        val store = ViewModelStore().apply { put("player",vm) }
+        try {
+            runCurrent(); vm.showPanel(PlayerPanel.DANMAKU_COMPOSER); vm.startPhoneEditor()
+            vm.closePanel(); runCurrent()
+            input.result!!.complete(PhoneInputSession("late-editor",PhoneInputPurpose.DANMAKU,PhoneInputPhase.WAITING,"",null)); runCurrent()
+            assertNull(vm.state.value.phoneEditor); assertEquals(listOf("late-editor"),input.canceled)
+            vm.closeAndFlush(); runCurrent()
+        } finally { store.clear(); runCurrent(); Dispatchers.resetMain() }
+    }
+
+    @Test fun pauseWhilePreparingSurvivesVisibilityAndForegroundChanges() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val engine = Engine(); val media = Media(); val accounts = Accounts()
+        val gate = CompletableDeferred<Unit>().also { media.prepareGate = it }
+        val series = object: SeriesRepository {
+            override suspend fun detail(context:RequestContext,seriesId:String,contentType:String) = detail(seriesId)
+            override suspend fun seasons(context:RequestContext,seriesId:String) = emptyList<SeriesSeason>()
+            override suspend fun nextSeason(context:RequestContext,seriesId:String):SeriesSeason? = null
+            override suspend fun continuation(context:RequestContext,seriesId:String) = SeasonContinuation(1,null,SeasonContinuationSource.PRIMARY_SELECTOR,true,true)
+        }
+        val vm = PlayerViewModel(engine,media,series,unused(),Library(guest),unused(),Settings(),accounts,Input(),Rules(),unused(),{ testScheduler.currentTime },{ 1_000_000+testScheduler.currentTime })
+        val store = ViewModelStore().apply { put("player",vm) }
+        try {
+            runCurrent(); vm.open(PlayIntent("10")); runCurrent()
+            assertTrue(vm.state.value.preparing)
+            vm.togglePause(); gate.complete(Unit); runCurrent(); engine.ready(); runCurrent()
+            assertFalse(engine.playIntent); assertEquals(PlaybackPhase.PAUSED,vm.state.value.playback.phase)
+            vm.setVisible(false); vm.setVisible(true); vm.setForeground(false); vm.setForeground(true); runCurrent()
+            assertFalse(engine.playIntent)
+            vm.togglePause(); runCurrent(); assertTrue(engine.playIntent)
+            vm.closeAndFlush(); runCurrent()
+        } finally { store.clear(); runCurrent(); Dispatchers.resetMain() }
+    }
+
+    @Test fun hiddenPreparationWaitsForVisibleStageBeforePlaying() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val engine = Engine(); val media = Media(); val accounts = Accounts()
+        val gate = CompletableDeferred<Unit>().also { media.prepareGate = it }
+        val series = object: SeriesRepository {
+            override suspend fun detail(context:RequestContext,seriesId:String,contentType:String) = detail(seriesId)
+            override suspend fun seasons(context:RequestContext,seriesId:String) = emptyList<SeriesSeason>()
+            override suspend fun nextSeason(context:RequestContext,seriesId:String):SeriesSeason? = null
+            override suspend fun continuation(context:RequestContext,seriesId:String) = SeasonContinuation(1,null,SeasonContinuationSource.PRIMARY_SELECTOR,true,true)
+        }
+        val vm = PlayerViewModel(engine,media,series,unused(),Library(guest),unused(),Settings(),accounts,Input(),Rules(),unused(),{ testScheduler.currentTime },{ 1_000_000+testScheduler.currentTime })
+        val store = ViewModelStore().apply { put("player",vm) }
+        try {
+            runCurrent(); vm.open(PlayIntent("10")); runCurrent(); vm.setVisible(false)
+            gate.complete(Unit); runCurrent(); engine.ready(); runCurrent()
+            assertFalse(engine.playIntent)
+            vm.setVisible(true); runCurrent(); assertTrue(engine.playIntent)
+            vm.closeAndFlush(); runCurrent()
+        } finally { store.clear(); runCurrent(); Dispatchers.resetMain() }
+    }
+
+    @Test fun replacementPreservesPrimaryAndOldLeaseUntilNewPresentation() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val engine = Engine(); val accounts = Accounts(); val media = Media(); val library = Library(guest)
+        library.state.value = LibraryState(guest,listOf(LibraryEntry(Drama("10","Title 10"),favoriteAtMs = 1,likedVideos = listOf(LikedVideo("101",1,1)))))
+        val series = object: SeriesRepository {
+            override suspend fun detail(context:RequestContext,seriesId:String,contentType:String) = detail(seriesId)
+            override suspend fun seasons(context:RequestContext,seriesId:String) = emptyList<SeriesSeason>()
+            override suspend fun nextSeason(context:RequestContext,seriesId:String):SeriesSeason? = null
+            override suspend fun continuation(context:RequestContext,seriesId:String) = SeasonContinuation(1,null,SeasonContinuationSource.PRIMARY_SELECTOR,true,true)
+        }
+        val engagement = object: EngagementRepository {
+            override suspend fun engagement(context:RequestContext,seriesId:String,videoId:String) = Engagement(seriesId,videoId)
+            override suspend fun discussions(context:RequestContext,query:DiscussionQuery,cursor:PageCursor?) = DiscussionPage(Page(emptyList()),0)
+            override suspend fun publish(context:RequestContext,publication:DiscussionPublication):DiscussionItem = error("Not called")
+            override suspend fun setDiscussionLike(context:RequestContext,itemId:String,liked:Boolean) = MutationReceipt(context,MutationAcknowledgement.SERVER_CONFIRMED)
+            override suspend fun deleteDiscussion(context:RequestContext,itemId:String) = MutationReceipt(context,MutationAcknowledgement.SERVER_CONFIRMED)
+        }
+        val vm = PlayerViewModel(engine,media,series,unused(),library,engagement,Settings(),accounts,Input(),Rules(),unused(),{ testScheduler.currentTime },{ 1_000_000+testScheduler.currentTime })
+        val store = ViewModelStore().apply { put("player",vm) }
+        try {
+            runCurrent(); vm.open(PlayIntent("10")); runCurrent(); engine.ready(); runCurrent()
+            assertEquals(1,engine.plays); val first = media.leases.single(); assertFalse(first.closed)
+            assertTrue(vm.state.value.favorite); assertTrue(vm.state.value.liked)
+            vm.playEpisode(Episode(2,"102")); runCurrent()
+            assertEquals(2,engine.plays); assertEquals(0,engine.stops); assertFalse(first.closed)
+            assertTrue(vm.state.value.favorite); assertFalse(vm.state.value.liked)
+            engine.ready(); runCurrent(); assertTrue(first.closed); assertFalse(media.leases.last().closed)
+            assertTrue(library.progress.all { it.first == guest })
+            vm.closeAndFlush(); runCurrent(); assertTrue(media.leases.last().closed)
+        } finally { store.clear(); runCurrent(); Dispatchers.resetMain() }
+    }
+    @Test fun accountSwitchDiscardsNonCancellableOldDirectoryBeforePlayback() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val engine = Engine(); val accounts = Accounts(); val media = Media(); val gate = CompletableDeferred<Unit>()
+        val series = object: SeriesRepository {
+            override suspend fun detail(context:RequestContext,seriesId:String,contentType:String):SeriesDetail = withContext(NonCancellable) { gate.await(); detail(seriesId) }
+            override suspend fun seasons(context:RequestContext,seriesId:String) = emptyList<SeriesSeason>()
+            override suspend fun nextSeason(context:RequestContext,seriesId:String):SeriesSeason? = null
+            override suspend fun continuation(context:RequestContext,seriesId:String) = SeasonContinuation(1,null,SeasonContinuationSource.PRIMARY_SELECTOR,true,true)
+        }
+        val vm = PlayerViewModel(engine,media,series,unused(),Library(guest),unused(),Settings(),accounts,Input(),Rules(),unused(),{ testScheduler.currentTime },{ 1_000_000+testScheduler.currentTime })
+        val store = ViewModelStore().apply { put("player",vm) }
+        try {
+            runCurrent(); vm.open(PlayIntent("10")); runCurrent()
+            accounts.state.value = AccountState(RequestContext("new-owner",1)); runCurrent()
+            gate.complete(Unit); runCurrent()
+            assertEquals(0,engine.plays); assertTrue(media.leases.isEmpty()); assertEquals("new-owner",vm.state.value.context.ownerId)
+            vm.closeAndFlush(); runCurrent()
+        } finally { store.clear(); runCurrent(); Dispatchers.resetMain() }
+    }
+    @Test fun eofAutoFeedRequiresPrimaryProofAndEmitsOnlyOncePerSource() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        try {
+            for (source in listOf(SeasonContinuationSource.PRIMARY_SELECTOR,SeasonContinuationSource.RELATED_RELATION,SeasonContinuationSource.NO_RELATION)) {
+                val engine = Engine(); val media = Media(); val accounts = Accounts()
+                val series = object: SeriesRepository {
+                    override suspend fun detail(context:RequestContext,seriesId:String,contentType:String) = SeriesDetail(Drama(seriesId,"Title",episodeCount = 1),listOf(Episode(1,seriesId+"1")))
+                    override suspend fun seasons(context:RequestContext,seriesId:String) = emptyList<SeriesSeason>()
+                    override suspend fun nextSeason(context:RequestContext,seriesId:String):SeriesSeason? = null
+                    override suspend fun continuation(context:RequestContext,seriesId:String) = SeasonContinuation(1,null,source,source == SeasonContinuationSource.PRIMARY_SELECTOR,source == SeasonContinuationSource.PRIMARY_SELECTOR)
+                }
+                val catalog = Proxy.newProxyInstance(CatalogRepository::class.java.classLoader,arrayOf(CatalogRepository::class.java)) { _,method,_ ->
+                    check(method.name == "recommendations"); CatalogPage(Page<Drama>(emptyList()))
+                } as CatalogRepository
+                val vm = PlayerViewModel(engine,media,series,catalog,Library(guest),unused(),Settings(),accounts,Input(),Rules(),unused(),{ testScheduler.currentTime },{ 1_000_000+testScheduler.currentTime })
+                val store = ViewModelStore().apply { put("player",vm) }
+                val effects = mutableListOf<PlayerEffect>()
+                val collector = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.effects.toList(effects) }
+                try {
+                    runCurrent(); vm.selectRecommendation(Drama("10","Title"),7,true); runCurrent()
+                    vm.setRecommendationCandidate(Drama("20","Next"),7); runCurrent(); engine.ready(); runCurrent()
+                    val identity = engine.state.value.source!!
+                    engine.state.value = engine.state.value.copy(phase = PlaybackPhase.ENDED)
+                    engine.events.tryEmit(PlaybackEvent.Ended(identity)); engine.events.tryEmit(PlaybackEvent.Ended(identity)); runCurrent()
+                    if (source == SeasonContinuationSource.PRIMARY_SELECTOR) {
+                        assertEquals(1,effects.size)
+                        assertEquals(7L,(effects.single() as PlayerEffect.AdvanceRecommendation).selectionRevision)
+                    } else {
+                        assertTrue(effects.isEmpty()); assertEquals(PlayerPanel.END_RECOMMENDATIONS,vm.state.value.panel)
+                    }
+                    vm.closeAndFlush(); runCurrent()
+                } finally { collector.cancel(); store.clear(); runCurrent() }
+            }
+        } finally { Dispatchers.resetMain() }
+    }
+
+    @Test fun lateSeasonContinuationCannotReplaceManualSelection() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val engine = Engine(); val media = Media(); val accounts = Accounts(); val gate = CompletableDeferred<Unit>()
+        val series = object: SeriesRepository {
+            override suspend fun detail(context:RequestContext,seriesId:String,contentType:String) = SeriesDetail(Drama(seriesId,"Title",episodeCount = 1),listOf(Episode(1,seriesId+"1")))
+            override suspend fun seasons(context:RequestContext,seriesId:String) = emptyList<SeriesSeason>()
+            override suspend fun nextSeason(context:RequestContext,seriesId:String):SeriesSeason? = null
+            override suspend fun continuation(context:RequestContext,seriesId:String):SeasonContinuation = withContext(NonCancellable) {
+                gate.await(); SeasonContinuation(1,SeriesSeason(Drama("99","Obsolete next season"),true),SeasonContinuationSource.PRIMARY_SELECTOR,true,false)
+            }
+        }
+        val vm = PlayerViewModel(engine,media,series,unused(),Library(guest),unused(),Settings(),accounts,Input(),Rules(),unused(),{ testScheduler.currentTime },{ 1_000_000+testScheduler.currentTime })
+        val store = ViewModelStore().apply { put("player",vm) }
+        try {
+            runCurrent(); vm.open(PlayIntent("10")); runCurrent(); engine.ready(); runCurrent()
+            engine.state.value = engine.state.value.copy(phase = PlaybackPhase.ENDED)
+            engine.events.tryEmit(PlaybackEvent.Ended(engine.state.value.source!!)); runCurrent()
+            vm.open(PlayIntent("20")); runCurrent(); gate.complete(Unit); runCurrent()
+            assertEquals("20",vm.state.value.drama?.seriesId); assertEquals(2,engine.plays)
+            vm.closeAndFlush(); runCurrent()
+        } finally { gate.complete(Unit); store.clear(); runCurrent(); Dispatchers.resetMain() }
+    }
+
+}

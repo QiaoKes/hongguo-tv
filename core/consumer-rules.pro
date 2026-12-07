@@ -1,0 +1,2 @@
+-keep class rocks.aston.hongguotv.MPVLib { *; }
+-keep class rocks.aston.hongguotv.MPVLib$Companion { *; }
