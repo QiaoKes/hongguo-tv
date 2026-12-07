@@ -28,3 +28,25 @@ Delivered v2 native Android TV 0.2.205/155, source commit f23765a35ee6d5c642baab
 ### Status
 
 [OK] **Completed**
+
+
+## Session 2: Default-on restart-applied 4K60 TV UI
+<!-- trellis-session: v=2 fp=ed121ccc1f09c68a -->
+
+**Date**: 2026-12-07
+**Task**: Default-on restart-applied 4K60 TV UI
+**Branch**: `v2`
+
+### Summary
+
+Implemented one default-on 高清界面 switch on v2, durable narrow persistence, retained startup4K60/59.94 selection with system fallback and logical viewport across main/Dialog/Popup owners. Parallel scoped agents, root integration/fixes. 468 JVM, three-module lint, settings Android3/3 and viewport Android3/3 passed; signed upgrade/D-pad/Back/full restart/history/real playback sampled on accelerated API34. Clean detached checkout built0.2.206/156 in33s; APK/signature/native inputs/source ZIP18 checks and final installed SHA256 verified. Artifacts: /Users/saki/Downloads/hongguo-tv-delivery-20261207-4k60. Physical projector native4K60, frame pacing and C3/MEMC remain unverified. No push.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `5d4296e7339a7a397dd29c2fdcf9055ed1eceb2f` | Add restart-applied 4K60 TV interface setting |
+
+### Status
+
+[OK] **Completed**
