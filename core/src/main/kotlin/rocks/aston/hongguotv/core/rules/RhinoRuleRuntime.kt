@@ -72,7 +72,7 @@ internal class RhinoRuleRuntime private constructor(
     private suspend fun initialize(script: ByteArray, version: String, vectors: ByteArray) {
         require(script.isNotEmpty() && script.size <= RuleLimits.SCRIPT)
         require(script.toString(Charsets.UTF_8).toByteArray().contentEquals(script))
-        run(3000) { c ->
+        run(INITIALIZATION_TIMEOUT_MS) { c ->
             scope = c.initSafeStandardObjects()
             c.evaluateString(scope, bufferSource, "buffer.js", 1, null)
             c.evaluateString(scope, "var Buffer=buffer.Buffer;delete buffer;", "buffer-bootstrap", 1, null)
@@ -208,6 +208,8 @@ internal class RhinoRuleRuntime private constructor(
     override fun close() { closed = true }
 
     companion object {
+        const val INITIALIZATION_TIMEOUT_MS = 15_000L
+
         suspend fun create(bufferSource: ByteArray, script: ByteArray, version: String, vectors: ByteArray, transport: RuleHttpTransport, operationTimeoutMs: Long = 30_000): RhinoRuleRuntime {
             val runtime = RhinoRuleRuntime(bufferSource.toString(Charsets.UTF_8), transport, operationTimeoutMs)
             try { runtime.initialize(script, version, vectors); return runtime } catch (e: Throwable) { runtime.close(); throw e }

@@ -27,3 +27,7 @@ AppPreferences positional decode and missing-key default require care. Startup p
 ## Execution status
 
 PRD/design/execution/research and manifests were reviewed before activation. The two-switch research is evidence, not the active feature scope. User approved the one defaultON4K60 switch with next-restart activation on 2026-12-07. Implementation is complete; integrated checks and bounded emulator acceptance are being recorded in validation.md. Dialog/Popup owners require explicit local restoration; the main viewport alone is insufficient. No native or system display/density changes were made.
+
+## Projector fault / original animation continuation
+
+Root owns diagnosis, startup lifecycle/error state, release identity, integration and install-over. One worker owns an external read-only same-signer diagnostic Instrumentation probe; another owns original splash research/restoration and splash-only resources/Kotlin, coordinating app call sites with root. Rule-layer edits, if confirmed necessary, have separate ownership. No account reset, root/system-display changes, playback/JNI change, or invented animation. Collect actual startup state before choosing the fix; distinguish local timeouts from caller cancellation and preserve strict rule validation. Run focused regression checks and one bounded real-device install/start/UI acceptance; repeat only after a concrete failure.

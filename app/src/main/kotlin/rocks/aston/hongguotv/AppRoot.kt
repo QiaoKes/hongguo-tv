@@ -53,7 +53,7 @@ fun AppRoot(container: AppContainer, navigation: AppNavigation, screenModels: ()
         CompositionLocalProvider(LocalTvFocusRegistry provides focus) {
             Box(Modifier.fillMaxSize().background(HongguoColors.Background)) {
                 when {
-                    startup.loading || startup.ready && !platformReady -> TvLoading(text = tvText("common.loadingShort"))
+                    startup.loading || startup.ready && !platformReady -> StartupSplash()
                     startup.failure != null -> TvError(startup.failure!!, onRetry = { scope.launch { container.initialize() } })
                     startup.ready -> {
                         val models = remember(container) { screenModels() }

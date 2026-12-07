@@ -260,6 +260,7 @@
   "ui.webosUpdateNotice": "webOS の新しいバージョン {version} があります。設定からインストール方法を確認できます。",
   "ui.webosInstallGuide": "パソコンで次のリリースページを開き、IPK をダウンロードして webOS Dev Manager で手動インストールしてください：",
   "app.name": "Hongguoショートドラマ",
+  "app.starting": "紅果短劇を起動しています…",
   "nav.recommend": "おすすめ",
   "nav.search": "ドラマ検索",
   "nav.rank": "ランキング",

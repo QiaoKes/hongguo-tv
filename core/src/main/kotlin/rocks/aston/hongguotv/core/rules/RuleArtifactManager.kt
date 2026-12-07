@@ -35,6 +35,7 @@ internal class RuleArtifactManager(
     private val loader: suspend (ByteArray, String) -> RuleRuntime,
     private val downloads: RuleDownloadTransport = AnonymousRuleDownloads(),
     private val routes: (String) -> List<String> = { raw -> listOf("https://gh-proxy.com/", "https://v4.gh-proxy.org/", "https://gh-proxy.org/", "https://ghfast.top/").map { it + raw } + raw },
+    private val loadTimeoutMs: Long = 3000,
 ) {
     private val gate = Mutex()
     private val updater = Mutex()
@@ -153,7 +154,11 @@ internal class RuleArtifactManager(
         val old = runtime; runtime = next; disk = state; old?.close(); updateStatus("rolled_back"); prune()
     }
 
-    private suspend fun load(bytes: ByteArray, version: String): RuleRuntime = withTimeout(3000) { require(bytes.isNotEmpty() && bytes.size <= policy.maxBytes); loader(bytes, version) }
+    private suspend fun load(bytes: ByteArray, version: String): RuleRuntime =
+        withTimeoutOrNull(loadTimeoutMs) {
+            require(bytes.isNotEmpty() && bytes.size <= policy.maxBytes)
+            loader(bytes, version)
+        } ?: throw RuleFault(RuleFaultKind.EXECUTION, "RULE_INITIALIZATION_TIMEOUT", "rule_init")
     private suspend fun savedRuntime(envelope: RuleEnvelope?, state: RuleDiskState): RuleRuntime {
         require(envelope != null)
         val control = verifier.verify(envelope, false); val highWater = verifier.verify(checkNotNull(state.control), false)

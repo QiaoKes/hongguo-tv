@@ -51,3 +51,7 @@ The connected projector's physical mode combinations and real application UI buf
 ## Planning review status
 
 [Design](design.md), [execution](implement.md), three research notes and curated JSONL contexts are available. The current proposal interprets “简单一些” as replacing the two options with one default-on4K60 permission and omitting independent high refresh. User explicitly approved this one-switch scope and implementation on 2026-12-07; no remaining planning question.
+
+## Projector acceptance continuation — 2026-12-08
+
+The user authorized LAN discovery/install-over and reports permanent startup loading after upgrading the real Hisense Android14 projector from154 to156. Preserve all installed data and make startup reach content or actionable failure; do not mark unverified migration complete. The user additionally explicitly requested retaining the original application launch animation and assigning a new agent to restore it. This resumes already-approved delivery acceptance and baseline UI parity, rather than adding a display feature.

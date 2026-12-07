@@ -102,10 +102,13 @@ class AppContainer(private val context: Context) {
         if (mutableStartup.value.ready) return@withLock
         mutableStartup.value = StartupState()
         try {
-            val report = settings.initialize()
-            accounts.initialize()
-            phoneInput.initialize()
-            updates.refreshInstallPermission()
+            val report = withStartupTimeoutFailure(AppFailure(FailureKind.TIMEOUT, "启动超时，请重试", "STARTUP_TIMEOUT", retryable = true)) {
+                val report = settings.initialize()
+                accounts.initialize()
+                phoneInput.initialize()
+                updates.refreshInstallPermission()
+                report
+            }
             mutableStartup.value = StartupState(loading = false, ready = true, migration = report)
             scope.launch { runCatching { rules.check() } }
             scope.launch { runCatching { tvHome.ensureDefaultChannel() } }
@@ -118,7 +121,9 @@ class AppContainer(private val context: Context) {
 
     suspend fun retryMigration() = initialization.withLock {
         try {
-            val report = settings.initialize()
+            val report = withStartupTimeoutFailure(AppFailure(FailureKind.MIGRATION, "旧数据升级超时，请重试", "MIGRATION_RETRY_TIMEOUT", retryable = true)) {
+                settings.initialize()
+            }
             mutableStartup.value = mutableStartup.value.copy(migration = report)
         } catch (cancel: CancellationException) { throw cancel }
         catch (error: Exception) {

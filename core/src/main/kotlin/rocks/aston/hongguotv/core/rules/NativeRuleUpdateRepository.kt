@@ -71,7 +71,9 @@ class NativeRuleUpdateRepository(
     private suspend fun repairManager(): RuleArtifactManager = scriptInitialization.withLock {
         repair?.let { return@withLock it }
         val buffer = assets("rules/vendor/buffer.js"); val vectors = assets("rules/signing-v5-wire.json")
-        val manager = RuleArtifactManager(File(dataDirectory, "playback-repair/modules"), SignedRuleVerifier(RulePolicy.SCRIPT), scriptBytes, "2026.11.24.1", { bytes, version -> RhinoRuleRuntime.create(buffer, bytes, version, vectors, transport) })
+        // Let Rhino's CPU watchdog finish before the outer load deadline cancels it.
+        val manager = RuleArtifactManager(File(dataDirectory, "playback-repair/modules"), SignedRuleVerifier(RulePolicy.SCRIPT), scriptBytes, "2026.11.24.1", { bytes, version -> RhinoRuleRuntime.create(buffer, bytes, version, vectors, transport) },
+            loadTimeoutMs = RhinoRuleRuntime.INITIALIZATION_TIMEOUT_MS + 1000L)
         manager.initialize(); repair = manager; manager
     }
 

@@ -260,6 +260,7 @@
   "ui.webosUpdateNotice": "發現 webOS 新版本 {version}，可在設定中查看安裝說明。",
   "ui.webosInstallGuide": "請在電腦上開啟以下發布頁面，下載 IPK 後使用 webOS Dev Manager 手動安裝：",
   "app.name": "紅果短劇",
+  "app.starting": "正在啟動紅果短劇…",
   "nav.recommend": "推薦",
   "nav.search": "找劇",
   "nav.rank": "排行榜",
