@@ -5,3 +5,26 @@
 
 ---
 
+
+
+## Session 1: Deliver native TV migration and reviewed UI
+<!-- trellis-session: v=2 fp=52ea1f175c8974be -->
+
+**Date**: 2026-12-07
+**Task**: Deliver native TV migration and reviewed UI
+**Branch**: `v2`
+
+### Summary
+
+Delivered v2 native Android TV 0.2.205/155, source commit f23765a35ee6d5c642baab139757d71ca8828f23. Corrected all-tab UI parity, centered controls, star/complete count units, automatic paging, retained focus, numeric yyyy/M/d dates and agent fixture cleanup. JVM457 and three release lint passed; only final affected Android16 rerun and passed. Clean checkout assemble plus three-ABI JNI rebuild/APK validation passed in65.9s; same-signature MCP install/launch passed. Final APK/source/sourcekit/checksums and scoped report are in Downloads/hongguo-tv-delivery-20261207-ui-reviewed. Physical C3, authenticated writes, full visual combinations and complete Linux libmpv rebuild remain explicitly unverified; no push/publication.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `f9e6a97` | Refactor v2 into native Android TV app |
+| `f23765a` | Restore native TV UI parity and remote focus behavior |
+
+### Status
+
+[OK] **Completed**
