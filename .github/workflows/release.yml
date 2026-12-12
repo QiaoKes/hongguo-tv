@@ -1,76 +1,48 @@
-name: Build MPV APK
+name: Build signed native Android TV APK
 
 on:
   workflow_dispatch:
+    inputs:
+      release_notes:
+        description: Notes included with this build artifact (does not publish)
+        type: string
+        required: true
 
 permissions:
   contents: read
 
 concurrency:
-  group: mpv-apk-${{ github.ref }}
+  group: native-tv-release-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
-      - name: Read APK version
+      - name: Read Kotlin DSL version
         run: python3 scripts/release_metadata.py --github-env "$GITHUB_ENV"
-      - uses: actions/setup-go@v5
-        with:
-          go-version: "1.25.x"
-          cache-dependency-path: go.sum
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
       - uses: gradle/actions/setup-gradle@v4
+      - uses: actions/cache@v4
         with:
-          gradle-version: "8.13"
-      - name: Cache pinned MPV dependencies
-        uses: actions/cache@v4
-        with:
-          path: |
-            tmp/mpv-deps
-            tmp/mpv-sources
-            android/mpv-jni/include
-          key: ${{ runner.os }}-mpv-${{ hashFiles('scripts/prepare_mpv.py', 'scripts/mpv_sources.json') }}
-      - name: Cache patched arm64 MPV
-        id: patched-mpv
-        uses: actions/cache@v4
-        with:
-          path: tmp/mpv-patched
-          key: ${{ runner.os }}-mpv-arm64-v1-${{ hashFiles('scripts/mpv_sources.json', 'scripts/mpv-patches/*.patch', 'scripts/build_patched_mpv.py', 'scripts/rebuild_mpv_libraries.py') }}
-      - name: Install toolchain for patched MPV
-        if: steps.patched-mpv.outputs.cache-hit != 'true'
+          path: ~/.cache/hongguo-tv/native-build
+          key: native-tv-${{ runner.os }}-${{ hashFiles('native/mpv/**', 'scripts/build_patched_mpv.py', 'scripts/rebuild_mpv_libraries.py') }}
+      - name: Install pinned native toolchains
         run: |
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'ndk;25.2.9519653'
+          sdkmanager 'platforms;android-36' 'build-tools;35.0.0' 'ndk;27.2.12479018' 'ndk;25.2.9519653'
           sudo apt-get update -qq
           sudo apt-get install -y meson ninja-build nasm pkg-config autoconf automake libtool cmake gettext
-      - name: Build or verify patched arm64 MPV
-        run: python3 scripts/build_patched_mpv.py
-      - name: Build native libraries and prepare MPV
+      - name: Build and verify with the existing release key
         env:
-          VERSION: ${{ env.HONGGUO_CORE_VERSION }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          bash scripts/build_android_binaries.sh &
-          core_pid=$!
-          trap 'kill "$core_pid" 2>/dev/null || true' EXIT
-          for abi in arm64-v8a armeabi-v7a x86_64; do
-            if [ ! -f "tmp/mpv-deps/default-$abi.jar" ]; then
-              gh release download v1.1.11 --repo media-kit/libmpv-android-video-build --pattern "default-$abi.jar" --dir tmp/mpv-deps
-            fi
-          done
-          python3 scripts/prepare_mpv.py --patched tmp/mpv-patched
-          python3 scripts/package_mpv_sources.py --out "$RUNNER_TEMP/hongguo-tv-mpv-library-source-$APP_VERSION.zip"
-          wait "$core_pid"
-          trap - EXIT
-      - name: Build signed MPV APK
-        env:
+          SOURCE_REVISION: ${{ github.sha }}
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_FILE: ${{ runner.temp }}/hongguo-release.keystore
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -78,24 +50,20 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           trap 'rm -f "$ANDROID_KEYSTORE_FILE"' EXIT
+          test -n "$ANDROID_KEYSTORE_BASE64"
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$ANDROID_KEYSTORE_FILE"
           chmod 600 "$ANDROID_KEYSTORE_FILE"
-          gradle --no-daemon --build-cache --parallel --max-workers=2 -p android assembleMpvRelease
-      - name: Verify and collect APK
+          python3 scripts/build_native_android.py --source-build --variant release --output "$RUNNER_TEMP/native-release"
+      - name: Generate matching update metadata without publishing
+        env:
+          BUILD_NOTES: ${{ inputs.release_notes }}
         run: |
-          mkdir -p out/apk
-          python3 scripts/verify_apks.py --mpv android/app/build/outputs/apk/mpv/release/app-mpv-release.apk --version "$APP_VERSION" --mpv-code "$MPV_VERSION_CODE" --expected-cert-sha256 "$(cat android/release-signing-cert.sha256)" | tee out/apk/apk-verification.json
-          cp android/app/build/outputs/apk/mpv/release/app-mpv-release.apk "out/apk/hongguo-tv-mpv-$APP_VERSION.apk"
-          cp "$RUNNER_TEMP/hongguo-tv-mpv-library-source-$APP_VERSION.zip" out/apk/
-          cp android/release-signing-cert.sha256 out/apk/
-          cp tmp/mpv-patched/manifest.json out/apk/mpv-library-build.json
-          git rev-parse HEAD > out/apk/COMMIT.txt
-          cd out/apk
-          sha256sum *.apk *.zip > SHA256SUMS.txt
+          python3 -c 'import os; from pathlib import Path; Path(os.environ["RUNNER_TEMP"],"release-notes.md").write_text(os.environ["BUILD_NOTES"])'
+          python3 scripts/generate_update.py --apk "$RUNNER_TEMP/native-release/hongguo-tv-mpv-$APP_VERSION.apk" --version "$APP_VERSION" --code "$APP_VERSION_CODE" --min-sdk "$APP_MIN_SDK" --notes "$RUNNER_TEMP/release-notes.md" --library-source "$RUNNER_TEMP/native-release/hongguo-tv-mpv-library-source-$APP_VERSION.zip" --out "$RUNNER_TEMP/native-release/update-mpv.json"
       - uses: actions/upload-artifact@v4
         with:
-          name: hongguo-tv-mpv-release-${{ env.APP_VERSION }}-code${{ env.MPV_VERSION_CODE }}
-          path: out/apk/
+          name: hongguo-tv-mpv-release-${{ env.APP_VERSION }}-code${{ env.APP_VERSION_CODE }}
+          path: ${{ runner.temp }}/native-release/
           if-no-files-found: error
           compression-level: 0
           retention-days: 90

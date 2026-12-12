@@ -1,0 +1,11 @@
+TV display assets
+
+locales/{zh-CN,zh-TW,ja-JP}.json preserves the 1,401 display messages in each
+locale from the hongguo-tv v2 TV interface at baseline dbe3517, originally
+core/cmd/hongguotv/ui/locales/*.js. These files are plain UTF-8 message data;
+the former JavaScript wrappers and browser UI runtime are not required.
+
+chinese-content/ contains the byte-identical offline OpenCC 1.4.2 s2twp
+dictionary extracted for the original TV interface. Its NOTICE and LICENSE
+are retained beside the data. TraditionalConverter.kt reads the same compact
+trie format in Kotlin. See chinese-content/NOTICE for upstream provenance.

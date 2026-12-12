@@ -1,48 +1,41 @@
-<p align="center">
-  <img src="assets/branding/hongguo-icon-circle.svg" width="88" height="88" alt="红果短剧 TV">
-</p>
+# 红果短剧 TV
 
-<h1 align="center">红果短剧 TV</h1>
+面向 **Android TV / Android 14（API 34）及以上**的原生客户端。使用 Kotlin、Jetpack Compose for TV、ViewModel、Coroutines/StateFlow 和 libmpv。
 
-<p align="center">Android TV · webOS · macOS · Windows · Linux</p>
+当前 `v2` 正在完成原生迁移与统一验收。实现存在、编译成功和设备通过分别记录；待验证项见[验收记录](docs/native-validation.md)。本次工作不自动发布公开版本。
 
-<p align="center">
-  <a href="https://github.com/aston314/hongguo-tv-releases/releases/latest"><img src="https://img.shields.io/github/v/release/aston314/hongguo-tv-releases?filter=v*&amp;sort=semver&amp;display_name=tag&amp;label=%E6%9C%80%E6%96%B0%E6%AD%A3%E5%BC%8F%E7%89%88&amp;style=flat&amp;color=DB411E" alt="最新正式版"></a>
-  <a href="https://github.com/aston314/hongguo-tv-releases/releases"><img src="https://img.shields.io/github/downloads/aston314/hongguo-tv-releases/total?label=%E5%8E%86%E5%8F%B2%E7%B4%AF%E8%AE%A1%E4%B8%8B%E8%BD%BD&amp;style=flat&amp;color=2E7D32" alt="所有历史 Release 发布附件累计下载次数"></a>
-  <a href="https://github.com/aston314/hongguo-tv-releases/issues/new/choose"><img src="https://img.shields.io/badge/%E9%97%AE%E9%A2%98%E5%8F%8D%E9%A6%88-%E6%8F%90%E4%BA%A4%E5%BB%BA%E8%AE%AE-555?style=flat&amp;logo=github&amp;logoColor=white" alt="问题反馈 / 功能建议"></a>
-</p>
+## 能力与兼容
 
-面向电视和桌面的红果短剧客户端，采用共享页面与本机服务，安装后可独立运行。
+- 推荐、搜索、分类、排行榜、雷达、新剧与日历、详情、演员及选集。
+- 历史、收藏、视频点赞、追更、预约、通知及观看统计。
+- 手机验证码、App 验证码、扫码与 MFA 登录，局域网手机输入。
+- 评论、回复、弹幕、播放诊断、应用更新及安装包导出。
+- 保留原包名 `rocks.aston.hongguotv.mpv`、生产签名及 `update-mpv.json` 渠道；调试包使用 `.debug` 后缀。
+- 原数据文件与 SharedPreferences 保持兼容；升级阶段的隐藏 Chromium 读取器只迁移白名单偏好，禁止网络和业务页面加载。
+- 保留 Surface 输出、单主解码器、媒体预取、CENC/Range 缓存以及 Vidda C3 Pro 补丁。模拟器不能证明 C3 实机效果。
 
-[下载安装包](https://github.com/aston314/hongguo-tv-releases/releases/latest) · [问题反馈](https://github.com/aston314/hongguo-tv-releases/issues/new/choose)
+播放解析由 Kotlin 执行。客户端只接受签名的 JSON 播放配置，不下载或运行播放脚本。手机输入页面由手机浏览器执行。
 
-## Android 版本
+## 目录与开发
 
-- 仅支持 **Android 14（API 34）及以上**。
-- 仅保留 **MPV 播放器**，默认自动解码，可切换软件解码。
-- Vidda C3 Pro 默认使用直接 Surface 硬解输出，禁止自动软解回退，保留投影仪画质处理。
-- C3 Pro 支持下一视频硬解预热，优先准备下一推荐；实现与验证范围见 [视频预热](docs/mpv-prewarm.md)。
-- 仅构建 MPV APK，支持 `arm64-v8a`、`armeabi-v7a` 和 `x86_64`。
-- 沿用包名 `rocks.aston.hongguotv.mpv` 和 `update-mpv.json` 更新渠道。
+| 目录 | 职责 |
+| --- | --- |
+| `app/` | Android TV 入口、导航、依赖组装、打包资源与品牌原稿 |
+| `feature/` | 页面、焦点、播放交互和业务状态 |
+| `core/` | 网络、存储、媒体、规则、共享模型、设计系统和 OpenCC 字典源 |
+| `native/mpv/` | JNI、MPV 补丁、源码清单和原生测试 |
+| `scripts/` | 构建、配置发布、资源生成、产物验证和工具测试 |
+| `gradle/` | Gradle Wrapper 和版本清单 |
+| `docs/`、`licenses/` | 技术文档、验收记录、许可与发行凭据摘要 |
 
-webOS、macOS、Windows 和 Linux 的运行与构建说明见下方文档。
+依赖方向为 `app → feature/core`、`feature → core`。模块测试与资源紧跟所属模块。内置配置见 [profile.json](core/src/main/assets/rules/profile.json)，规则发布与回退见[接口说明](docs/native-api-migration.md#互动播放与动态规则)。
 
-## 主要功能
+- [当前架构与接口边界](docs/native-architecture.md)
+- [构建、签名与产物验证](docs/native-build.md)
+- [接口替换与兼容清单](docs/native-api-migration.md)
+- [代码与目录裁剪清单](docs/native-pruning.md)
+- [验收记录与未验证项](docs/native-validation.md)
+- [MPV 对应源码与库替换](docs/mpv-library-source.md)
+- [第三方来源与许可证](THIRD_PARTY_NOTICES.md) · [依赖审计](licenses/README.md)
 
-- 推荐、搜索、分类、排行榜、新剧与详情选集。
-- 连续播放、系列剧切季、播放进度恢复与本机历史记录。
-- 账号登录、收藏、点赞与云端记录同步。
-- 遥控器操作、播放控制、评论与弹幕。
-- 应用内更新、安装包保存与播放诊断。
-
-## 开发与构建
-
-Android 使用 Java 壳、Go 本地服务与 MPV，WebView 承载页面和遥控器交互。APK 由 GitHub Actions 构建；构建流程及签名要求见文档。
-
-- [构建方案](docs/build-plan.md)
-- [MPV 播放与配置](docs/player-editions.md)
-- [MPV 库源码与替换](docs/mpv-library-source.md)
-- [应用更新](docs/app-updates.md) · [版本与签名](docs/release-runtime.md)
-- [账号登录与云同步](docs/account-sync.md)
-- [TV 布局与遥控器交互](docs/tv-design.md)
-- [webOS](webos/README.md) · [桌面平台](docs/desktop-platforms.md)
+构建使用 Gradle Kotlin DSL、固定 Wrapper 与依赖版本。JNI 输入必须是哈希核验的原补丁 APK 或真实 Linux 源码重建产物，不能用未打补丁的 arm64 库代替。详细命令及外部输入位置见构建文档。

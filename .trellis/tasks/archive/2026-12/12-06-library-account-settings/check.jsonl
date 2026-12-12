@@ -1,0 +1,4 @@
+{"file": ".trellis/tasks/12-06-android-tv-native/research/ui-parity.md", "reason": "check evidence for library-account-settings"}
+{"file": ".trellis/tasks/12-06-android-tv-native/research/business-contracts.md", "reason": "check evidence for library-account-settings"}
+{"file": ".trellis/tasks/12-06-android-tv-native/research/build-cleanup.md", "reason": "check evidence for library-account-settings"}
+{"file": ".trellis/tasks/12-06-android-tv-native/research/business-persistence.md", "reason": "Complete persistence, migration and rule contracts; read with business-contracts"}

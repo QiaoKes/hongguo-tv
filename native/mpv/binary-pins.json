@@ -1,0 +1,35 @@
+{
+  "baseline": {
+    "version": "0.2.204",
+    "apkSha256": "deba8ac36e10e7dd1a76ed5f5f05a1b457233ea2f8e43bed4e8b4d5e813cd6a5",
+    "libraries": {
+      "arm64-v8a": "72e9c2df86414895279474eadc182b0bf933443aff0ca91325409c1bc7cafc12",
+      "armeabi-v7a": "63fcca1acbdf46e231f226298537c8b6a0cec9f4f0c1101eba82cfb08bc21c4e",
+      "x86_64": "5bfebe66352e9234c5415e1c178871793bdfb3d395674b81b76d87ea72985b6f"
+    },
+    "arm64RequiredMarkers": ["mpv_hongguo_mediacodec_reuse_safe", "mpv_hongguo_audiotrack_instance_safe"]
+  },
+  "upstream": {
+    "repository": "media-kit/libmpv-android-video-build",
+    "release": "v1.1.11",
+    "flavor": "default",
+    "archiveSha256": {
+      "arm64-v8a": "2a906875af68be8c98c4a83c236bc24053f46e0accf62b115993ef1d740e98cc",
+      "armeabi-v7a": "a9926cb4f8f42032769d411390b812f08a10a8048c67518e1e325803468da047",
+      "x86_64": "afe9aed06498a04b9b9655b0ad812dd29f864dcb6f735ab7df3900082bcb713d"
+    }
+  },
+  "clientHeader": {
+    "commit": "78d43740f52db817d98bcf24fb30a76ab6fa13ff",
+    "path": "libmpv/client.h",
+    "sha256": "f46da37538ad97d67cb1d12ea2f4291f577a7faaf7a0df460f12e43588206e21"
+  },
+  "jni": {
+    "ndk": "27.2.12479018",
+    "api": 34,
+    "cppStandard": "c++17",
+    "pageAlignmentBytes": 16384,
+    "library": "hongguompv",
+    "class": "rocks.aston.hongguotv.MPVLib"
+  }
+}

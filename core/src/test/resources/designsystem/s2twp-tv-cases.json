@@ -1,0 +1,54 @@
+[
+  {
+    "input": "干将莫邪",
+    "expected": "干將莫邪"
+  },
+  {
+    "input": "电脑鼠标软件自行车",
+    "expected": "電腦滑鼠軟體腳踏車"
+  },
+  {
+    "input": "谁让这个文盲修仙的",
+    "expected": "誰讓這個文盲修仙的"
+  },
+  {
+    "input": "头发发展3999",
+    "expected": "頭髮發展3999"
+  },
+  {
+    "input": "⿰头发",
+    "expected": "⿰头发"
+  },
+  {
+    "input": "⿱⿰头发龙",
+    "expected": "⿱⿰头发龙"
+  },
+  {
+    "input": "⿾发",
+    "expected": "⿾发"
+  },
+  {
+    "input": "😀头发𠮷",
+    "expected": "😀頭髮𠮷"
+  },
+  {
+    "input": "<b>短剧</b>",
+    "expected": "<b>短劇</b>"
+  },
+  {
+    "input": "面条干杯里面干净",
+    "expected": "麵條乾杯裡面乾淨"
+  },
+  {
+    "input": "台湾网路软体与滑鼠",
+    "expected": "臺灣網路軟體與滑鼠"
+  },
+  {
+    "input": "冬头发",
+    "expected": "冬頭髮"
+  },
+  {
+    "input": "⿲发",
+    "expected": "⿲發"
+  }
+]

@@ -1,4 +1,4 @@
-name: CI
+name: Android TV checks
 
 on:
   push:
@@ -9,35 +9,34 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: android-tv-checks-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  test:
+  checks:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version: "1.25.x"
-          cache: true
-          cache-dependency-path: go.sum
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: "17"
-      - uses: gradle/actions/setup-gradle@v4
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
         with:
-          gradle-version: "8.13"
-      - name: Test Go
-        run: go test ./...
-      - name: Test JavaScript
-        run: node --test tests/*.test.cjs
-      - name: Test Python
-        run: python3 -m unittest discover -s tests -p 'test_*.py'
-      - name: Test and lint Android
-        run: gradle --no-daemon -p android testMpvDebugUnitTest lintMpvDebug
+          packages: platform-tools
+      - run: sdkmanager 'platforms;android-36' 'build-tools;35.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Verify native source boundary and packaging tools
+        run: |
+          python3 scripts/test_native_delivery.py
+          python3 scripts/test_mpv_source_tools.py
+          python3 scripts/build_chinese_content.py --check
+          python3 -c 'import sys; sys.path.insert(0,"scripts"); from build_native_android import validate_source_boundary; validate_source_boundary()'
+      - name: Test retained native patches
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y pkg-config libavcodec-dev
+          python3 native/mpv/tests/run_tests.py
+      - name: Kotlin behavior tests and Android lint
+        run: ./gradlew --no-daemon --build-cache --max-workers=2 :core:testDebugUnitTest :feature:testDebugUnitTest :app:testDebugUnitTest :core:lintDebug :feature:lintDebug :app:lintDebug

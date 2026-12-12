@@ -1,0 +1,7 @@
+{"file": ".trellis/spec/android/index.md", "reason": "Module direction, root/worker ownership and bounded native Android quality gates"}
+{"file": ".trellis/spec/android/data-and-upgrade.md", "reason": "Compatible narrow setting writes and unknown legacy values"}
+{"file": ".trellis/spec/android/navigation-and-focus.md", "reason": "Retained startup/explicit launch, focus and viewport contracts"}
+{"file": ".trellis/spec/android/playback-and-media.md", "reason": "Single Surface/decoder, epochs and protected C3 path"}
+{"file": ".trellis/tasks/12-07-tv-display-options/research/android-display-apis.md", "reason": "Public Android mode requests versus actual UI buffer and device limitations; latest PRD overrides the earlier two-switch recommendation"}
+{"file": ".trellis/tasks/12-07-tv-display-options/research/current-ui-display.md", "reason": "Current theme/layout, preferences and Settings source anchors"}
+{"file": ".trellis/tasks/12-07-tv-display-options/research/playback-display-interactions.md", "reason": "Existing native ownership and playback constraints; no runtime high-refresh policy in latest scope"}

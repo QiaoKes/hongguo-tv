@@ -2,12 +2,6 @@ name: Publish signed playback resolver rules
 on:
   workflow_dispatch:
     inputs:
-      kind:
-        description: Rule format (JSON native profile or optional JS repair)
-        required: true
-        default: js
-        type: choice
-        options: [js, json]
       revision:
         description: Increasing control revision (including disable controls)
         required: true
@@ -30,52 +24,71 @@ jobs:
   publish:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-python@v5
         with:
-          go-version: '1.25.x'
-          cache-dependency-path: go.mod
-      - name: Verify the shared resolver and updater
+          python-version: '3.12'
+      - name: Test signed profile publisher
         run: |
-          go run ./scripts/profile_codegen -check
-          go run ./scripts/resolver_js_codegen -check
-          go test -race ./core/internal/jsresolver ./core/internal/jsupdate ./core/internal/playbackprofile
+          python3 -m pip install 'cryptography==51.0.1'
+          python3 scripts/test_playback_rules_publish.py
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - name: Install Android compile SDK
+        run: sdkmanager 'platforms;android-36' 'build-tools;35.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+      - name: Prepare candidate without signing credentials
+        env:
+          RULE_VERSION: ${{ inputs.module_version }}
+          RULE_DISABLE: ${{ inputs.disable }}
+        run: |
+          python3 scripts/publish_playback_rules.py prepare \
+            --version "$RULE_VERSION" --disable "$RULE_DISABLE" \
+            --out "$RUNNER_TEMP/prepared-rules"
+      - name: Validate candidate with production Kotlin rule runtime
+        env:
+          PLAYBACK_RULE_CANDIDATE_DIR: ${{ runner.temp }}/prepared-rules
+        run: |
+          ./gradlew --no-daemon --build-cache --max-workers=2 --rerun-tasks :core:testDebugUnitTest \
+            --tests 'rocks.aston.hongguotv.core.rules.*'
+          test -f "$PLAYBACK_RULE_CANDIDATE_DIR/validated.json"
       - name: Clone public distribution repository
+        run: git clone --depth 1 --branch main https://github.com/aston314/hongguo-tv-releases.git "$RUNNER_TEMP/public-rules"
+      - name: Create and verify signed control
+        env:
+          PLAYBACK_RESOLVER_SIGNING_SEED: ${{ secrets.PLAYBACK_RESOLVER_SIGNING_SEED }}
+          RULE_REVISION: ${{ inputs.revision }}
+        run: |
+          channel=resolver-profile
+          args=(sign --prepared "$RUNNER_TEMP/prepared-rules" --revision "$RULE_REVISION" --out "$RUNNER_TEMP/signed-rules")
+          previous="$RUNNER_TEMP/public-rules/$channel/manifest.json"
+          if [[ -f "$previous" ]]; then args+=(--previous "$previous"); fi
+          python3 scripts/publish_playback_rules.py "${args[@]}"
+      - name: Publish static rules without an application release
         env:
           GH_TOKEN: ${{ secrets.HONGGUO_RELEASES_TOKEN }}
         run: |
           test -n "$GH_TOKEN"
-          gh auth setup-git
-          gh repo clone aston314/hongguo-tv-releases "$RUNNER_TEMP/public-rules" -- --depth 1
-      - name: Create and verify signed control
-        env:
-          PLAYBACK_RESOLVER_SIGNING_SEED: ${{ secrets.PLAYBACK_RESOLVER_SIGNING_SEED }}
-          RULE_KIND: ${{ inputs.kind }}
-          RULE_REVISION: ${{ inputs.revision }}
-          RULE_VERSION: ${{ inputs.module_version }}
-          RULE_DISABLE: ${{ inputs.disable }}
-        run: |
-          channel=resolver-js
-          if [[ "$RULE_KIND" == json ]]; then channel=resolver-profile; fi
-          args=(-kind "$RULE_KIND" -revision "$RULE_REVISION" -version "$RULE_VERSION" -out "$RUNNER_TEMP/signed-rules")
+          channel=resolver-profile
+          # Refresh before copying. A concurrent higher revision must never be rebased away.
+          git -C "$RUNNER_TEMP/public-rules" pull --ff-only origin main
+          args=(verify --manifest "$RUNNER_TEMP/signed-rules/manifest.json" --artifact-root "$RUNNER_TEMP/signed-rules")
           previous="$RUNNER_TEMP/public-rules/$channel/manifest.json"
-          if [[ -f "$previous" ]]; then args+=(-previous "$previous"); fi
-          if [[ "$RULE_DISABLE" == true ]]; then args+=(-disable); fi
-          go run ./core/cmd/resolver-publish "${args[@]}"
-      - name: Publish static rules without an application release
-        env:
-          RULE_KIND: ${{ inputs.kind }}
-          GH_TOKEN: ${{ secrets.HONGGUO_RELEASES_TOKEN }}
-        run: |
-          channel=resolver-js
-          if [[ "$RULE_KIND" == json ]]; then channel=resolver-profile; fi
+          if [[ -f "$previous" ]]; then args+=(--previous "$previous"); fi
+          python3 scripts/publish_playback_rules.py "${args[@]}"
           mkdir -p "$RUNNER_TEMP/public-rules/$channel"
           cp -R "$RUNNER_TEMP/signed-rules/". "$RUNNER_TEMP/public-rules/$channel/"
-          cd "$RUNNER_TEMP/public-rules"
-          git config user.name github-actions[bot]
-          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
-          git add "$channel"
-          git commit -m "chore: update signed playback resolver rules"
-          git pull --rebase origin main
-          git push origin main
+          gh auth setup-git
+          git -C "$RUNNER_TEMP/public-rules" config user.name github-actions[bot]
+          git -C "$RUNNER_TEMP/public-rules" config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          git -C "$RUNNER_TEMP/public-rules" add "$channel"
+          git -C "$RUNNER_TEMP/public-rules" commit -m "chore: update signed playback resolver rules"
+          # Reject a non-fast-forward race; rerun with a new revision rather than overwriting it.
+          git -C "$RUNNER_TEMP/public-rules" push origin HEAD:main

@@ -3,14 +3,14 @@ name: MPV software HEVC
 on:
   push:
     paths:
-      - core/cmd/hongguotv/minireel.go
-      - scripts/prepare_mpv.py
+      - core/src/main/kotlin/rocks/aston/hongguotv/core/media/**
+      - native/mpv/binary-pins.json
       - scripts/check_mpv_software.c
       - .github/workflows/mpv-software-check.yml
   pull_request:
     paths:
-      - core/cmd/hongguotv/minireel.go
-      - scripts/prepare_mpv.py
+      - core/src/main/kotlin/rocks/aston/hongguotv/core/media/**
+      - native/mpv/binary-pins.json
       - scripts/check_mpv_software.c
       - .github/workflows/mpv-software-check.yml
   workflow_dispatch:
@@ -42,12 +42,17 @@ jobs:
           import sys, zipfile
           from pathlib import Path
           sys.path.insert(0, 'scripts')
-          import prepare_mpv as mpv
+          import prepare_native_mpv as mpv
           root = Path('tmp/mpv-software-check')
-          header = mpv.fetch(mpv.HEADER_URL, mpv.HEADER_SHA, root / 'include/mpv/client.h')
-          jar = mpv.fetch(mpv.BASE + 'default-x86_64.jar', mpv.LIBRARIES['x86_64'], root / 'default-x86_64.jar')
+          pin = mpv.PINS['clientHeader']
+          header = mpv.fetch(f'https://raw.githubusercontent.com/mpv-player/mpv/{pin["commit"]}/{pin["path"]}', pin['sha256'], root / 'include/mpv/client.h')
+          upstream = mpv.PINS['upstream']
+          url = f'https://github.com/{upstream["repository"]}/releases/download/{upstream["release"]}/default-x86_64.jar'
+          jar = mpv.fetch(url, upstream['archiveSha256']['x86_64'], root / 'default-x86_64.jar')
           with zipfile.ZipFile(jar) as archive:
-              (root / 'libmpv.so').write_bytes(archive.read('lib/x86_64/libmpv.so'))
+              data = archive.read('lib/x86_64/libmpv.so')
+              assert mpv.sha256(data) == mpv.PINS['baseline']['libraries']['x86_64']
+              (root / 'libmpv.so').write_bytes(data)
           PY
           root="$GITHUB_WORKSPACE/tmp/mpv-software-check"
           "$ANDROID_HOME/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android34-clang" \
@@ -72,7 +77,7 @@ jobs:
           arch: x86_64
           target: default
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
+          emulator-options: -no-window -accel on -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -camera-front none
           script: |
             adb shell mkdir -p /data/local/tmp/hongguo-mpv-check
             adb push tmp/mpv-software-check/libmpv.so tmp/mpv-software-check/check-mpv tmp/mpv-software-check/1080x1920.mp4 tmp/mpv-software-check/1924x1080.mp4 /data/local/tmp/hongguo-mpv-check/

@@ -17,22 +17,22 @@ local.properties
 *.apk
 *.aab
 *.aar
-android/mpv-jni/include/
-android/app/src/mpv/assets/mpv-notices.txt
 *.so
 *.log
 *.hprof
 __pycache__/
 *.pyc
-*.dmg
-*.exe
-desktop/frontend/wailsjs/
-# Generated from pinned LGPL sources in the Windows WASM build job.
-core/cmd/hongguotv/ui/windows-wasm/
-
-# CI-generated desktop-only WASM assets.
-desktop/wasm-runtime/decoder.js
-desktop/wasm-runtime/decoder.wasm
-desktop/wasm-runtime/FFmpeg-LICENSE.txt
-desktop/wasm-runtime/NOTICE.txt
-desktop/wasm-runtime/lgpl-relink.tar.gz
+native/mpv/staged/
+native/mpv/mpv-stage-*/
+native/mpv/include/
+**/.kotlin/
+app/src/main/assets/licenses/mpv-notices.txt
+# Local runtime state and raw reference material never belong in source delivery.
+/data/
+/media-cache/
+/reference/
+/references/
+/decompiled/
+*.pcap
+*.har
+*.heapdump

@@ -1,0 +1,16 @@
+{
+  "baseline": "v2@dbe3517",
+  "profile": {
+    "source": "core/src/main/assets/rules/profile.json",
+    "version": "2026.11.25.1",
+    "license": "GPL-3.0-only",
+    "schemaOrigin": "miaoxiaohu/hongguoTV@312e7f2 PlaybackProfile.kt",
+    "baselineSource": "v2@dbe3517:core/internal/playbackprofile/builtin.json",
+    "interpreter": "core/src/main/kotlin/rocks/aston/hongguotv/core/rules/PlaybackProfile.kt",
+    "note": "Editable data-only profile asset; schema validation and fixed protocol interpretation are native Kotlin."
+  },
+  "sha256": {
+    "signing-v5-wire.json": "3443ca343bcf233cec52f2debc693436c8d79c0b6e6286159daf3fc9a7297792",
+    "profile.json": "64822fb3ce98855a97b32cb0cda90e6da9ed3909673227bd246b84236184016f"
+  }
+}

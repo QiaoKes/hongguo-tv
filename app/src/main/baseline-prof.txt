@@ -1,0 +1,17 @@
+# D-pad navigation and catalog rendering on TV.
+HPLrocks/aston/hongguotv/AppSidebarKt**->**(**)**
+HPLrocks/aston/hongguotv/AppRootKt**->**(**)**
+HPLrocks/aston/hongguotv/core/designsystem/**->**(**)**
+HPLrocks/aston/hongguotv/feature/discover/DiscoveryRouteKt**->**(**)**
+HPLrocks/aston/hongguotv/feature/discover/CatalogPagingKt**->**(**)**
+HPLrocks/aston/hongguotv/feature/library/LibraryRoutesKt**->**(**)**
+HPLrocks/aston/hongguotv/feature/player/SharedPlayerStageKt**->**(**)**
+HPLandroidx/compose/foundation/lazy/grid/**->**(**)**
+HPLandroidx/compose/foundation/lazy/layout/**->**(**)**
+HPLandroidx/compose/foundation/text/modifiers/**->**(**)**
+HPLandroidx/compose/ui/text/android/**->**(**)**
+HPLandroidx/compose/ui/layout/SubcomposeLayout**->**(**)**
+HPLcoil3/compose/**->**(**)**
+HPLcoil3/intercept/**->**(**)**
+HPLandroidx/compose/ui/focus/**->**(**)**
+HPLandroidx/tv/material3/ButtonKt**->**(**)**

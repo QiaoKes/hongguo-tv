@@ -1,0 +1,8 @@
+{
+  "activeSet": "fixed20-v1",
+  "source": "Existing TV assets supplied by application author on 2026-11-27; no new payment action was performed",
+  "sha256": {
+    "support-alipay.png": "c35db7dbb849fcd514d25cf6c27ff84f963f1e1b2397ae472d08fbc7888351df",
+    "support-wechat.png": "c0058df638f7dda3f6e30a05581a686c31112a9ebf26bee019e7bfbe1f8284ec"
+  }
+}
