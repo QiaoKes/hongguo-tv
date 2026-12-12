@@ -120,7 +120,6 @@ class PlayerEndRecommendationTest {
                 "getSubmissions" -> emptyFlow<PhoneInputSubmission>()
                 else -> error("Unexpected phone ${method.name}")
             } },
-            repository<RuleUpdateRepository> { method,_ -> error("Unexpected rule ${method.name}") },
             repository<Navigator> { method,args -> when(method.name) {
                 "play" -> { navigation += args[0] as PlayIntent; Unit }
                 else -> error("Unexpected navigation ${method.name}")

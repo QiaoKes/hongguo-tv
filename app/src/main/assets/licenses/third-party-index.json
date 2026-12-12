@@ -776,14 +776,6 @@
     "scope": "runtime"
   },
   {
-    "name": "org.mozilla:rhino",
-    "version": "1.9.2",
-    "license": "MPL-2.0 AND BSD-3-Clause AND MIT",
-    "source": "https://repo.maven.apache.org/maven2/org/mozilla/rhino/1.9.2/rhino-1.9.2-sources.jar",
-    "textAssetPath": "licenses/rhino-license-notices.txt",
-    "scope": "runtime"
-  },
-  {
     "name": "FlatBuffers Java (embedded by AndroidX Emoji2)",
     "version": "1.12.0",
     "license": "Apache-2.0",
@@ -816,60 +808,12 @@
     "scope": "runtime"
   },
   {
-    "name": "Playback signing / dynamic resolver / JSON profile",
+    "name": "Playback signing / Kotlin resolver / JSON profile",
     "version": "v2 native port",
     "license": "GPL-3.0-only",
     "source": "https://github.com/aston314/hongguo-tv",
     "textAssetPath": "licenses/playback-rules-license-notices.txt",
     "scope": "runtime"
-  },
-  {
-    "name": "Buffer",
-    "version": "6.0.3",
-    "license": "MIT",
-    "source": "https://registry.npmjs.org/buffer/-/buffer-6.0.3.tgz",
-    "textAssetPath": "rules/vendor/buffer.LICENSE",
-    "scope": "runtime"
-  },
-  {
-    "name": "Buffer browser global shim (generated bundle)",
-    "version": "5.2.1",
-    "license": "MIT",
-    "source": "https://registry.npmjs.org/buffer/-/buffer-5.2.1.tgz",
-    "textAssetPath": "rules/vendor/buffer.LICENSE",
-    "scope": "runtime"
-  },
-  {
-    "name": "base64-js",
-    "version": "1.5.1",
-    "license": "MIT",
-    "source": "https://registry.npmjs.org/base64-js/-/base64-js-1.5.1.tgz",
-    "textAssetPath": "rules/vendor/base64-js.LICENSE",
-    "scope": "runtime"
-  },
-  {
-    "name": "ieee754",
-    "version": "1.2.1",
-    "license": "BSD-3-Clause",
-    "source": "https://registry.npmjs.org/ieee754/-/ieee754-1.2.1.tgz",
-    "textAssetPath": "rules/vendor/ieee754.LICENSE",
-    "scope": "runtime"
-  },
-  {
-    "name": "Babel generated helpers",
-    "version": "7.29.17",
-    "license": "MIT",
-    "source": "https://registry.npmjs.org/@babel/core/-/core-7.29.17.tgz",
-    "textAssetPath": "rules/vendor/babel.LICENSE",
-    "scope": "runtime"
-  },
-  {
-    "name": "Browserify (bundle generation tool)",
-    "version": "17.0.1",
-    "license": "MIT",
-    "source": "https://registry.npmjs.org/browserify/-/browserify-17.0.1.tgz",
-    "textAssetPath": "rules/vendor/browserify.LICENSE",
-    "scope": "build-tool"
   },
   {
     "name": "Inherited TV display catalog",

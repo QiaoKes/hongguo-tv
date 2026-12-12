@@ -29,10 +29,15 @@ internal class RangeSource private constructor(
 
     override val byteLength: Long get() = length
     override val validator: String get() = etag
-    override val cachedBytes: Long get() = indexBytes + routeBytes
+    @Volatile private var firstBlock: ByteArray? = null
+    override val cachedBytes: Long get() = indexBytes + routeBytes + (firstBlock?.size ?: 0)
 
-    override suspend fun read(start: Long, end: Long): ByteArray =
-        CencMp4.transform(fetch(start, end), start, index, key)
+    override suspend fun read(start: Long, end: Long): ByteArray {
+        val block = firstBlock
+        if (block != null && start >= 0 && end >= start && end < block.size)
+            return block.copyOfRange(start.toInt(), end.toInt() + 1)
+        return CencMp4.transform(fetch(start, end), start, index, key)
+    }
 
     private suspend fun fetch(start: Long, end: Long): ByteArray {
         if (start < 0 || end < start || end >= length || end - start >= CHUNK_BYTES) invalid(MediaStage.RANGE_READ)
@@ -158,16 +163,18 @@ internal class RangeSource private constructor(
         suspend fun open(
             transport: MediaTransport,
             option: ResolvedRendition,
+            warmStart: Boolean = false,
             refresh: suspend () -> List<ResolvedRendition>,
         ): RangeSource {
             try {
-                val initial = transport.read(option.mainUrl, 0, 65535) { response ->
+                val initialEnd = if (warmStart) CHUNK_BYTES - 1 else 65535L
+                val initial = transport.read(option.mainUrl, 0, initialEnd) { response ->
                     if (response.status != 206) throw MediaFailure(MediaStage.RANGE_INIT, MediaProblem.HTTP, response.status)
                     val etag = response.etag
                     if (etag == null || etag.length < 2 || !etag.startsWith('"') || !etag.endsWith('"'))
                         invalid(MediaStage.RANGE_INIT)
                     val range = ContentRange.parse(response.contentRange)
-                    if (range == null || range.start != 0L || range.end > 65535 || range.total > CencMp4.MAX_FILE)
+                    if (range == null || range.start != 0L || range.end > initialEnd || range.total > CencMp4.MAX_FILE)
                         invalid(MediaStage.RANGE_INIT)
                     Triple(etag, range.total, readExact(response.body, (range.end + 1).toInt()))
                 }
@@ -181,7 +188,10 @@ internal class RangeSource private constructor(
                         readExact(response.body, moov.offset)
                     }
                 val index = CencMp4.index(prefix, option.contentKey() ?: ByteArray(0), initial.second)
-                return RangeSource(transport, option, initial.first, initial.second, index, refresh)
+                return RangeSource(transport, option, initial.first, initial.second, index, refresh).also {
+                    if (warmStart && initial.third.size.toLong() == minOf(CHUNK_BYTES, initial.second))
+                        it.firstBlock = CencMp4.transform(initial.third, 0L, index, it.key)
+                }
             } catch (error: CancellationException) { throw error }
             catch (error: MediaFailure) { throw error }
             catch (error: MediaFormatException) {

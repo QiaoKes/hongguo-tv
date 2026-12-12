@@ -234,6 +234,7 @@ class MpvPlaybackController(context: Context, private val device: MpvDevice = Mp
         active.setPropertyBoolean("pause", true)
         target.pendingSeek = target.positionMs > 0
         target.loadRequestedAt = SystemClock.uptimeMillis()
+        SwitchTiming.mark("load inplace=${target.inPlace}")
         active.command(arrayOf("loadfile", target.media.uri, "replace"))
         target.output.openRequested = true; quiescent = false
     }
@@ -382,6 +383,7 @@ class MpvPlaybackController(context: Context, private val device: MpvDevice = Mp
         if (shouldUseKnownFallback(target)) { retrySoftware(target, "known_broken_profile", false); return }
         if (!target.ready) {
             target.ready = true; target.readyAt = SystemClock.uptimeMillis()
+            SwitchTiming.mark("ready hw=${target.output.hwdec}")
             target.timeout?.let(main::removeCallbacks); target.timeout = null
             eventChannel.trySend(PlaybackEvent.PresentationReady(target.sourceIdentity, target.output.width, target.output.height))
             armGreenProbe(target); armStartupProgress(target)
@@ -394,9 +396,17 @@ class MpvPlaybackController(context: Context, private val device: MpvDevice = Mp
         if (target.player != null && target.output.attached && !output(target).hardwareOnly && surfaceWidth > 0 && surfaceHeight > 0) target.player?.setPropertyString("android-surface-size", "${surfaceWidth}x$surfaceHeight")
     }
     private fun fitSurface(target: Session) {
+        if (fence.isActive()) return
         val view = surfaceView ?: return
         val parent = view.parent as? FrameLayout ?: return
-        val fit = if (output(target).hardwareOnly) MpvVideoOutput.fit(parent.width, parent.height, target.output.width, target.output.height) else null
+        val direct = output(target).hardwareOnly
+        // Retain the last geometry until the replacement has reported its own dimensions.
+        if (direct && (target.output.width <= 0 || target.output.height <= 0)) return
+        if (parent is MpvSurfaceHost) {
+            parent.setVideoSize(if (direct) target.output.width else 0, if (direct) target.output.height else 0)
+            return
+        }
+        val fit = if (direct) MpvVideoOutput.fit(parent.width, parent.height, target.output.width, target.output.height) ?: return else null
         val width = fit?.get(0) ?: FrameLayout.LayoutParams.MATCH_PARENT
         val height = fit?.get(1) ?: FrameLayout.LayoutParams.MATCH_PARENT
         val previous = view.layoutParams
@@ -513,7 +523,8 @@ class MpvPlaybackController(context: Context, private val device: MpvDevice = Mp
     init { main.post(progress) }
     private fun publish(target: Session) {
         if (current !== target) return
-        updateTelemetry(target)
+        // Before output readiness a reused client can still report the previous video's properties.
+        if (target.ready) updateTelemetry(target)
         val actual = when (target.output.hwdec) { "no", "" -> if (target.ready) HardwareDecode.SOFTWARE else HardwareDecode.UNKNOWN; "mediacodec" -> HardwareDecode.HARDWARE; "mediacodec-copy" -> HardwareDecode.HARDWARE_COPY; else -> HardwareDecode.UNKNOWN }
         val safe = buildList {
             add("surface=SurfaceView")
@@ -696,6 +707,7 @@ class MpvPlaybackController(context: Context, private val device: MpvDevice = Mp
     }
 
     override fun prepareCandidate(ticket: String, source: PreparedMedia) = onMain {
+        if (candidateTicket == ticket && candidateUri == source.uri) return@onMain
         if (!Regex("[A-Za-z0-9_-]{1,80}").matches(ticket) || !validMediaUri(source.uri) || closed || closing || !foreground || fence.isActive()) return@onMain
         val target = current ?: return@onMain
         if (!isCurrent(target) || !target.ready || decodeMode != MpvDecodeMode.AUTOMATIC || !output(target).hardwareOnly || target.output.hwdec != "mediacodec" || !MPVLib.decoderReuseSupported()) return@onMain

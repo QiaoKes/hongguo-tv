@@ -1,6 +1,6 @@
 Playback signing, dynamic rules, and JSON playback profile
 
-The current Kotlin and retained JavaScript playback implementations preserve these GPL-3.0-only origins. Copyright remains with the upstream authors. Corresponding application source is supplied with the application source distribution; the editable dynamic rule modules are in core/rules/source/, generated assets in core/src/main/assets/rules/, and Kotlin ports in core/src/main/kotlin/rocks/aston/hongguotv/core/{network,rules}/.
+The Kotlin playback implementation preserves these GPL-3.0-only origins. Copyright remains with the upstream authors. Corresponding source is supplied with the application source distribution. The JSON profile is in core/src/main/assets/rules/ and Kotlin ports are in core/src/main/kotlin/rocks/aston/hongguotv/core/{network,rules}/.
 
 Playback-v5 signing: N3urda/hongguoTV commit 18c37c2afd0567520135abcae312352542f09083; upstream Signer.kt, AesV3.kt and V5Constants.kt. Upstream attributes the v5 protocol to drpys commit 22261ad.
 Source: https://github.com/N3urda/hongguoTV/tree/18c37c2afd0567520135abcae312352542f09083

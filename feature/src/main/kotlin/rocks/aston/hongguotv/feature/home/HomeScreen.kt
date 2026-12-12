@@ -76,7 +76,7 @@ fun HomeRoute(
     val registry = LocalTvFocusRegistry.current ?: rememberTvFocusRegistry()
     LaunchedEffect(state.selection?.revision) { state.selection?.let(onSelection) }
     LaunchedEffect(viewModel) {
-        if (showChrome) registry.restore("home-channel", "home-channel:${state.channel.name}") else onFeedFocus()
+        if (showChrome) registry.request("home-channel:${state.channel.name}") else onFeedFocus()
     }
     LaunchedEffect(state.noticeKey) {
         if (state.noticeKey != null) { delay(2800); viewModel.clearNotice() }
@@ -192,7 +192,9 @@ internal fun HomeChannelBar(
                 }
                 HomeChannelButton(tvText("channel.refresh"), false, onRefresh,
                     focusKey = "home-channel:refresh", refresh = true,
-                    modifier = Modifier.padding(start = tvDp(8)))
+                    modifier = Modifier.padding(start = tvDp(8)).onPreviewKeyEvent {
+                        it.key == Key.DirectionRight
+                    })
             }
         }
     }

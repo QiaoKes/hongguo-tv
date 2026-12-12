@@ -38,6 +38,8 @@ import rocks.aston.hongguotv.feature.discover.*
 import rocks.aston.hongguotv.feature.home.HomeRoute
 import rocks.aston.hongguotv.feature.library.*
 import rocks.aston.hongguotv.feature.player.SharedPlayerStage
+import rocks.aston.hongguotv.feature.player.playerMenuKeys
+import kotlinx.coroutines.flow.distinctUntilChanged
 import rocks.aston.hongguotv.feature.player.PlayerPanel
 import rocks.aston.hongguotv.feature.player.playerDiscussionPanelWidth
 import rocks.aston.hongguotv.feature.settings.SettingsRoute
@@ -84,7 +86,15 @@ fun AppRoot(container: AppContainer, navigation: AppNavigation, screenModels: ()
 private fun NativeScreens(container: AppContainer, models: ScreenModels, navigation: AppNavigation, onExit: () -> Unit, onExportDiagnostics: (String) -> Unit, blockingModal: Boolean) {
     val nav by navigation.state.collectAsStateWithLifecycle()
     val preferences by container.settings.preferences.collectAsStateWithLifecycle()
-    val player by models.player.state.collectAsStateWithLifecycle()
+    val player by remember(models.player) {
+        models.player.state.distinctUntilChanged { a, b ->
+            a.context == b.context && a.recommendation == b.recommendation &&
+                a.selectionRevision == b.selectionRevision && a.drama?.seriesId == b.drama?.seriesId &&
+                a.episode?.videoId == b.episode?.videoId && a.panel == b.panel &&
+                a.fullscreen == b.fullscreen && a.controlsVisible == b.controlsVisible &&
+                a.playback.phase == b.playback.phase && a.playback.source == b.playback.source
+        }
+    }.collectAsStateWithLifecycle(initialValue = models.player.state.value)
     val home by models.home.state.collectAsStateWithLifecycle()
     val accounts by container.accounts.state.collectAsStateWithLifecycle()
     val focus = checkNotNull(LocalTvFocusRegistry.current)
@@ -167,14 +177,27 @@ private fun NativeScreens(container: AppContainer, models: ScreenModels, navigat
     LaunchedEffect(Unit) { navigation.start(preferences.startupPage) }
     LaunchedEffect(destination, nav.playRequestId) {
         if (destination is Destination.Player && navigation.consumePlaybackRequest(nav.playRequestId)) models.player.open(destination.intent)
-        if (!playingPage && player.context == accounts.context && player.drama != null && player.episode != null) {
-            capturedWatching = LibraryEntry(player.drama!!, player.episode!!.index, player.episode!!.videoId,
-                player.playback.positionMs, player.playback.durationMs, completed = player.playback.phase == PlaybackPhase.ENDED,
+        val latest = models.player.state.value
+        if (!playingPage && latest.context == accounts.context && latest.drama != null && latest.episode != null) {
+            capturedWatching = LibraryEntry(latest.drama!!, latest.episode!!.index, latest.episode!!.videoId,
+                latest.playback.positionMs, latest.playback.durationMs, completed = latest.playback.phase == PlaybackPhase.ENDED,
                 lastPlayedAtMs = System.currentTimeMillis()).forResume()
         }
     }
+    val imageContext = androidx.compose.ui.platform.LocalContext.current
+    val upcoming = home.items.getOrNull(home.index + 1)
+    LaunchedEffect(upcoming, destination is Destination.Home, preferences.playback.prefetch) {
+        if (destination !is Destination.Home || preferences.playback.prefetch == rocks.aston.hongguotv.core.model.PrefetchMode.DISABLED) return@LaunchedEffect
+        val cover = upcoming?.let { it.coverFallback ?: it.cover }?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+        val display = imageContext.resources.displayMetrics
+        coil3.SingletonImageLoader.get(imageContext).execute(coil3.request.ImageRequest.Builder(imageContext)
+            .data(cover).size(display.widthPixels, display.heightPixels).build())
+    }
     LaunchedEffect(home.items, home.index, home.selection?.revision) {
-        models.player.setRecommendationCandidate(home.items.getOrNull(home.index + 1), home.selection?.revision ?: 0)
+        models.player.setRecommendationCandidate(home.items.getOrNull(home.index + 1), home.selection?.revision ?: 0,
+            home.selection?.drama, home.items.getOrNull(home.index + 2))
+    }
+    LaunchedEffect(home.context, home.channel, home.items) {
         if (home.items.isNotEmpty()) container.tvHome.syncRecommendations(home.context, home.channel, home.items)
     }
     LaunchedEffect(nav.restoreFocus) {
@@ -214,23 +237,32 @@ private fun NativeScreens(container: AppContainer, models: ScreenModels, navigat
     Row(Modifier.fillMaxSize()) {
         if (!fullscreen) Box(Modifier.onFocusChanged { railFocused = it.hasFocus }) {
             AppSidebar(sidebarDestination, preferences.sidebar, unreadUpdates, settingsState.unreadAnnouncements.isNotEmpty(),
-                watching = watching.takeUnless { playingPage }, onNavigate = navigation::selectSidebar,
+                watching = watching.takeUnless { playingPage }, onNavigate = { target ->
+                    if (target is Destination.Home && destination is Destination.Home) {
+                        models.player.revealControls()
+                        focus.request("home-channel:${home.channel.name}")
+                    } else navigation.selectSidebar(target)
+                },
                 onResume = { entry ->
                     navigation.play(PlayIntent(entry.drama.seriesId, entry.drama.contentType, episodeIndex = entry.episode,
                         videoId = entry.videoId.takeIf { it.isNotBlank() }, startPositionMs = entry.positionMs, drama = entry.drama))
                     models.player.setFullscreen(true)
                 }, onPlayerFocus = {
-                    if (destination is Destination.Home && (home.loading || home.loginRequired || home.failure != null || home.items.isEmpty())) {
-                        focus.restore("home-channel", "home-channel:${home.channel.name}")
+                    if (destination is Destination.Home) {
+                        models.player.revealControls()
+                        focus.request("home-channel:${home.channel.name}")
                     } else if (playingPage) models.player.requestFeedFocus()
                     else if (!focus.enter(*destinationFocusZones(destination))) focusManager.moveFocus(FocusDirection.Right)
                 })
         }
-        Box(Modifier.weight(1f).fillMaxHeight()) {
+        Box(Modifier.weight(1f).fillMaxHeight().playerMenuKeys(models.player, playbackActive && nav.overlay == null && !nav.exitRequested)) {
             // This node remains at one composition position through all page and overlay changes.
             SharedPlayerStage(models.player,
                 modifier = Modifier.fillMaxSize().padding(end = drawerWidth),
                 active = playbackActive,
+                feedHandoff = destination is Destination.Home && !home.loading && !home.loginRequired &&
+                    home.failure == null && home.selection != null && player.context == home.context &&
+                    player.recommendation && player.selectionRevision != home.selection?.revision,
                 onOpenDetail = { id, type -> navigation.open(Destination.Detail(id, type)) },
                 onOpenSeasons = { id, type -> navigation.open(Destination.Detail(id, type, DetailSection.SEASONS)) },
                 onFeedStep = models.home::switch,
@@ -248,7 +280,7 @@ private fun NativeScreens(container: AppContainer, models: ScreenModels, navigat
                     }
                 }, onSidebarFocus = { focus.request(sidebarFocusKey) }, onLogin = { navigation.open(Destination.Account) }, onFeedFocus = models.player::requestFeedFocus,
                     modifier = Modifier.padding(end = discussionWidth),
-                    showChrome = !fullscreen && (!playbackActive || player.controlsVisible), showCounter = !discussionOpen, stageIsExternal = true)
+                    showChrome = !fullscreen && (railFocused || !playbackActive || player.controlsVisible), showCounter = !discussionOpen, stageIsExternal = true)
             } else if (destination !is Destination.Player) {
                 holder.SaveableStateProvider(destinationKey(destination)) {
                     Box(Modifier.fillMaxSize().background(HongguoColors.Surface).padding(top = tvDp(72))) {
@@ -285,7 +317,8 @@ private fun NativeScreens(container: AppContainer, models: ScreenModels, navigat
                 } else Modifier.width(minOf(maxWidth * .92f, tvDp(if (overlay is Destination.ActorDetail) 1000 else 1080))).heightIn(max = maxHeight * .88f)
                 holder.SaveableStateProvider("overlay:$overlayId") {
                     when (overlay) {
-                        is Destination.Detail -> DetailRoute(models.detail, overlay.seriesId, overlay.contentType, drawer, player.episode?.videoId, navigation::back, modifier = size, initialSection = overlay.initialSection, resumePresentation = resumeOverlay, presentationId = checkNotNull(overlayId))
+                        is Destination.Detail -> DetailRoute(models.detail, overlay.seriesId, overlay.contentType, drawer, player.episode?.videoId, navigation::back, modifier = size, initialSection = overlay.initialSection, resumePresentation = resumeOverlay, presentationId = checkNotNull(overlayId), cached = models.player::cachedDetail,
+                            onEpisodeFocus = if (playbackActive && player.drama?.seriesId == overlay.seriesId) models.player::focusEpisode else null)
                         is Destination.ActorDetail -> ActorRoute(models.actor, overlay.actorId, navigation::back, modifier = size)
                         else -> Unit
                     }

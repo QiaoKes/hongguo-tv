@@ -1,35 +1,5 @@
 {
   "baseline": "v2@dbe3517",
-  "resolver": {
-    "source": "core/rules/source/",
-    "version": "2026.11.24.1",
-    "license": "GPL-3.0-only",
-    "generator": "scripts/build_playback_rules.mjs",
-    "upstream": "https://github.com/aston314/hongguo-tv",
-    "note": "Closed CommonJS bundle for dynamic playback repairs. No WebView UI, filesystem or external module loader.",
-    "baselineSource": "v2@dbe3517:core/internal/jsresolver/resolver.js",
-    "sourceSha256": {
-      "buffer-compat.js": "7fc3b2adda181a1405e084afe541b29c3e5ddaa1a9757829fd1daea52d9e19fc",
-      "crypto.js": "534f9d7b6f8e945b265f2af85dc1d1e21a4c57632750d41c11bf8c1960d7e29d",
-      "device-pure.js": "f4087f0e0e0905013eeb8f4e236dec42e577cd3e5dced535881e9f06c24aef74",
-      "mobile-playback-v5.js": "57aae1037a1738d4af25bd77929b0aec3dea0c9be40600453b5b8d8bcc5bde3e",
-      "model-pure.js": "ecdad51478cac0d2c233254b73161583bfb6b55b8a4eefa88523f312fa1414d2",
-      "network-diagnostic.js": "1215e1c5270b39056d6e1c3c6e704b300a3ec2e62f400a7c62a6f87613b7273a",
-      "official-playback.js": "c1b67c51d5f71be6860f2f72bc9dea24780b3e1e01b4db5e7744a0a494d5d6a0",
-      "official-signing-vectors.json": "8994515755e5589559e25ede0718ccd21fe89f306cd796556b05100aadc824df",
-      "passport-sign.js": "f12940f587dd4222145567997cd8264e7b3b4975aaa163779777c4de004f19e8",
-      "playback-v5-carrier.js": "d51652481db21becd4f041ea756c0cf7973646c4ffd401d1552b7d91cea30b49",
-      "playback-v5-constants.json": "5640388a6469733b9ffd9b9b909ebabe1039ee3593f995edc88d313e5055a040",
-      "playback-v5-sign.js": "69e058042d8026690bf7c81b97da0a13d784c62953983199e4a6b42afb98113a",
-      "README.md": "4b99e9658a1e602421c50ac20b037da5119adb6872770124a97d69135bd25ecc",
-      "resolver.js": "d9c592e58d7a26e7faaed06049ee32b5e45d9300a71e5f34506998b2379eb1d2",
-      "single-playback-profile.js": "6372117f586c57eb838e2b0b6c5aebe2d6a1d96427a8fbb48295e080a0ab0837",
-      "single-registered-profile.js": "472566f99213fb04b4cf2185f74571bb1f3cc8434d8dbf499cefbe7522d4b9c6",
-      "tooling/package-lock.json": "da789c5880786a82d4afd1a6c07fb4be61c74a28511050f47e1571baabc4a3ad",
-      "tooling/package.json": "04cc33f91904a6f12eafb72ee3ca0f78cef19d51466497c46532d89290e98717",
-      "zlib.js": "05251085dac0aeb34fb58e9d0e1d61d5c38d1dfa58fc35f29c9fa6e42f2be823"
-    }
-  },
   "profile": {
     "source": "core/src/main/assets/rules/profile.json",
     "version": "2026.11.25.1",
@@ -39,78 +9,8 @@
     "interpreter": "core/src/main/kotlin/rocks/aston/hongguotv/core/rules/PlaybackProfile.kt",
     "note": "Editable data-only profile asset; schema validation and fixed protocol interpretation are native Kotlin."
   },
-  "buffer": {
-    "source": "https://github.com/feross/buffer/tree/v6.0.3",
-    "license": "MIT",
-    "dependencies": {
-      "buffer": {
-        "version": "6.0.3",
-        "resolved": "https://registry.npmjs.org/buffer/-/buffer-6.0.3.tgz",
-        "integrity": "sha512-FTiCpNxtwiZZHEZbcbTIcZjERVICn9yq/pDFkTl95/AxzD1naBctN7YO68riM/gLSDY7sdrMby8hofADYuuqOA=="
-      },
-      "base64-js": {
-        "version": "1.5.1",
-        "resolved": "https://registry.npmjs.org/base64-js/-/base64-js-1.5.1.tgz",
-        "integrity": "sha512-AKpaYlHn8t4SVbOHCy+b5+KKgvR4vrsD8vbvrbiQJps7fKDTkjkDry6ji0rUJjC0kzbNePLwzxq8iypo41qeWA=="
-      },
-      "ieee754": {
-        "version": "1.2.1",
-        "resolved": "https://registry.npmjs.org/ieee754/-/ieee754-1.2.1.tgz",
-        "integrity": "sha512-dcyqhDvX1C46lXZcVqCpK+FtMRQVdIMN6/Df5js2zouUsqG7I6sFxitIC+7KYK29KdXOLHdu9zL4sFnoVQnqaA=="
-      },
-      "browserify": {
-        "version": "17.0.1",
-        "resolved": "https://registry.npmjs.org/browserify/-/browserify-17.0.1.tgz",
-        "integrity": "sha512-pxhT00W3ylMhCHwG5yfqtZjNnFuX5h2IJdaBfSo4ChaaBsIp9VLrEMQ1bHV+Xr1uLPXuNDDM1GlJkjli0qkRsw=="
-      },
-      "@babel/core": {
-        "version": "7.29.17",
-        "resolved": "https://registry.npmjs.org/@babel/core/-/core-7.29.17.tgz",
-        "integrity": "sha512-dP4g0UpATLviwEEb46bBaeL5MyW3q7LwqGoaQJvjXGS8tdpxckLtDTI9FBwA5ioVHnYoR2nRqCf1BmlMwbZV5A=="
-      },
-      "@babel/plugin-transform-classes": {
-        "version": "7.29.17",
-        "resolved": "https://registry.npmjs.org/@babel/plugin-transform-classes/-/plugin-transform-classes-7.29.17.tgz",
-        "integrity": "sha512-BJZSyh8x5BdNV4LM7gyU8i29vb18R9jpAw/hLPOWPRnmmHblFnlNeu/F+zq638/Bqt1/Gp7BEomQU+142ckbbQ=="
-      },
-      "@babel/plugin-transform-template-literals": {
-        "version": "7.29.17",
-        "resolved": "https://registry.npmjs.org/@babel/plugin-transform-template-literals/-/plugin-transform-template-literals-7.29.17.tgz",
-        "integrity": "sha512-FP1wNBcgqBxy5Yun/enep9Qv2T8ur02ObbM+o/TJvwH1qOfqWJTA5G5n+jxjhLOMm5LRA+mjjOhzan3M1RrYEw=="
-      },
-      "@babel/plugin-transform-block-scoping": {
-        "version": "7.29.17",
-        "resolved": "https://registry.npmjs.org/@babel/plugin-transform-block-scoping/-/plugin-transform-block-scoping-7.29.17.tgz",
-        "integrity": "sha512-nUSscxaV0qMvS/ZR4Lc7dXBWcz/PwISV1pySs5xhxRuuWkRGhH7W0/hk/8LojZPgG4r3+rMIFGU8+oaRDBR6Rg=="
-      },
-      "browserify-buffer-shim": {
-        "version": "5.2.1",
-        "resolved": "https://registry.npmjs.org/buffer/-/buffer-5.2.1.tgz",
-        "integrity": "sha512-c+Ko0loDaFfuPWiL02ls9Xd3GO3cPVmUobQ6t3rXNUk304u6hGq+8N/kFi+QEIKhzK3uwolVhLzszmfLmMLnqg==",
-        "packagePath": "browserify/node_modules/buffer"
-      }
-    },
-    "build": {
-      "bundler": "browserify --standalone buffer",
-      "transforms": [
-        "@babel/plugin-transform-classes",
-        "@babel/plugin-transform-template-literals",
-        "@babel/plugin-transform-block-scoping"
-      ],
-      "reason": "Convert vendored Buffer to ES5 for Rhino1.9.2 class parsing and correct lexical loop/byte semantics; retain BigInt.",
-      "tooling": "core/rules/source/tooling/package-lock.json",
-      "command": "node scripts/build_playback_rules.mjs --buffer --check"
-    }
-  },
   "sha256": {
     "signing-v5-wire.json": "3443ca343bcf233cec52f2debc693436c8d79c0b6e6286159daf3fc9a7297792",
-    "profile.json": "64822fb3ce98855a97b32cb0cda90e6da9ed3909673227bd246b84236184016f",
-    "resolver.js": "261a782a84e74199e93e1f5ab942ccf6a3980cea4aa121bbae2390b8139af003",
-    "vendor/babel.LICENSE": "117da2af0d4ce0fe1c8e19b5cff9dcd806adf973d328d27b11d4448c4ff24f76",
-    "vendor/buffer.LICENSE": "06bafa45fdad2579ba0e43b0c9b2c6290287c99c4203c300254a462b38a307f6",
-    "vendor/ieee754.LICENSE": "18d45466ba3253deae04667e267a91ea8de8548f18c1125264d1c9db28194cc1",
-    "vendor/browserify.LICENSE": "bb7da48ab7381422d8e23c9d3d7823f180dc37de702e5ba046232d08c2b70aae",
-    "vendor/base64-js.LICENSE": "5b37224c080cdcc97c871ada971c224e9926370fe74f11b539aa1cf9f3b1aca1",
-    "vendor/buffer.js": "7c146fc79a18c5ec9e4f9870b53babff40a1d267b7b1ea6e656ff852c199c25c"
+    "profile.json": "64822fb3ce98855a97b32cb0cda90e6da9ed3909673227bd246b84236184016f"
   }
 }

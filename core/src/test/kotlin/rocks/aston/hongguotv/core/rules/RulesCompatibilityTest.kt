@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package rocks.aston.hongguotv.core.rules
 
-import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -10,37 +9,6 @@ import java.io.File
 class RulesCompatibilityTest {
     private fun asset(name: String): ByteArray = File("src/main/assets/rules/$name").readBytes()
     private fun fixture(name: String): ByteArray = checkNotNull(javaClass.getResourceAsStream("/rules/$name")).use { it.readBytes() }
-    private suspend fun engine() = RhinoRuleRuntime.create(asset("vendor/buffer.js"), asset("resolver.js"), "2026.11.24.1", fixture("signing-v5-wire.json"), RuleHttpTransport { error("test must not access network") })
-
-    @Test fun embeddedScriptPassesIndependentVectorsAndByteSemantics() = runBlocking {
-        val engine = engine()
-        try {
-            assertEquals("9|中文😃|9007199254740994", engine.evaluateForTest("(function(){var b=Buffer.from([1,2,3]);b.slice(1)[0]=9;return [b[1],Buffer.from('中文😃').toString(),(BigInt('9007199254740993')+1n).toString()].join('|')})()"))
-            assertEquals("e4b8ade69687f09f9883", engine.evaluateForTest("Buffer.from('中文😃').toString('hex')"))
-            assertEquals("undefined|undefined|undefined|undefined", engine.evaluateForTest("[typeof Packages,typeof java,typeof JavaAdapter,typeof require].join('|')"))
-            val exactInput = """{"id":7704857946630409240,"negative":-7704857946630409240,"small":123,"text":"中文 😃"}"""
-            val exactExpected = """{"id":"7704857946630409240","negative":"-7704857946630409240","small":123,"text":"中文 😃"}"""
-            assertEquals(exactExpected, engine.evaluateForTest("JSON.stringify(__testAPI.test.model.parseExactJSON(${RuleJson.quote(exactInput)}))"))
-            val vector = RuleJson.parse(fixture("passport-device-vector.json"), 256 * 1024).jsonObject
-            val cipher = vector.string("ciphertext")
-            val plain = engine.evaluateForTest("__testAPI.test.device.ttDecrypt(Buffer.from(${RuleJson.quote(cipher)},'base64')).toString('utf8')")
-            assertEquals(vector.string("plain"), plain)
-            assertEquals(vector.string("derived_key"), engine.evaluateForTest("__testAPI.test.device.deviceKey(Buffer.from(${RuleJson.quote(vector.string("seed"))},'hex')).toString('hex')"))
-        } finally { engine.close() }
-    }
-
-    @Test fun watchdogIsNotCatchableAndRuntimeCanBeReused() = runBlocking {
-        val engine = engine()
-        try {
-            val start = System.nanoTime()
-            try { engine.evaluateForTest("try { while(true){} } catch(e) { while(true){} }", 30); fail("infinite loop returned") } catch (error: RuleFault) { assertEquals("UPSTREAM_TIMEOUT", error.code) }
-            assertTrue((System.nanoTime() - start) / 1_000_000 < 1000)
-            assertEquals("2", engine.evaluateForTest("1+1"))
-            val operation = async { engine.evaluateForTest("while(true){}", 10_000) }
-            delay(30); operation.cancelAndJoin()
-            assertEquals("2", engine.evaluateForTest("1+1"))
-        } finally { engine.close() }
-    }
 
     @Test fun jsonProfilePassesOriginalIndependentOfficialVectors() {
         val profile = PlaybackProfile.parse(asset("profile.json"))
@@ -56,6 +24,23 @@ class RulesCompatibilityTest {
             assertEquals(query, actual.query); assertEquals(row.string("medusa"), actual.headers["X-Medusa"]); assertEquals(row.string("helios"), actual.headers["X-Helios"])
         }
         assertTrue(profile.body("7704857946630409240", "1003").toString(Charsets.UTF_8).contains("\"1003\":[\"7704857946630409240\"]"))
+    }
+
+    @Test fun signedProfileCanSelectOnlyBoundedVersionsOfTheSameRoutes() {
+        val original = asset("profile.json").toString(Charsets.UTF_8)
+        val model = "/novel/player/multi_video_model/player/v1"
+        val tab = "/reading/bookapi/video_tab/multi_video_model/v1/"
+        val updated = PlaybackProfile.parse(original.replace(model, model + "2").replace(tab, tab.replace("v1", "v99")).toByteArray())
+        assertEquals(model + "2", updated.modelGate.path)
+        assertEquals(tab.replace("v1", "v99"), updated.tabGate.path)
+        for (path in listOf(model, tab)) {
+            for (invalid in listOf("v0", "v01", "v100", "v1?x", "v2/a", "../v2")) {
+                assertThrows(RuleFault::class.java) { PlaybackProfile.parse(original.replace(path, path.replace("v1", invalid)).toByteArray()) }
+            }
+            val other = if (path == model) tab else model
+            assertThrows(RuleFault::class.java) { PlaybackProfile.parse(original.replace(path, other).toByteArray()) }
+            assertThrows(RuleFault::class.java) { PlaybackProfile.parse(original.replace(path, if (path == model) "$path/" else path.dropLast(1)).toByteArray()) }
+        }
     }
 
     @Test fun profileRejectsDuplicateUnknownForwardReferenceAndBadHost() {
@@ -77,7 +62,6 @@ class RulesCompatibilityTest {
         assertTrue(validRuleHttpUrl("https://api.fqnovel.com/v1/"))
         for (url in listOf("http://api.fqnovel.com/v1/", "https://fqnovel.com.evil.example/", "https://u:p@fqnovel.com/", "https://fqnovel.com:444/", "https://fqnovel.com/#x")) assertFalse(url, validRuleHttpUrl(url))
         assertTrue(RulePolicy.PROFILE.allows(RulePolicy.PROFILE.root + "profiles/" + "a".repeat(64) + ".json"))
-        assertFalse(RulePolicy.PROFILE.allows(RulePolicy.SCRIPT.manifestUrl))
-        assertFalse(RulePolicy.SCRIPT.allows(RulePolicy.SCRIPT.root + "../x.js"))
+        assertFalse(RulePolicy.PROFILE.allows(RulePolicy.PROFILE.root + "../x.json"))
     }
 }

@@ -34,6 +34,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.font.FontWeight
@@ -53,6 +54,28 @@ import rocks.aston.hongguotv.core.model.*
 import rocks.aston.hongguotv.core.playback.MpvSurfaceHost
 import java.util.Base64
 
+// The channel bar and the media surface are siblings. Menu must work from either.
+@Composable
+fun Modifier.playerMenuKeys(vm: PlayerViewModel, active: Boolean): Modifier {
+    val registry = LocalTvFocusRegistry.current
+    return onPreviewKeyEvent { event ->
+        val key = event.nativeKeyEvent
+        val state = vm.state.value
+        if (!active || !state.controlsVisible || state.panel != PlayerPanel.NONE ||
+            state.phoneEditor != null || state.failure != null || state.endPrompt != null ||
+            !key.isPlayerMenu()) return@onPreviewKeyEvent false
+        if (event.type == KeyEventType.KeyDown && key.repeatCount == 0) {
+            vm.revealControls()
+            val last = registry?.lastKey("player-controls")?.takeUnless { it.endsWith(":timeline") }
+            registry?.request(last ?: "player-controls:pause")
+        }
+        true
+    }
+}
+
+private fun KeyEvent.isPlayerMenu() = keyCode == KeyEvent.KEYCODE_MENU ||
+    keyCode == KeyEvent.KEYCODE_TV_CONTENTS_MENU || keyCode == KeyEvent.KEYCODE_TV_MEDIA_CONTEXT_MENU
+
 /** Keep this composable at one stable app position when changing recommendation/fullscreen routes. */
 @Composable
 fun SharedPlayerStage(
@@ -66,6 +89,7 @@ fun SharedPlayerStage(
     onSidebarFocus: ()->Unit = {},
     onExportDiagnostics: (String)->Unit = {},
     active: Boolean = true,
+    feedHandoff: Boolean = false,
     onOpenSeasons: (String,String)->Unit = onOpenDetail,
     onAdvanceRecommendation: (Long)->Unit = {},
 ) {
@@ -77,11 +101,16 @@ fun SharedPlayerStage(
     var lastControl by remember { mutableStateOf("player-controls:pause") }
     var focusedControl by remember { mutableStateOf<String?>(null) }
     val toolbarList = rememberLazyListState()
+    val view = LocalView.current
+    var openingMenu by remember(active, state.panel) { mutableStateOf(false) }
+    val pendingKeys = remember(active, state.panel) { ArrayList<KeyEvent>() }
     val showSeasons = state.drama?.multiSeason == true || (state.drama?.seasonIndex ?: 0) > 0 || state.seasons.size > 1 || state.seasons.any { it.label.isNotBlank() || (it.drama.seasonIndex ?: 0) > 0 }
     val controlIds = buildList { add("pause"); add("episodes"); if (showSeasons) add("seasons"); addAll(listOf("quality","speed","diagnostics","danmaku","send","fullscreen")) }
     var stageFocused by remember { mutableStateOf(false) }
     LaunchedEffect(state.fullscreen) { onFullscreenChanged(state.fullscreen) }
-    LaunchedEffect(active) { viewModel.setVisible(active) }
+    // A new selection can reach Compose before the player. Keep its pending media lease.
+    val stageVisible = active || feedHandoff
+    LaunchedEffect(stageVisible) { viewModel.setVisible(stageVisible) }
     val playbackWindowFocused = LocalWindowInfo.current.isWindowFocused
     LaunchedEffect(viewModel,playbackWindowFocused) { viewModel.playbackWindowFocus(playbackWindowFocused) }
     val advanceRecommendation by rememberUpdatedState(onAdvanceRecommendation)
@@ -93,14 +122,24 @@ fun SharedPlayerStage(
             }
         } }
     }
-    LaunchedEffect(active,state.feedFocusRevision) { if (active && state.feedFocusRevision > 0) feed.requestFocus() }
+    var consumedFeedFocus by remember { mutableStateOf(0L) }
+    LaunchedEffect(active,state.feedFocusRevision) {
+        if (active && state.feedFocusRevision != consumedFeedFocus && feed.requestFocus()) {
+            consumedFeedFocus = state.feedFocusRevision
+        }
+    }
     LaunchedEffect(state.toolbarFocusRevision) {
-        if (active && state.toolbarFocusRevision > 0) {
+        if (active && state.controlsVisible && state.toolbarFocusRevision > 0) {
             val index = controlIds.indexOf(lastControl.substringAfter(':')).takeIf { it >= 0 } ?: 0
             lastControl = "player-controls:${controlIds[index]}"
-            toolbarList.scrollToItem(index)
-            withFrameNanos { }
+            if (toolbarList.layoutInfo.visibleItemsInfo.none { it.index == index }) toolbarList.scrollToItem(index)
             registry?.request(lastControl)
+            if (openingMenu) {
+                if (focusedControl != lastControl) withFrameNanos { }
+                openingMenu = false
+                if (focusedControl == lastControl) pendingKeys.forEach { view.dispatchKeyEvent(it) }
+                pendingKeys.clear()
+            }
         }
     }
     LaunchedEffect(active,state.recommendation,state.playback.firstFrameReady,state.presentationSource,state.selectionRevision) {
@@ -108,34 +147,72 @@ fun SharedPlayerStage(
             onDimensions(state.selectionRevision,state.presentationWidth,state.presentationHeight)
         }
     }
-    BackHandler(enabled = active && (state.phoneEditor != null || state.panel != PlayerPanel.NONE || state.fullscreen || (stageFocused && state.controlsVisible))) { viewModel.back() }
+    BackHandler(enabled = active && (state.phoneEditor != null || state.panel != PlayerPanel.NONE || state.fullscreen || (stageFocused && state.controlsVisible))) {
+        openingMenu = false
+        pendingKeys.clear()
+        val fullscreen = state.fullscreen
+        viewModel.back()
+        if (fullscreen && !viewModel.state.value.fullscreen) onSidebarFocus()
+    }
     LaunchedEffect(active,state.failure) { if (active && state.failure != null) registry?.request("player-failure:retry") }
     val discussionWidth = playerDiscussionPanelWidth()
     val showChrome = active && state.controlsVisible && state.panel != PlayerPanel.END_RECOMMENDATIONS
     val stageModifier = if (active && state.panel == PlayerPanel.COMMENTS) modifier.padding(end = discussionWidth) else modifier
     BoxWithConstraints(stageModifier.background(Color.Black).onFocusChanged { stageFocused = it.hasFocus; viewModel.playbackFocus(it.hasFocus) }.focusGroup().onPreviewKeyEvent { event ->
         val code = event.nativeKeyEvent.keyCode
-        val global = code in setOf(KeyEvent.KEYCODE_MENU,KeyEvent.KEYCODE_TV_CONTENTS_MENU,KeyEvent.KEYCODE_TV_MEDIA_CONTEXT_MENU,KeyEvent.KEYCODE_MEDIA_PLAY,KeyEvent.KEYCODE_MEDIA_PAUSE,KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,KeyEvent.KEYCODE_MEDIA_FAST_FORWARD,KeyEvent.KEYCODE_MEDIA_REWIND)
+        if (openingMenu && (code in KeyEvent.KEYCODE_DPAD_UP..KeyEvent.KEYCODE_DPAD_CENTER ||
+                code == KeyEvent.KEYCODE_ENTER || code == KeyEvent.KEYCODE_NUMPAD_ENTER)) {
+            if (pendingKeys.size < 12) pendingKeys.add(KeyEvent(event.nativeKeyEvent))
+            return@onPreviewKeyEvent true
+        }
+        val menu = event.nativeKeyEvent.isPlayerMenu()
+        val global = menu || code in setOf(KeyEvent.KEYCODE_MEDIA_PLAY,KeyEvent.KEYCODE_MEDIA_PAUSE,KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,KeyEvent.KEYCODE_MEDIA_FAST_FORWARD,KeyEvent.KEYCODE_MEDIA_REWIND)
         if (!active || !global || state.panel != PlayerPanel.NONE) false
-        else { if (event.type == KeyEventType.KeyDown) viewModel.handleKey(code,event.nativeKeyEvent.repeatCount); true }
+        else {
+            if (event.type == KeyEventType.KeyDown) {
+                if (menu && event.nativeKeyEvent.repeatCount == 0) openingMenu = true
+                viewModel.handleKey(code,event.nativeKeyEvent.repeatCount)
+            }
+            true
+        }
     }) {
         PortraitBackdrop(viewModel,state,active,Modifier.fillMaxSize())
         AndroidView(factory = { MpvSurfaceHost(it,viewModel.controller) },modifier = Modifier.fillMaxSize(),onRelease = { it.release() })
-        if (active && state.showCover && !state.playback.firstFrameReady) AsyncImage(state.drama?.cover,null,Modifier.fillMaxSize(),contentScale = ContentScale.Fit)
+        // SurfaceView clears its bounds in the window. Paint all controls after both surfaces.
+        DanmakuLayer(state,active,Modifier.fillMaxSize())
+        if (active && state.showCover && state.preparing) {
+            // Some TV HEIC decoders return a successful image with green columns.
+            val drama = state.drama
+            var cover by remember(drama?.cover, drama?.coverFallback) {
+                mutableStateOf(drama?.coverFallback ?: drama?.cover)
+            }
+            AsyncImage(cover, null, Modifier.fillMaxSize().background(Color.Black), contentScale = ContentScale.Fit, onError = { cover = drama?.cover })
+        }
         if (showChrome) {
             Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Color(0xFF0B0C10).copy(.74f),.5f to Color.Transparent,1f to Color.Transparent)))
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color.Transparent,.56f to Color.Transparent,1f to Color(0xFF0B0C10).copy(.95f))))
         }
         // Sole feed target. Buttons and editors consume their own keys; no held-confirm duplicates.
-        Box(Modifier.fillMaxSize().semantics { contentDescription = surfaceLabel; role = Role.Button }.focusRequester(feed).focusProperties { canFocus = active }.onFocusChanged { viewModel.feedFocus(it.isFocused); if (it.isFocused) viewModel.toolbarFocus(false) }
+        var feedFocused by remember { mutableStateOf(false) }
+        val retainFeed = feedHandoff && feedFocused && state.recommendation && !state.fullscreen && state.panel == PlayerPanel.NONE
+        Box(Modifier.fillMaxSize().semantics { contentDescription = surfaceLabel; role = Role.Button }.focusRequester(feed).focusProperties { canFocus = active || retainFeed }.onFocusChanged {
+                feedFocused = it.isFocused
+                viewModel.feedFocus(it.isFocused)
+                if (it.isFocused) viewModel.toolbarFocus(false)
+            }
             .onKeyEvent { event ->
                 val native = event.nativeKeyEvent
-                if (!active || state.panel != PlayerPanel.NONE) false
-                else if (native.keyCode == KeyEvent.KEYCODE_DPAD_LEFT && state.recommendation && !state.fullscreen) {
+                val vertical = native.keyCode == KeyEvent.KEYCODE_DPAD_UP || native.keyCode == KeyEvent.KEYCODE_DPAD_DOWN
+                if ((!active && !(retainFeed && vertical)) || state.panel != PlayerPanel.NONE) false
+                else if (native.keyCode == KeyEvent.KEYCODE_DPAD_LEFT && !state.fullscreen && (state.recommendation || state.controlsVisible)) {
                     if (event.type == KeyEventType.KeyDown && native.repeatCount == 0) onSidebarFocus(); true
-                } else if (native.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT && state.recommendation && !state.fullscreen) {
-                    if (event.type == KeyEventType.KeyDown && native.repeatCount == 0) registry?.request("player-actions:like"); true
-                } else if (native.keyCode in setOf(KeyEvent.KEYCODE_DPAD_UP,KeyEvent.KEYCODE_DPAD_DOWN) && state.recommendation && !state.fullscreen) {
+                } else if (native.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT && !state.fullscreen && (state.recommendation || state.controlsVisible)) {
+                    if (event.type == KeyEventType.KeyDown && native.repeatCount == 0) {
+                        viewModel.revealControls()
+                        registry?.request("player-actions:like")
+                    }
+                    true
+                } else if (vertical && state.recommendation && !state.fullscreen) {
                     if (event.type == KeyEventType.KeyDown && native.repeatCount == 0) onFeedStep(if (native.keyCode == KeyEvent.KEYCODE_DPAD_UP) -1 else 1); true
                 } else if (event.type == KeyEventType.KeyDown) viewModel.handleKey(native.keyCode,native.repeatCount)
                 else native.keyCode in setOf(KeyEvent.KEYCODE_DPAD_CENTER,KeyEvent.KEYCODE_ENTER,KeyEvent.KEYCODE_NUMPAD_ENTER,KeyEvent.KEYCODE_MENU,KeyEvent.KEYCODE_DPAD_LEFT,KeyEvent.KEYCODE_DPAD_RIGHT,KeyEvent.KEYCODE_DPAD_UP,KeyEvent.KEYCODE_DPAD_DOWN)
@@ -171,7 +248,27 @@ fun SharedPlayerStage(
             // The original action column has a 66px minimum, then grows to its widest count.
             // Reserve both 8dp insets and a small glyph allowance so the unit never wraps away.
             val actionWidth = maxOf(tvDp(66),with(actionDensity) { actionTextWidth.toDp() }+tvDp(18))
-            Column(Modifier.align(Alignment.CenterEnd).padding(end = tvDp(if (compact) 16 else 30)),verticalArrangement = Arrangement.spacedBy(tvDp(12))) {
+            Column(Modifier.align(Alignment.CenterEnd).padding(end = tvDp(if (compact) 16 else 30)).onPreviewKeyEvent { event ->
+                val code = event.nativeKeyEvent.keyCode
+                if (code !in KeyEvent.KEYCODE_DPAD_UP..KeyEvent.KEYCODE_DPAD_RIGHT) return@onPreviewKeyEvent false
+                if (event.type == KeyEventType.KeyDown) {
+                    viewModel.revealControls()
+                    val current = registry?.lastKey("player-actions")
+                    when (code) {
+                        KeyEvent.KEYCODE_DPAD_LEFT -> feed.requestFocus()
+                        KeyEvent.KEYCODE_DPAD_UP -> registry?.request(if (current == "player-actions:comments") "player-actions:favorite" else "player-actions:like")
+                        KeyEvent.KEYCODE_DPAD_DOWN -> when (current) {
+                            "player-actions:like" -> registry.request("player-actions:favorite")
+                            "player-actions:favorite" -> registry.request("player-actions:comments")
+                            "player-actions:comments" -> {
+                                lastControl = "player-controls:fullscreen"
+                                viewModel.revealControls(true)
+                            }
+                        }
+                    }
+                }
+                true
+            },verticalArrangement = Arrangement.spacedBy(tvDp(12))) {
                 PlayerAction(R.drawable.player_ic_like,tvText("nav.likes"),state.engagement?.likes,state.liked,"player-actions:like",actionWidth) { viewModel.toggleLike() }
                 PlayerAction(if (state.favorite) R.drawable.player_ic_favorite_filled else R.drawable.player_ic_favorite,tvText("nav.favorites"),state.engagement?.favorites,state.favorite,"player-actions:favorite",actionWidth) { viewModel.toggleFavorite() }
                 PlayerAction(R.drawable.player_ic_comment,tvText("modal.reviews"),state.engagement?.comments,false,"player-actions:comments",actionWidth) { viewModel.showPanel(PlayerPanel.COMMENTS) }
@@ -202,9 +299,9 @@ fun SharedPlayerStage(
                 else if (focusedControl == key) focusedControl = null
             }
             Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = controlSide,end = controlSide,bottom = tvDp(16)),verticalArrangement = Arrangement.spacedBy(tvDp(if (compact) 6 else 12))) {
-                val duration = state.playback.durationMs
+                val duration = if (state.preparing) 0L else state.playback.durationMs
                 Row(verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(tvDp(13))) {
-                    Text("${timeLabel(state.playback.positionMs)} / ${if (duration > 0) timeLabel(duration) else "--:--"}",fontSize = tvSp(15),color = Color(0xFFEEEEF3))
+                    Text("${timeLabel(if (state.preparing) 0L else state.playback.positionMs)} / ${if (duration > 0) timeLabel(duration) else "--:--"}",fontSize = tvSp(15),color = Color(0xFFEEEEF3))
                     var timelineFocus by remember { mutableStateOf(false) }
                     val trackHeight = tvDp(4)
                     val knobRadius = tvDp(if (timelineFocus) 9 else 5)
@@ -213,11 +310,12 @@ fun SharedPlayerStage(
                         .semantics { contentDescription = timelineLabel; progressBarRangeInfo = ProgressBarRangeInfo(state.playback.positionMs.coerceIn(0,duration.coerceAtLeast(1)).toFloat(),0f..duration.coerceAtLeast(1).toFloat()); setProgress { vmPosition -> viewModel.seekTo(vmPosition.toLong()); true } }.focusProperties { canFocus = duration > 0 && state.playback.firstFrameReady }.tvFocus("player-controls:timeline").onFocusChanged { timelineFocus = it.isFocused; if (it.isFocused) viewModel.toolbarFocus(true) }
                         .onKeyEvent { event ->
                             val code = event.nativeKeyEvent.keyCode
-                            if (code !in setOf(KeyEvent.KEYCODE_DPAD_LEFT,KeyEvent.KEYCODE_DPAD_RIGHT,KeyEvent.KEYCODE_DPAD_CENTER,KeyEvent.KEYCODE_ENTER)) false
+                            if (code !in KeyEvent.KEYCODE_DPAD_UP..KeyEvent.KEYCODE_DPAD_CENTER && code != KeyEvent.KEYCODE_ENTER && code != KeyEvent.KEYCODE_NUMPAD_ENTER) false
                             else { if (event.type == KeyEventType.KeyDown) when (code) {
                                 KeyEvent.KEYCODE_DPAD_LEFT -> viewModel.seek(-10_000)
                                 KeyEvent.KEYCODE_DPAD_RIGHT -> viewModel.seek(10_000)
-                                else -> if (event.nativeKeyEvent.repeatCount == 0) registry?.request(lastControl)
+                                KeyEvent.KEYCODE_DPAD_UP -> feed.requestFocus()
+                                else -> if (event.nativeKeyEvent.repeatCount == 0) viewModel.revealControls(true)
                             }; true }
                         }.focusable()) {
                         val bar = trackHeight.toPx()
@@ -232,7 +330,25 @@ fun SharedPlayerStage(
                         }
                     }
                 }
-                LazyRow(Modifier.fillMaxWidth().testTag("player-controls"),state = toolbarList,horizontalArrangement = Arrangement.spacedBy(tvDp(13)),contentPadding = PaddingValues(vertical = tvDp(3))) {
+                LazyRow(Modifier.fillMaxWidth().testTag("player-controls").onPreviewKeyEvent { event ->
+                    when (event.nativeKeyEvent.keyCode) {
+                        KeyEvent.KEYCODE_DPAD_UP -> {
+                            if (event.type == KeyEventType.KeyDown) {
+                                if (duration > 0 && state.playback.firstFrameReady) registry?.request("player-controls:timeline")
+                                else if (focusedControl != "player-controls:fullscreen") feed.requestFocus()
+                            }
+                            true
+                        }
+                        KeyEvent.KEYCODE_DPAD_DOWN -> true
+                        KeyEvent.KEYCODE_DPAD_LEFT -> {
+                            val atStart = focusedControl == "player-controls:pause"
+                            if (atStart && !state.fullscreen && event.type == KeyEventType.KeyDown) onSidebarFocus()
+                            atStart
+                        }
+                        KeyEvent.KEYCODE_DPAD_RIGHT -> focusedControl == "player-controls:fullscreen"
+                        else -> false
+                    }
+                },state = toolbarList,horizontalArrangement = Arrangement.spacedBy(tvDp(13)),contentPadding = PaddingValues(vertical = tvDp(3))) {
                     item(key = "pause") { PlayerControl(labels.getValue("pause"),if (playing) R.drawable.player_ic_pause else R.drawable.player_ic_play,"pause",{ viewModel.togglePause() },viewModel,onFocused = onControlFocus) }
                     item(key = "episodes") { PlayerControl(labels.getValue("episodes"),R.drawable.player_ic_episodes,"episodes",{ state.drama?.let { onOpenDetail(it.seriesId,it.contentType) } },viewModel,onFocused = onControlFocus) }
                     if (showSeasons) item(key = "seasons") { PlayerControl(labels.getValue("seasons"),R.drawable.player_ic_seasons,"seasons",{ state.drama?.let { onOpenSeasons(it.seriesId,it.contentType) } },viewModel,onFocused = onControlFocus) }
@@ -248,17 +364,21 @@ fun SharedPlayerStage(
         playerNextSeasonHint(state,active,playbackWindowFocused)?.let { hint ->
             PlayerNextSeasonHint(hint,state.controlsVisible,maxWidth,Modifier.align(Alignment.BottomEnd))
         }
-        if (state.preparationLabelVisible || state.spinnerVisible) Column(Modifier.align(Alignment.Center).background(Color.Black.copy(.6f),RoundedCornerShape(tvDp(12))).padding(tvDp(20)),horizontalAlignment = Alignment.CenterHorizontally) {
-            if (state.spinnerVisible) Text("◌",fontSize = tvSp(34))
-            Text(tvText("player.waiting"),fontSize = tvSp(19))
-        }
-        state.failure?.takeIf { active }?.let { failure -> Column(Modifier.align(Alignment.Center).widthIn(max = tvDp(650)).background(HongguoColors.Surface,RoundedCornerShape(tvDp(15))).padding(tvDp(24))) {
+        state.failure?.takeIf { active }?.let { failure -> Column(Modifier.align(Alignment.Center).widthIn(max = tvDp(650)).background(HongguoColors.Surface,RoundedCornerShape(tvDp(15))).padding(tvDp(24)).onPreviewKeyEvent { event ->
+            val key = event.nativeKeyEvent
+            if (state.panel != PlayerPanel.NONE || key.keyCode !in KeyEvent.KEYCODE_DPAD_UP..KeyEvent.KEYCODE_DPAD_DOWN) false
+            else {
+                if (event.type == KeyEventType.KeyDown && key.repeatCount == 0) {
+                    val delta = if (key.keyCode == KeyEvent.KEYCODE_DPAD_UP) -1 else 1
+                    if (state.recommendation && !state.fullscreen) onFeedStep(delta) else viewModel.stepEpisode(delta)
+                }
+                true
+            }
+        }) {
             Text(tvText("player.unavailable"),fontSize = tvSp(24)); Text(failure.message,Modifier.padding(vertical = tvDp(14)),fontSize = tvSp(17))
             Row(horizontalArrangement = Arrangement.spacedBy(tvDp(10))) { TvButton(tvText("common.retry"),{ viewModel.retry() },focusKey = "player-failure:retry"); TvButton(tvText("modal.diagnostics"),{ viewModel.showPanel(PlayerPanel.DIAGNOSTICS) }) }
-            if (failure.kind in setOf(FailureKind.RULE_RUNTIME,FailureKind.RULE_VALIDATION,FailureKind.SIGNATURE)) TvButton(tvText("repair.enableRetry"),{ viewModel.enableRepairAndRetry() },Modifier.padding(top = tvDp(12)))
         } }
         state.notice?.takeIf { active }?.let { notice -> TvButton(notice.message,{ viewModel.clearNotice() },Modifier.align(Alignment.TopCenter).padding(tvDp(12))) }
-        DanmakuLayer(state,active,Modifier.fillMaxSize())
         if (active && state.panel != PlayerPanel.NONE) PlayerDialog(state,viewModel,onOpenSupport,onExportDiagnostics,maxWidth)
     }
     state.endPrompt?.takeIf { active }?.let { prompt ->

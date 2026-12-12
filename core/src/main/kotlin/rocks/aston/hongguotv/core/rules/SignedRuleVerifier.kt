@@ -9,16 +9,12 @@ import java.net.URI
 import java.util.Base64
 
 internal enum class RulePolicy(val product: String, val root: String, val extension: String, val maxBytes: Int) {
-    PROFILE("hongguo-playback-profile", "https://raw.githubusercontent.com/aston314/hongguo-tv-releases/main/resolver-profile/", ".json", RuleLimits.PROFILE),
-    SCRIPT("hongguo-playback-resolver", "https://raw.githubusercontent.com/aston314/hongguo-tv-releases/main/resolver-js/", ".js", RuleLimits.SCRIPT);
+    PROFILE("hongguo-playback-profile", "https://raw.githubusercontent.com/aston314/hongguo-tv-releases/main/resolver-profile/", ".json", RuleLimits.PROFILE);
     val manifestUrl get() = root + "manifest.json"
     fun allows(raw: String): Boolean = runCatching {
         val u = URI(raw)
         if (u.scheme != "https" || u.rawAuthority != "raw.githubusercontent.com" || u.rawQuery != null || u.rawFragment != null || u.rawPath != u.path || !raw.startsWith(root)) return false
-        when (this) {
-            PROFILE -> raw == manifestUrl || Regex("[a-f0-9]{64}\\.json").matches(raw.removePrefix(root + "profiles/")) && raw.startsWith(root + "profiles/")
-            SCRIPT -> !u.path.contains("..")
-        }
+        raw == manifestUrl || Regex("[a-f0-9]{64}\\.json").matches(raw.removePrefix(root + "profiles/")) && raw.startsWith(root + "profiles/")
     }.getOrDefault(false)
 }
 

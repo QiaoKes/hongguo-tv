@@ -17,7 +17,7 @@
 | `core/.../designsystem/` | Compose for TV 主题、设计尺寸、海报/按钮、焦点键与恢复、三语言文案和繁体转换 |
 | `core/.../playback/` | `PlaybackController`、`MpvPlaybackController`、Surface 生命周期、设备输出策略和安全诊断 |
 | `core/.../media/` | 媒体下载、Range/顺序准备、MP4 CENC 解密、缓存、引用计数、仅媒体的回环 HTTP 端点 |
-| `core/.../rules/` | Kotlin 播放源与数据规则、Rhino 动态修复、签名验证、更新/回滚；`core/rules/source/` 保存可编辑 JS 源码 |
+| `core/.../rules/` | Kotlin 播放源、声明式配置、验签、更新与回滚 |
 | `feature/.../home/` | 推荐频道、自动推荐方向过滤、推荐选中状态；视频本体使用共享播放器 |
 | `feature/.../discover/` | 搜索、建议/历史/热榜、分类、榜单/雷达、新剧/日历及页面状态 |
 | `feature/.../detail/` | 剧集详情、选集/选季、演员与作品；详情面板返回恢复 |
@@ -39,7 +39,7 @@ flowchart TD
 
 模块方向由 [settings.gradle.kts](../settings.gradle.kts) 和各模块构建文件确定：`app → feature/core`、`feature → core`，`core` 不依赖业务页面。业务页面通过 [Navigator](../core/src/main/kotlin/rocks/aston/hongguotv/core/model/Navigation.kt) 发出目的地和来源焦点，不调用其他 feature 的 ViewModel 或仓库实现。构造注入集中于 [AppContainer](../app/src/main/kotlin/rocks/aston/hongguotv/AppContainer.kt) 和 [ScreenModels](../app/src/main/kotlin/rocks/aston/hongguotv/MainActivity.kt)。
 
-当前使用 Kotlin、Compose for TV、ViewModel、Coroutines/StateFlow、Kotlin Serialization、OkHttp、Coil、Rhino、Bouncy Castle 和 ZXing。没有引入 Hilt、Retrofit、Room、DataStore；现有 JSON/SharedPreferences 格式与精确签名字节已有具体需求，增加另一套数据库或 HTTP 代理层会增加迁移与维护成本。依赖版本以 [版本目录](../gradle/libs.versions.toml) 为准，实际发行与调试依赖以 [审计清单](../licenses/runtime-dependencies.json) 为准。
+当前使用 Kotlin、Compose for TV、ViewModel、Coroutines/StateFlow、Kotlin Serialization、OkHttp、Coil、Bouncy Castle 和 ZXing。没有引入 Hilt、Retrofit、Room、DataStore；现有 JSON/SharedPreferences 格式与精确签名字节已有具体需求，增加另一套数据库或 HTTP 代理层会增加迁移与维护成本。依赖版本以 [版本目录](../gradle/libs.versions.toml) 为准，实际发行与调试依赖以 [审计清单](../licenses/runtime-dependencies.json) 为准。
 
 ## 高清界面
 
@@ -139,9 +139,9 @@ API34 TV模拟器已实际完成正式同包同签 `154 → 155` 覆盖安装，
 
 两项仅Android上暴露的问题已经修复并实测：平台JCA没有Ed25519提供者导致旧签名profile被拒绝，现由Bouncy Castle轻量验签直接验证相同原始字节和固定公钥，保留全部信任约束；搜索历史使用的 `(?U)` 正则不兼容，现改为可移植Unicode空白表达式，旧两词已在实际搜索页恢复。对应 [规则Android测试](../core/src/androidTest/kotlin/rocks/aston/hongguotv/core/rules/RuleTrustAndroidTest.kt) 与 [搜索历史Android测试](../core/src/androidTest/kotlin/rocks/aston/hongguotv/core/data/settings/NativeSettingsRepositoryTest.kt) 共新增4项并通过。
 
-## 仍然存在的 JS 与本地 HTTP
+## 播放规则与本地 HTTP
 
-动态播放修复必须可随签名规则更新，因此保留 Rhino 的受限 JS 环境与锁定的 Buffer 兼容实现；Kotlin 是默认业务/播放源实现，JS 只承担必要动态修复。规则源中的 `network-diagnostic.js` 随规则构建，用于保留固定安全网络原因，不是恢复旧 UI 或 Node 业务服务。宿主仅提供 hash、cipher、random、gzip、gunzip、HTTP 六类能力，阻断 Java 类访问，限制输入/输出、HTTP范围与次数，使用真实解释器指令中断。Rhino 共用 JVM 堆，不能声称有单独的硬内存配额。
+播放源由 Kotlin 实现。应用启动后在后台检查签名 JSON 配置，校验通过后由原生解析器使用。客户端不执行下载的脚本。详见[规则与发布](native-api-migration.md#互动播放与动态规则)。
 
 本地服务仅有两个具体消费者：libmpv 使用回环媒体 Range 端点，手机浏览器使用 LAN 输入/可收藏搜索页面。它们均由 Kotlin 实现，不是旧 Go 业务 HTTP API 的长期代理；外部手机页面的 JS 不用于电视应用界面。
 

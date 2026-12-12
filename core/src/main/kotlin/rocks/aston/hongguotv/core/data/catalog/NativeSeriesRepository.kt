@@ -1,12 +1,11 @@
 package rocks.aston.hongguotv.core.data.catalog
 
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.*
@@ -38,26 +37,12 @@ class NativeSeriesRepository(api:HongguoApi,credentials:CredentialProvider,curre
 
     private suspend fun directory(context:RequestContext,id:String):SeriesDetail=remote.oneShot(context) { api,session->
         // Fixtures remain on their injected origin; public installations retain the bounded hedge.
-        val hosts=if(api.apiBase==CatalogRequests.CATALOG_API) listOf(api.apiBase,"https://api3-normal-sinfonlineb.fqnovel.com") else listOf(api.apiBase)
-        coroutineScope {
-            val results=Channel<Result<SeriesDetail>>(hosts.size)
-            val primaryDone=CompletableDeferred<Unit>()
-            val jobs=hosts.mapIndexed { index,host->launch {
-                if(index>0) withTimeoutOrNull(350) { primaryDone.await() }
-                try {
-                    val response=api.withApiBase(host).postJson(session,"/novel/player/multi_video_detail/preload/v1",preloadBody(id))
-                    results.send(Result.success(parseDirectory(response.payload,id)))
-                } catch(e:CancellationException) { throw e } catch(e:Exception) { results.send(Result.failure(e)) }
-                finally { if(index==0) primaryDone.complete(Unit) }
-            } }
-            var failure:Throwable?=null
-            repeat(hosts.size) {
-                val result=results.receive()
-                if(result.isSuccess) { jobs.forEach { it.cancel() };return@coroutineScope result.getOrThrow() }
-                failure=result.exceptionOrNull()
-            }
-            throw failure?:AppException(AppFailure(FailureKind.INVALID_DATA,"目录尚不完整"))
+        suspend fun fetch(host: String): SeriesDetail {
+            val response = api.withApiBase(host).postJson(session, "/novel/player/multi_video_detail/preload/v1", preloadBody(id))
+            return parseDirectory(response.payload, id)
         }
+        if (api.apiBase != CatalogRequests.CATALOG_API) fetch(api.apiBase)
+        else fetchDirectoryWithBackup(::fetch)
     }
 
     private data class SeasonCatalog(
@@ -200,6 +185,28 @@ class NativeActorRepository(api:HongguoApi,credentials:CredentialProvider,curren
 
 internal fun preloadBody(id:String)=buildJsonObject { put("dr_scene","preload");put("series_id",id);put("biz_param",buildJsonObject { put("detail_page_version",0);put("disable_digg_stat",false);put("disable_video_relate_book",false);put("need_all_video_definition",false);put("need_mp4_align",false);put("source",7);put("use_os_player",false);put("use_server_dns",false) }) }
 internal fun albumBody(id:String)=buildJsonObject { put("album_id",id);put("series_ids",JsonArray(emptyList()));put("need_video_detail_info",true);put("biz_param",buildJsonObject { put("video_platform",3) }) }
+internal suspend fun <T> fetchDirectoryWithBackup(fetch: suspend (String) -> T): T = coroutineScope {
+    fun request(host: String) = async {
+        try { Result.success(fetch(host)) }
+        catch (e: CancellationException) { throw e }
+        catch (e: Exception) { Result.failure<T>(e) }
+    }
+    val primary = request(CatalogRequests.CATALOG_API)
+    val early = withTimeoutOrNull(350) { primary.await() }
+    if (early != null && early.isSuccess) return@coroutineScope early.getOrThrow()
+    val backup = request("https://api3-normal-sinfonlineb.fqnovel.com")
+    select {
+        primary.onAwait { result ->
+            if (result.isSuccess) backup.cancel()
+            result.getOrElse { backup.await().getOrThrow() }
+        }
+        backup.onAwait { result ->
+            if (result.isSuccess) primary.cancel()
+            result.getOrElse { primary.await().getOrThrow() }
+        }
+    }
+}
+
 internal fun completeDirectory(drama:Drama):Boolean = drama.episodeCount in 0..10000&&drama.videoIds.size==drama.episodeCount&&drama.videoIds.all(String::id)&&drama.videoIds.distinct().size==drama.videoIds.size
 internal fun parseDirectory(payload:JsonObject,id:String):SeriesDetail {
     if(payload.s("code")!="0") invalid("云端未确认目录请求成功")

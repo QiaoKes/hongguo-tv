@@ -11,7 +11,7 @@ const check = process.argv.slice(2).includes('--check');
 if (process.argv.slice(2).some(value => value !== '--check')) {
   throw new Error('Usage: node scripts/render_brand_icons.mjs [--check]');
 }
-const banner = await readFile(file('assets/branding/hongguo-tv-banner.svg'));
+const banner = await readFile(file('app/branding/hongguo-tv-banner.svg'));
 const output = file('app/src/main/res/drawable-xhdpi/tv_banner.png');
 const rendered = await sharp(banner).resize(320, 180).flatten({ background: '#DB411E' }).png().toBuffer();
 

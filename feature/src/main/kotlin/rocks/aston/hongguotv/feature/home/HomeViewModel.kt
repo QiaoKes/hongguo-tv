@@ -124,7 +124,10 @@ class HomeViewModel(
         if (current.loading || current.index < 0) return
         val target = current.index + if (delta > 0) 1 else -1
         when {
-            target < 0 -> mutableState.value = current.copy(noticeKey = "ui.firstRecommendation")
+            target < 0 -> {
+                pendingAdvanceRevision = null
+                mutableState.value = current.copy(noticeKey = "ui.firstRecommendation")
+            }
             target < current.items.size -> selectIndex(target, automatic = automatic)
             current.hasMore || current.pagingFailure != null -> loadMore(advance = true, automatic = automatic)
             else -> mutableState.value = current.copy(noticeKey = "ui.allRecommendations")
@@ -160,8 +163,12 @@ class HomeViewModel(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                if (current(before.context, revision)) mutableState.value = mutableState.value.copy(
-                    loadingMore = false, pagingFailure = safeFailure(error), noticeKey = "ui.recommendationRetry",
+                if (!current(before.context, revision)) return@launch
+                val latest = mutableState.value
+                val waiting = pendingAdvanceRevision != null && latest.selection?.revision == pendingAdvanceRevision
+                mutableState.value = latest.copy(
+                    loadingMore = false, pagingFailure = safeFailure(error),
+                    noticeKey = if (waiting) "ui.recommendationRetry" else latest.noticeKey,
                 )
                 pendingAdvanceRevision = null
             }
@@ -212,7 +219,8 @@ class HomeViewModel(
 
     private fun prefetchTail() {
         val current = mutableState.value
-        if (current.index >= current.items.lastIndex - 1 && current.hasMore) loadMore()
+        // Allow one step for paging before the two upcoming directories are needed.
+        if (current.index >= current.items.lastIndex - 3 && current.hasMore && current.pagingFailure == null) loadMore()
     }
 
     /** Unknown or square dimensions retain baseline behavior and do not reject the source. */

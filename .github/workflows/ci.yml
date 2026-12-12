@@ -29,7 +29,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Verify native source boundary and packaging tools
         run: |
-          python3 -m unittest discover -s tests -p 'test_native_delivery.py'
+          python3 scripts/test_native_delivery.py
           python3 scripts/test_mpv_source_tools.py
           python3 scripts/build_chinese_content.py --check
           python3 -c 'import sys; sys.path.insert(0,"scripts"); from build_native_android import validate_source_boundary; validate_source_boundary()'

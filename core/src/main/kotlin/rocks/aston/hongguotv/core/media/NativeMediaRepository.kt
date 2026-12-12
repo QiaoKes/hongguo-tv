@@ -240,7 +240,7 @@ class NativeMediaRepository(
                     val candidate = selected.withUrl(target)
                     try {
                         val bytes = if (record.mode == ReadingMode.RANGE)
-                            RangeSource.open(transport, candidate) { resolver.resolve(resolve) }
+                            RangeSource.open(transport, candidate, warmStart = true) { resolver.resolve(resolve) }
                         else prepareFile(record, candidate)
                         currentCoroutineContext().ensureActive()
                         sequence.markPrepared()

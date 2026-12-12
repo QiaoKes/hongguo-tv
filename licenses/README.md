@@ -10,12 +10,17 @@ coordinates are debug-only and are also marked in the visible component name.
 and POM hashes, exact published source archives, selected platform/multiplatform
 metadata, license text provenance, and merged asset hashes. It was generated from the
 actual Gradle resolution, not the version catalog or all contents of the Gradle cache.
-The current record has 92 release runtime coordinates, 98 debug runtime coordinates,
+The current record has 91 release runtime coordinates, 97 debug runtime coordinates,
 67 platform/metadata coordinates and one hidden bundled FlatBuffers Java component.
+The 2026-12-12 audit verified both Gradle runtime classpaths against the artifact
+coordinates and SHA-256 values. To reproduce `gradleArtifactsReportSha256`, take
+the runtime-artifact entries as arrays of coordinate, artifact SHA-256 and
+resolvedIn, sort by coordinate in code-point order, and hash the compact UTF-8
+JSON array without a trailing newline.
 
 The full license/NOTICE assets reuse byte-identical licence text while retaining
 source copyright notices from the exact version's published source archive.
-Rhino MPL corresponding-source links, OkHttp Public Suffix List MPL notice,
+The OkHttp Public Suffix List MPL notice,
 Bouncy Castle mixed source notices, ZXing's full upstream LICENSE/NOTICE,
 AndroidX graphics-path native copyrights and Emoji2's embedded FlatBuffers notices
 are included. Full upstream ZXing project notices mentioning optional tools are

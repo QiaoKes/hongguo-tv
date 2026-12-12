@@ -2,7 +2,7 @@ package rocks.aston.hongguotv.core.model
 
 import kotlinx.coroutines.flow.StateFlow
 
-enum class RuleArtifactKind { PROFILE, REPAIR_SCRIPT }
+enum class RuleArtifactKind { PROFILE }
 enum class RuleUpdatePhase { IDLE, CHECKING, AVAILABLE, DOWNLOADING, VERIFYING, ACTIVE, ROLLED_BACK, FAILED }
 data class RuleArtifactVersion(
     val kind: RuleArtifactKind,
@@ -17,9 +17,7 @@ data class RuleArtifactVersion(
 data class RuleUpdateState(
     val phase: RuleUpdatePhase = RuleUpdatePhase.IDLE,
     val activeProfile: RuleArtifactVersion? = null,
-    val activeRepair: RuleArtifactVersion? = null,
     val available: List<RuleArtifactVersion> = emptyList(),
-    val repairEnabled: Boolean = false,
     val checkedAtMs: Long? = null,
     val downloadedBytes: Long = 0,
     val totalBytes: Long? = null,
@@ -40,7 +38,6 @@ interface RuleUpdateRepository : RuleMigrationAdapter {
     suspend fun check()
     suspend fun applyAvailable()
     suspend fun rollback(kind: RuleArtifactKind)
-    suspend fun setRepairEnabled(enabled: Boolean)
     suspend fun setCustomDevice(value: CustomPlaybackDevice)
 }
 

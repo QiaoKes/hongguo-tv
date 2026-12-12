@@ -27,6 +27,33 @@ import java.lang.reflect.Proxy
 class PlayerFocusTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun menuRightConfirmDoesNotPauseBeforeChromeIsComposed() {
+        val vm = model()
+        val store = ViewModelStore().apply { put("player",vm) }
+        lateinit var registry: TvFocusRegistry
+        lateinit var view: android.view.View
+        try {
+            compose.setContent {
+                HongguoTheme(referenceViewportWidth = 1280) {
+                    registry = rememberTvFocusRegistry()
+                    view = androidx.compose.ui.platform.LocalView.current
+                    CompositionLocalProvider(LocalTvFocusRegistry provides registry) {
+                        Box(Modifier.playerMenuKeys(vm,true)) { SharedPlayerStage(vm) }
+                    }
+                }
+            }
+            compose.runOnIdle { vm.back() }
+            compose.onNodeWithContentDescription("推荐视频").assertIsFocused()
+            compose.runOnIdle {
+                for (key in listOf(android.view.KeyEvent.KEYCODE_MENU, android.view.KeyEvent.KEYCODE_DPAD_RIGHT, android.view.KeyEvent.KEYCODE_DPAD_CENTER)) {
+                    view.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN,key))
+                    view.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP,key))
+                }
+            }
+            compose.runOnIdle { org.junit.Assert.assertEquals("player-controls:episodes",registry.lastKey("player-controls")) }
+        } finally { compose.runOnIdle { store.clear() } }
+    }
+
     @Test fun menuRestoresLastControlAfterChromeWasRemoved() {
         val vm = model()
         val store = ViewModelStore().apply { put("player",vm) }
@@ -151,7 +178,7 @@ class PlayerFocusTest {
         val settings = repository<SettingsRepository>(mapOf("getPreferences" to MutableStateFlow(AppPreferences())))
         val library = repository<LibraryRepository>(mapOf("getState" to MutableStateFlow(LibraryState(context)),"observeStatistics" to flowOf(WatchStatistics(context,"",0,null,emptyList()))))
         val input = repository<PhoneInputRepository>(mapOf("getState" to MutableStateFlow(PhoneInputState()),"getSubmissions" to MutableSharedFlow<PhoneInputSubmission>()))
-        return PlayerViewModel(Engine(),repository(),repository(),repository(),library,repository(),settings,account,input,repository(),repository())
+        return PlayerViewModel(Engine(),repository(),repository(),repository(),library,repository(),settings,account,input,repository())
     }
 
     private inline fun <reified T> repository(values: Map<String,Any?> = emptyMap()): T =

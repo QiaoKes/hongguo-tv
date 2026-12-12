@@ -10,8 +10,7 @@ The application displays the same texts through its third-party license index.
 
 The native signing primitives in `core/src/main/kotlin/rocks/aston/hongguotv/core/network/`
 (`MobileV5Signatures.kt`, `PlaybackV5Constants.kt` and related playback/profile
-primitives), and the editable rule modules `core/rules/source/playback-v5-{sign,carrier}.js`
-and `playback-v5-constants.json`, adapt N3urda/hongguoTV commit
+primitives) adapt N3urda/hongguoTV commit
 `18c37c2afd0567520135abcae312352542f09083`.
 Upstream source files are `Signer.kt`, `AesV3.kt` and `V5Constants.kt` under
 `kotlin-tv/core/src/main/kotlin/com/hongguotv/core/`. Upstream attributes its
@@ -23,31 +22,20 @@ distributing covered binaries. This notice does not relicense unrelated code
 or waive GPL requirements applicable to a combined distributed work.
 
 The synthetic signing fixtures are retained under `core/src/test/resources/`
-and the rule assets/test resources. They use synthetic identity, fixed clock
+and use synthetic identity, fixed clock
 `1800000000000`, synthetic nonce and controlled random words, covering all four
 timestamp-dependent carrier branches. They contain no registered production
 identity, account credential, media address or content key. Historical Go/webOS
 implementations are traceable at `v2@dbe3517`; they are not the native runtime.
 
-## Official playback envelope and dynamic resolver
+## Official playback envelope
 
 The full device query, anonymous registration/activation and expanded Medusa
 device envelope additionally adapt OOIUa/hongguo-android v0.8.0 commit
 `12e373137e33f0155cbc33484dfdfdfa632c9906` (GPL-3.0-only):
 `PlaybackDevice.java`, `MobilePlayerV5.kt` and `Signer.kt`.
-Current editable source is `core/rules/source/official-playback.js` and the
-official-envelope functions in `playback-v5-sign.js`; the generated Android
-bundle and source provenance are in `core/src/main/assets/rules/`.
-`official-signing-vectors.json` uses independently generated synthetic inputs;
-it supplements the established wire vectors.
-
-The native bounded dynamic-rule host uses Mozilla Rhino (MPL-2.0 and embedded
-notices), not a Go runtime. The generated bundle retains the upstream signing
-attributions. Its corresponding editable modules, pinned npm development
-toolchain and generator are in `core/rules/source/` and
-`scripts/build_playback_rules.mjs`. Buffer 6.0.3, base64-js, ieee754 and the
-generated Babel/Browserify compatibility code have their full licenses beside
-the rule assets. Exact versions and scopes are in the dependency audit.
+The Kotlin implementation is in
+`core/src/main/kotlin/rocks/aston/hongguotv/core/{network,rules}/`.
 
 ## Native JSON playback profile
 
@@ -70,9 +58,9 @@ license in `native/mpv/jni/LICENSE`. Debugging modifications to the LGPL
 libraries and the necessary library replacement/relinking are permitted;
 the original application signing key is not supplied.
 
-OpenCC dictionary inputs, attribution and notices remain under `third_party/opencc/`
+OpenCC dictionary inputs, attribution and notices remain under `core/third_party/opencc/`
 and the native design-system assets. Brand SVG sources remain under
-`assets/branding/`. Current support images retain their source manifest under
+`app/branding/`. Current support images retain their source manifest under
 the player assets. The inherited 53 emoji images have source records but their
 image rights have not been independently confirmed; this limitation is recorded
 in the asset notice and dependency audit. They are not represented as Apache

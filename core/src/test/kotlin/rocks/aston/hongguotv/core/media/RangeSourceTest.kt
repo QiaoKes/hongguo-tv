@@ -8,6 +8,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class RangeSourceTest {
+    @Test fun warmStartServesRepeatedFirstBlockWithoutUpstream() = runBlocking {
+        val clear = CencMp4Test.fixture("avc-co64-iv16", true)
+        val source = MediaTestServer().use { server ->
+            server.serve(CencMp4Test.fixture("avc-co64-iv16"))
+            RangeSource.open(MediaTransport(MediaTestServer.client()), MediaTestServer.rendition(server.url), warmStart = true) { emptyList() }
+        }
+        assertArrayEquals(clear, source.read(0, clear.lastIndex.toLong()))
+        assertArrayEquals(clear.copyOfRange(5, 32), source.read(5,31))
+    }
     @Test fun `range source matches Go decrypted bytes and rejects changed validator`() = runBlocking {
         MediaTestServer().use { server ->
             val encrypted = CencMp4Test.fixture("avc-co64-iv16")

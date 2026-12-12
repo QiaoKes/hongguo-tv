@@ -12,6 +12,30 @@ import java.lang.reflect.Proxy
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class DetailViewModelTest {
+    @Test fun cachedDirectoryOpensImmediatelyWithoutCallingProgressOrDetail() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val store = ViewModelStore()
+        try {
+            val context = RequestContext("owner", 1)
+            val accounts = stub<AccountRepository> { name, _ -> if (name == "getState") MutableStateFlow(AccountState(context)) else error(name) }
+            val library = stub<LibraryRepository> { name, _ -> if (name == "getState") MutableStateFlow(LibraryState(context)) else error(name) }
+            val vm = DetailViewModel(series { _, _, _ -> error("unexpected detail") }, library, accounts, stub<Navigator> { name, _ -> error(name) })
+            store.put("detail", vm)
+            val detail = SeriesDetail(Drama("series", "Series"), listOf(Episode(1, "a"), Episode(2, "b")))
+            vm.open("series", activeVideoId = "b", cached = { owner, id, type ->
+                assertEquals(context, owner)
+                assertEquals("series", id)
+                assertEquals("1004", type)
+                detail
+            })
+            assertSame(detail, vm.state.value.detail)
+            assertFalse(vm.state.value.loading)
+            assertEquals(2, vm.state.value.rememberedEpisode)
+            runCurrent()
+            assertNull(vm.state.value.failure)
+        } finally { store.clear(); Dispatchers.resetMain() }
+    }
+
     @Test fun initialSectionAppliesOncePerOpenAndNeverOverwritesUserTab() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val store = ViewModelStore()

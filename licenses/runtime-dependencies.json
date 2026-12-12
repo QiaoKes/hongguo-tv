@@ -1,17 +1,16 @@
 {
   "schemaVersion": 1,
-  "reviewDate": "2026-12-07",
+  "reviewDate": "2026-12-12",
   "method": "Exact debug/release Gradle incoming.artifactView filtered to ModuleComponentIdentifier; original AAR/JAR hashes; exact official Maven sources and official release-tag licence texts. No dependency was added for licence collection.",
   "counts": {
-    "debugRuntimeArtifacts": 98,
-    "releaseRuntimeArtifacts": 92,
-    "unionRuntimeArtifacts": 98,
+    "debugRuntimeArtifacts": 97,
+    "releaseRuntimeArtifacts": 91,
+    "unionRuntimeArtifacts": 97,
     "debugOnlyRuntimeArtifacts": 6,
     "selectedMetadataCoordinates": 67,
-    "appIndexEntries": 111,
-    "uniqueTextAssets": 26
+    "appIndexEntries": 104,
+    "uniqueTextAssets": 20
   },
-  "gradleArtifactsReportSha256": "4dbbf28dfbf806e415b4ad0cac942c8923b91ce3df8ab550da86eba03946de54",
   "components": [
     {
       "coordinate": "androidx.activity:activity:1.12.2",
@@ -3906,42 +3905,12 @@
         "sha256": "adf0898191d55937fb3192ba971826f4f294292c4a960740f3c27310e7b70296"
       },
       "sourceNoticeCount": 2
-    },
-    {
-      "coordinate": "org.mozilla:rhino:1.9.2",
-      "packaging": "runtime-artifact",
-      "pom": {
-        "url": "https://repo.maven.apache.org/maven2/org/mozilla/rhino/1.9.2/rhino-1.9.2.pom",
-        "sha256": "6a6a73aa90d6f9c9435be9a2d72db7381e0a7cf382ce607c3f802c7868d16fce",
-        "declaredLicenses": [
-          {
-            "name": "Mozilla Public License, Version 2.0",
-            "url": "http://www.mozilla.org/MPL/2.0/index.txt"
-          }
-        ]
-      },
-      "resolvedIn": [
-        "debugRuntimeClasspath",
-        "releaseRuntimeClasspath"
-      ],
-      "artifact": {
-        "file": "rhino-1.9.2.jar",
-        "type": "jar",
-        "sha256": "0d28c18bb7d60c736556700ac2d51e2e1bf11b173fe5a16f9893092abc7e3d90"
-      },
-      "license": "MPL-2.0 AND BSD-3-Clause AND MIT",
-      "textAssetPath": "licenses/rhino-license-notices.txt",
-      "sourceArchive": {
-        "url": "https://repo.maven.apache.org/maven2/org/mozilla/rhino/1.9.2/rhino-1.9.2-sources.jar",
-        "sha256": "8b4a49d19fcb5542631c0d961385d6f2dd2fcd7a31b57e9ff8a217d7dacc9dae"
-      },
-      "sourceNoticeCount": 8
     }
   ],
   "assetFiles": {
     "designsystem/NOTICE": {
-      "sha256": "7df3bde31fccb19a041e1599a868f56f0622d7c62bc808f5f42f0c7022c2a90b",
-      "bytes": 702
+      "sha256": "02a5c27bfe37c1217bdc17df1f90a38fc27da4c7b55ae33b5f3887765677f4e7",
+      "bytes": 622
     },
     "licenses/JNI-MIT.txt": {
       "sha256": "097dc7654e89381ef8ad523f7ddbaa8c636e4de838cd0106c53d4b78b0191c0f",
@@ -3956,8 +3925,8 @@
       "bytes": 51100
     },
     "licenses/annotations-license-notices.txt": {
-      "sha256": "c5b3ed1aada95c7e95a46ba303170aa14bf7bc34a8e2ac0ef7543011a9f69d36",
-      "bytes": 12840
+      "sha256": "95f1233559ac37eb28509b0d5a5cb15ff25621a60ea7a19ef484be9c3dec88d2",
+      "bytes": 12812
     },
     "licenses/bouncycastle-license-notices.txt": {
       "sha256": "58b79676ecf6e64315f59c25cca8012e755fe1e6ee6ce3241cc7e894e4669cc4",
@@ -4004,12 +3973,8 @@
       "bytes": 9587
     },
     "licenses/playback-rules-license-notices.txt": {
-      "sha256": "69bf09ec633cb52b6db8c4af2d64b660e70cd46f051ce068feeb3bfc88564fdf",
-      "bytes": 36552
-    },
-    "licenses/rhino-license-notices.txt": {
-      "sha256": "0d85d6769d05434041b082f1b38fcdf66c30d83f6d79de40a3c957bdba60eec3",
-      "bytes": 26744
+      "sha256": "b572b49889e922457996f199a38526d82b2d43b8a2471feba1982182b28f3efd",
+      "bytes": 36453
     },
     "licenses/serialization-license-notices.txt": {
       "sha256": "0b72f173e05a0240e033be7850877daa8259bfc63f8d92a57f62813325eca374",
@@ -4022,26 +3987,6 @@
     "player/emoji/README.txt": {
       "sha256": "045169a637f5d0f7d6f0bc75619e6e486ac85fa53da94f2dc814be9265b3e979",
       "bytes": 1057
-    },
-    "rules/vendor/babel.LICENSE": {
-      "sha256": "117da2af0d4ce0fe1c8e19b5cff9dcd806adf973d328d27b11d4448c4ff24f76",
-      "bytes": 1106
-    },
-    "rules/vendor/base64-js.LICENSE": {
-      "sha256": "5b37224c080cdcc97c871ada971c224e9926370fe74f11b539aa1cf9f3b1aca1",
-      "bytes": 1081
-    },
-    "rules/vendor/browserify.LICENSE": {
-      "sha256": "bb7da48ab7381422d8e23c9d3d7823f180dc37de702e5ba046232d08c2b70aae",
-      "bytes": 1071
-    },
-    "rules/vendor/buffer.LICENSE": {
-      "sha256": "06bafa45fdad2579ba0e43b0c9b2c6290287c99c4203c300254a462b38a307f6",
-      "bytes": 1106
-    },
-    "rules/vendor/ieee754.LICENSE": {
-      "sha256": "18d45466ba3253deae04667e267a91ea8de8548f18c1125264d1c9db28194cc1",
-      "bytes": 1465
     }
   },
   "licenseTextProvenance": [
@@ -4130,31 +4075,11 @@
       ]
     },
     {
-      "record": "primary-child-sources.json",
-      "sha256": "49505db695599252901c038eccbaddf8af0f2d4d68295c1e2e26ff7c329a4ac6",
+      "record": "primary-child-sources-kotlin.json",
+      "sha256": "292aeabc3587e18bd352972e5772bda5e046ecd332a6d9c1a4c268415f2f5fd8",
       "data": {
         "audit": "Exact resolved dependency declarations and corresponding official release sources; not legal compliance approval.",
         "files": [
-          {
-            "file": "/Users/saki/Downloads/hongguo-tv-reference/license-primary/rhino-LICENSE.txt",
-            "coordinate": "org.mozilla:rhino:1.9.2",
-            "license": "MPL-2.0",
-            "sourceUrl": "https://raw.githubusercontent.com/mozilla/rhino/Rhino1_9_2_Release/LICENSE.txt",
-            "upstreamCommit": "b3d405fe2ef4948929629b23d85ba7eef76a2c2a",
-            "bytes": 16780,
-            "sha256": "ada0787f27b581e024972a18b51db92c8e8508d0f05017d104a1c70a61b59951",
-            "provenance": "Exact official release LICENSE.txt; combine with runtime NOTICE.txt. Corresponding source: https://repo.maven.apache.org/maven2/org/mozilla/rhino/1.9.2/rhino-1.9.2-sources.jar (sha256 8b4a49d19fcb5542631c0d961385d6f2dd2fcd7a31b57e9ff8a217d7dacc9dae)."
-          },
-          {
-            "file": "/Users/saki/Downloads/hongguo-tv-reference/license-primary/rhino-NOTICE.txt",
-            "coordinate": "org.mozilla:rhino:1.9.2",
-            "license": "BSD-3-Clause AND MIT",
-            "sourceUrl": "https://raw.githubusercontent.com/mozilla/rhino/Rhino1_9_2_Release/NOTICE.txt",
-            "upstreamCommit": "b3d405fe2ef4948929629b23d85ba7eef76a2c2a",
-            "bytes": 3024,
-            "sha256": "31a77e21118d03bc44cce490e260c09c25818fd8d3632814cfe3a9a5c4b45c68",
-            "provenance": "Exact official runtime NOTICE. Contains V8 2010-2015 BSD-3-Clause and Raffaello Giulietti 2018-2020 MIT notices. Verified corresponding runtime classes in actual sources.jar. NOTICE-tools.txt applies to tools excluded from this runtime artifact."
-          },
           {
             "file": "/Users/saki/Downloads/hongguo-tv-reference/license-primary/bouncycastle-LICENSE.txt",
             "coordinate": "org.bouncycastle:bcprov-jdk18on:1.83",
@@ -4469,8 +4394,9 @@
   ],
   "scopeLimits": [
     "This is a dependency/provenance and bundled-notice verification record, not legal compliance approval.",
-    "Gradle runtime classpaths do not include Android SDK/OS components or build-only compiler/AGP tooling. Optional Browserify/Babel build notices are retained separately and do not imply that Node.js is shipped.",
+    "Gradle runtime classpaths do not include Android SDK/OS components or build-only compiler/AGP tooling.",
     "Exact MPV/FFmpeg library sources, patches, notices and relinking material are owned by native/mpv/ and its separate source distribution.",
     "Runtime entries include libraries available to dex/resource packaging, including compatibility stubs; APK shrinker results can remove unused classes without changing the source dependency record."
-  ]
+  ],
+  "gradleArtifactsReportSha256": "b1515d4768513b8e353d45bfe1e8d30cfcb713526c917c1c836c7eeb90250d01"
 }

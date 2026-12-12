@@ -31,8 +31,8 @@ android {
         applicationId = "rocks.aston.hongguotv.mpv"
         minSdk = 34
         targetSdk = 35
-        versionCode = 158
-        versionName = "0.2.208"
+        versionCode = 172
+        versionName = "0.2.222"
         buildConfigField("String", "SOURCE_REVISION", "\"$sourceRevision\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
@@ -74,6 +74,15 @@ kotlin { compilerOptions { jvmTarget = JvmTarget.JVM_17 } }
 gradle.taskGraph.whenReady {
     if (allTasks.any { it.name.startsWith("validateSigning") && it.name.endsWith("Release") } && !releaseSigningReady) {
         throw GradleException("Release signing requires the existing four Android signing variables")
+    }
+}
+
+val mpvNotices = layout.projectDirectory.file("src/main/assets/licenses/mpv-notices.txt")
+tasks.named("preBuild") {
+    doLast {
+        check(mpvNotices.asFile.length() > 0) {
+            "Missing MPV notices. Run python3 scripts/package_mpv_sources.py --out /tmp/hongguo-mpv-sources.zip"
+        }
     }
 }
 

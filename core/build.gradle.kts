@@ -27,7 +27,6 @@ dependencies {
     api(libs.serialization.json)
     implementation(libs.okhttp)
     implementation(libs.bouncycastle)
-    implementation(libs.rhino)
     implementation(libs.zxing)
     api(platform(libs.compose.bom))
     api(libs.compose.ui)

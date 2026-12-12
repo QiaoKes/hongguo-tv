@@ -12,7 +12,6 @@ internal fun readLe32(bytes: ByteArray, offset: Int = 0): Int = ByteBuffer.wrap(
 internal fun unsigned(value: Int): Long = value.toLong() and 0xffffffffL
 
 internal object RuleLimits {
-    const val SCRIPT = 1024 * 1024
     const val PROFILE = 256 * 1024
     const val MANIFEST = 8192
     const val REQUEST = 16 * 1024
@@ -31,7 +30,7 @@ class RuleHttpResponse(val status: Int, val body: ByteArray, val cookies: Map<St
 fun interface RuleHttpTransport { fun execute(request: RuleHttpRequest): RuleHttpResponse }
 
 internal enum class RuleFaultKind { INPUT, BUSINESS, UPSTREAM, EXECUTION, ABI, VALIDATION, STORAGE }
-internal class RuleFault(val kind: RuleFaultKind, val code: String, val stage: String = "resolver_js") : Exception(code)
+internal class RuleFault(val kind: RuleFaultKind, val code: String, val stage: String = "resolver_profile") : Exception(code)
 internal data class RuleRequest(val vid: String, val codecMode: String, val contentType: String) {
     fun json(): String {
         if (!Regex("[0-9]{1,32}").matches(vid) || !Regex("[0-9]{1,16}").matches(contentType)) throw RuleFault(RuleFaultKind.INPUT, "INVALID_REQUEST")
@@ -49,7 +48,6 @@ internal fun decodeRuleOptions(text: String): List<RuleOption> {
             val stage = root.string("error_stage")
             require(Regex("[A-Z0-9_]{1,64}").matches(error) && Regex("[a-z_]{1,40}").matches(stage))
             val kind = when {
-                error == "RESOLVER_SCRIPT_FAILED" -> RuleFaultKind.EXECUTION
                 error.startsWith("INVALID_") -> RuleFaultKind.INPUT
                 error.contains("BUSINESS") || error.contains("LOCKED") || error.contains("PERMISSION") -> RuleFaultKind.BUSINESS
                 else -> RuleFaultKind.UPSTREAM

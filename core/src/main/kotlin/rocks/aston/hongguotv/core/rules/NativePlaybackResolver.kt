@@ -38,7 +38,7 @@ class NativePlaybackResolver internal constructor(
 private fun nativeSources(updates:NativeRuleUpdateRepository,transport:RuleHttpTransport,customDevice:()->Pair<String,String>?):Pair<ProviderSources,NativePlaybackProviders> {
     val providers=NativePlaybackProviders(transport,customDevice=customDevice)
     return ProviderSources(
-        repair={ request->updates.initialize();updates.resolveRepair(request) }, profile=updates::resolveProfile,
+        profile=updates::resolveProfile,
         tab=providers::tab,mobile=providers::mobile,legacy=providers::registeredLegacy,
         registeredSingle=providers::registeredSingle,legacySingle=providers::legacySingle,
         custom=providers::custom,
@@ -46,7 +46,6 @@ private fun nativeSources(updates:NativeRuleUpdateRepository,transport:RuleHttpT
 }
 
 internal data class ProviderSources(
-    val repair: (suspend (RuleRequest)->List<RuleOption>)? = null,
     val profile: (suspend (RuleRequest)->List<RuleOption>)? = null,
     val tab: suspend (RuleRequest)->List<RuleOption>,
     val mobile: suspend (RuleRequest)->List<RuleOption>,
@@ -87,7 +86,6 @@ private class SourceSequence(
 ) : PlaybackResolveSequence {
     private val closed=AtomicBoolean(false)
     private val busy=AtomicBoolean(false)
-    private var repairTried=false
     private var profileTried=false
     private var optionalLast=false
     private var stage=0
@@ -110,10 +108,6 @@ private class SourceSequence(
                 if(quality && !optionalLast || !quality && !providerMediaFallbackAllowed(previousFailure)) throw AppException(previousFailure)
                 if(!quality) plan.observe(lastProvider,false)
                 lastFailure=previousFailure;candidate=false
-            }
-            if(!repairTried) {
-                repairTried=true
-                sources.repair?.let { optional(it,8_000)?.let { found->optionalLast=true;lastProvider=null;candidate=true;return convert(found) } }
             }
             if(!profileTried) {
                 profileTried=true
@@ -205,6 +199,8 @@ internal fun providerSourceFallbackAllowed(failure:AppFailure):Boolean {
     if(failure.kind in setOf(FailureKind.BUSINESS,FailureKind.LOGIN_REQUIRED,FailureKind.SESSION_CHANGED,FailureKind.CHALLENGE,FailureKind.PERMISSION,FailureKind.LOCKED,FailureKind.TLS,FailureKind.CACHE,FailureKind.STORAGE)) return false
     if(failure.kind==FailureKind.NETWORK || failure.kind==FailureKind.TIMEOUT && failure.code!="VIDEO_SOURCE_TIMEOUT") return true
     if(providerFreshRetryable(failure)) return true
+    if (failure.stage == "video_tab" && failure.code == "VIDEO_TAB_EMPTY" &&
+        failure.kind == FailureKind.INVALID_DATA && failure.httpStatus in 200..299) return true
     if(failure.stage=="video_tab" && failure.code in setOf("VIDEO_TAB_TRANSPORT","VIDEO_TAB_READ")) return true
     if(failure.stage in setOf("video_tab","video_model","multi_video_model") && failure.httpStatus?.let { it==408 || it==425 || it in 500..599 }==true) return true
     return failure.code in setOf("VIDEO_MODEL_MISSING","VIDEO_MODEL_LIST_EMPTY","VIDEO_MODEL_JSON","VIDEO_MODEL_NO_QUALITY","DEVICE_REGISTER_FAILED","DEVICE_REGISTER_READ")

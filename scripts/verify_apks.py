@@ -26,7 +26,9 @@ def verify_native_libraries(names, variant='mpv'):
     actual = {name for name in names if name.startswith('lib/') and name.endswith('.so')}
     require(actual == expected, 'Unexpected or missing native libraries: ' + ', '.join(sorted(actual ^ expected)))
     require('assets/licenses/mpv-notices.txt' in names, 'Missing corresponding-library notices')
-    # The external phone companion and isolated signed rules remain intentional JS consumers.
+    require('assets/rules/profile.json' in names, 'Missing embedded playback profile')
+    require(not any(n.startswith('assets/rules/') and n.lower().endswith(('.js', '.mjs'))
+                    for n in names), 'Executable playback rule is packaged')
     forbidden = {'assets/index.html', 'assets/app.js', 'assets/app.css', 'assets/mpv-notices.txt',
                  'assets/media3-ffmpeg-notices.txt'}
     require(not names & forbidden, 'Obsolete browser UI or notices are packaged')

@@ -86,7 +86,6 @@ class PlayerDiscussionPaginationTest {
                 "getSubmissions" -> emptyFlow<PhoneInputSubmission>()
                 else -> error("Unexpected phone ${method.name}")
             } },
-            repository<RuleUpdateRepository> { method,_ -> error("Unexpected rule ${method.name}") },
             repository<Navigator> { method,_ -> error("Unexpected navigation ${method.name}") },clock,{ 1_000_000+clock() })
         val store = ViewModelStore().apply { put("player",vm) }
     }

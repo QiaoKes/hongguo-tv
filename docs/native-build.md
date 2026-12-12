@@ -89,9 +89,9 @@ Android TV 真机/C3 Pro 的 Surface、MEMC、主解码器复用、音画同步�
 
 ## 资源维护与旧树清理
 
-原生构建消费随源码保留的资源。`python3 scripts/build_chinese_content.py --check` 离线验证 `core/src/main/assets/designsystem/chinese-content/`；不带参数时从 `third_party/opencc/` 的固定字典重建。原始版本、上游提交、解压后摘要、LICENSE 和 NOTICE 一并保留，构建不需要 OpenCC 可执行文件或网络。
+原生构建消费随源码保留的资源。`python3 scripts/build_chinese_content.py --check` 离线验证 `core/src/main/assets/designsystem/chinese-content/`；不带参数时从 `core/third_party/opencc/` 的固定字典重建。原始版本、上游提交、解压后摘要、LICENSE 和 NOTICE 一并保留，构建不需要 OpenCC 可执行文件或网络。
 
-品牌 SVG 源在 `assets/branding/`，原生 VectorDrawable 在 `app/src/main/res/drawable/`。可选的 `scripts/render_brand_icons.mjs` 只生成原生 TV banner；`--check` 校验像素。将 `sharp` 安装在仓库外并通过 `HONGGUO_SHARP_MODULE` 指定路径，正式构建无需 Node。修改图标 SVG 时同步核对 VectorDrawable。
+品牌 SVG 源在 `app/branding/`，原生 VectorDrawable 在 `app/src/main/res/drawable/`。可选的 `scripts/render_brand_icons.mjs` 只生成原生 TV banner；`--check` 校验像素。将 `sharp` 安装在仓库外并通过 `HONGGUO_SHARP_MODULE` 指定路径，正式构建无需 Node。修改图标 SVG 时同步核对 VectorDrawable。
 
 赞助页保留 `feature/src/main/assets/player/support/source.json` 记录的 `fixed20-v1` 当前图片、来源与摘要；原生 UI 不依赖旧 `assets/support-qr` 归档或金额选择工具。本次资源维护实际运行后，OpenCC 四文件、banner、两项 VectorDrawable 及三项 support 文件的 SHA-256 均未变化。
 

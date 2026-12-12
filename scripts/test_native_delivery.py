@@ -97,7 +97,14 @@ class NativeDeliveryTest(unittest.TestCase):
             self.assertEqual('archive', build.source_identity(extracted, {})['source_kind'])
 
     def names(self):
-        return {f'lib/{abi}/{name}' for abi in verify.ABIS for name in ['libmpv.so','libhongguompv.so','libandroidx.graphics.path.so']} | {'assets/licenses/mpv-notices.txt'}
+        return {f'lib/{abi}/{name}' for abi in verify.ABIS for name in ['libmpv.so','libhongguompv.so','libandroidx.graphics.path.so']} | {'assets/licenses/mpv-notices.txt','assets/rules/profile.json'}
+
+    def test_native_profile_is_required_and_scripts_are_rejected(self):
+        with self.assertRaisesRegex(ValueError, 'Missing embedded'):
+            verify.verify_native_libraries(self.names() - {'assets/rules/profile.json'})
+        for script in ('resolver.js', 'vendor/buffer.js', 'repair.mjs'):
+            with self.assertRaisesRegex(ValueError, 'Executable playback'):
+                verify.verify_native_libraries(self.names() | {'assets/rules/' + script})
 
     def test_native_libraries_allow_compose_but_reject_go_and_old_browser(self):
         names = self.names(); verify.verify_native_libraries(names)

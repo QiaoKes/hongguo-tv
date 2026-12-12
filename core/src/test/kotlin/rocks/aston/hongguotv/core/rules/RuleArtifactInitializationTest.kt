@@ -14,7 +14,7 @@ class RuleArtifactInitializationTest {
     }
 
     private fun manager(directory: File, loadTimeoutMs: Long = 3000, loader: suspend (ByteArray, String) -> RuleRuntime) =
-        RuleArtifactManager(directory, SignedRuleVerifier(RulePolicy.SCRIPT), "embedded".toByteArray(), "embedded", loader,
+        RuleArtifactManager(directory, SignedRuleVerifier(RulePolicy.PROFILE), "embedded".toByteArray(), "embedded", loader,
             RuleDownloadTransport { _, _ -> error("initialization must not request network") }, loadTimeoutMs = loadTimeoutMs)
 
     @Test fun localTimeoutIsTypedAndInitializationCanBeRetried() = runTest {
@@ -67,17 +67,17 @@ class RuleArtifactInitializationTest {
         }
     }
 
-    @Test fun scriptLoadBudgetAllowsSlowerInitializationAndStillExpires() = runTest {
+    @Test fun profileLoadBudgetAllowsSlowerInitializationAndStillExpires() = runTest {
         val directory = java.nio.file.Files.createTempDirectory("rule-initialization-").toFile()
-        val budget = RhinoRuleRuntime.INITIALIZATION_TIMEOUT_MS + 1000L
-        val slow = manager(File(directory, "slow"), budget) { _, _ -> delay(3001); TestRuntime() }
+        val budget = 3000L
+        val slow = manager(File(directory, "slow"), budget) { _, _ -> delay(budget - 1); TestRuntime() }
         val blocked = manager(File(directory, "blocked"), budget) { _, _ -> delay(budget + 1); TestRuntime() }
         try {
             slow.initialize()
             assertEquals("embedded_ready", slow.status.event)
             try {
                 blocked.initialize()
-                fail("script load budget was unbounded")
+                fail("profile load budget was unbounded")
             } catch (failure: RuleFault) {
                 assertEquals("RULE_INITIALIZATION_TIMEOUT", failure.code)
                 assertTrue(currentCoroutineContext().isActive)

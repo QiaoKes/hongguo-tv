@@ -134,6 +134,7 @@ class RelinkTests(unittest.TestCase):
         self.output = self.root / 'modified.apk'
         self.entries = {'classes.dex': b'dex', 'AndroidManifest.xml': b'manifest',
                         'assets/licenses/mpv-notices.txt': b'notices',
+                        'assets/rules/profile.json': b'{}',
                         'META-INF/native.kotlin_module': b'kotlin module',
                         'META-INF/androidx.core_core.version': b'version',
                         'META-INF/services/provider': b'provider',

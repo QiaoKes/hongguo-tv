@@ -66,10 +66,12 @@ fun DetailRoute(
     initialSection: DetailSection = DetailSection.EPISODES,
     resumePresentation: Boolean = false,
     presentationId: Long = 0,
+    cached: ((RequestContext, String, String) -> SeriesDetail?)? = null,
+    onEpisodeFocus: ((Episode?) -> Unit)? = null,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     var initialEpisodeFocusPending by rememberSaveable(presentationId) { mutableStateOf(true) }
-    LaunchedEffect(viewModel, seriesId, contentType, activeVideoId, initialSection, resumePresentation, presentationId) { viewModel.open(seriesId, contentType, activeVideoId, initialSection, resumePresentation, presentationId) }
+    LaunchedEffect(viewModel, seriesId, contentType, activeVideoId, initialSection, resumePresentation, presentationId) { viewModel.open(seriesId, contentType, activeVideoId, initialSection, resumePresentation, presentationId, cached) }
     DisposableEffect(viewModel, presentationId) { onDispose { viewModel.pause(presentationId) } }
     BackHandler { if (state.castOpen) viewModel.cast(false) else onDismiss() }
     val frame = RoundedCornerShape(tvDp(if (drawer) 0 else 18))
@@ -88,7 +90,7 @@ fun DetailRoute(
                 when (state.tab) {
                     DetailTab.EPISODES -> {
                         Text(tvText("content.currentEpisodeTotal", "episode" to state.rememberedEpisode, "count" to (detail.drama.episodeCount.takeIf { it > 0 } ?: detail.episodes.size)), Modifier.padding(start = tvDp(if (drawer) 18 else 24), top = tvDp(if (drawer) 12 else 18), bottom = tvDp(if (drawer) 8 else 12)), color = HongguoColors.Muted, fontSize = tvSp(if (drawer) 14 else 16))
-                        EpisodeGrid(detail, state, drawer, Modifier.weight(1f, fill = false).height(panelHeight), initialEpisodeFocusPending && !resumePresentation, { initialEpisodeFocusPending = false }) { viewModel.play(it) }
+                        EpisodeGrid(detail, state, drawer, Modifier.weight(1f, fill = false).height(panelHeight), initialEpisodeFocusPending && !resumePresentation, { initialEpisodeFocusPending = false }, { viewModel.play(it) }, onEpisodeFocus)
                     }
                     DetailTab.SEASONS -> SeasonsList(state, viewModel, drawer, Modifier.weight(1f, fill = false).height(panelHeight))
                     DetailTab.REVIEWS -> Reviews(detail.reviews, Modifier.weight(1f, fill = false))
@@ -201,24 +203,29 @@ internal fun DetailTabButton(text: String, selected: Boolean, onClick: () -> Uni
 }
 
 @Composable
-internal fun EpisodeGrid(detail: SeriesDetail, state: DetailUiState, drawer: Boolean, modifier: Modifier, requestInitialFocus: Boolean, onInitialFocus: () -> Unit, onEpisode: (Episode) -> Unit) {
-    val grid = rememberLazyGridState()
+internal fun EpisodeGrid(detail: SeriesDetail, state: DetailUiState, drawer: Boolean, modifier: Modifier, requestInitialFocus: Boolean, onInitialFocus: () -> Unit, onEpisode: (Episode) -> Unit, onEpisodeFocus: ((Episode?) -> Unit)? = null) {
     val registry = LocalTvFocusRegistry.current
     val current = highlightedEpisode(detail, state.activeVideoId, state.rememberedEpisode)
     if (detail.episodes.isEmpty()) { TvEmpty(tvText("content.noPlayableEpisodes"), modifier = modifier); return }
+    val index = detail.episodes.indexOfFirst { it.index == current }.coerceAtLeast(0)
+    val grid = rememberLazyGridState(initialFirstVisibleItemIndex = if (requestInitialFocus) index else 0)
+    val notifyFocus by rememberUpdatedState(onEpisodeFocus)
+    DisposableEffect(detail.drama.seriesId) { onDispose { notifyFocus?.invoke(null) } }
     LaunchedEffect(detail.drama.seriesId, detail.episodes, current, state.castOpen, requestInitialFocus) {
         if (!requestInitialFocus || state.castOpen) return@LaunchedEffect
-        val index = detail.episodes.indexOfFirst { it.index == current }.coerceAtLeast(0)
-        grid.scrollToItem(index)
+        if (grid.firstVisibleItemIndex != index) grid.scrollToItem(index)
         registry?.request("detail-episode:${detail.episodes[index].videoId}")
         onInitialFocus()
     }
-    LazyVerticalGrid(columns = GridCells.FixedSize(tvDp(58)), modifier = modifier, state = grid, contentPadding = PaddingValues(start = tvDp(if (drawer) 18 else 24), end = tvDp(if (drawer) 18 else 24), top = tvDp(12), bottom = tvDp(if (drawer) 20 else 22)), horizontalArrangement = Arrangement.spacedBy(tvDp(8)), verticalArrangement = Arrangement.spacedBy(tvDp(8))) {
+    val focusRegion = modifier.onFocusChanged { if (!it.hasFocus) notifyFocus?.invoke(null) }.focusGroup()
+    LazyVerticalGrid(columns = GridCells.FixedSize(tvDp(58)), modifier = focusRegion, state = grid, contentPadding = PaddingValues(start = tvDp(if (drawer) 18 else 24), end = tvDp(if (drawer) 18 else 24), top = tvDp(12), bottom = tvDp(if (drawer) 20 else 22)), horizontalArrangement = Arrangement.spacedBy(tvDp(8)), verticalArrangement = Arrangement.spacedBy(tvDp(8))) {
         items(detail.episodes, key = { it.videoId }) { episode ->
             val selected = episode.index == current
             val label = "${episode.index}${if (episode.locked) " · ${tvText("ui.unavailable")}" else ""}"
             val shape = RoundedCornerShape(tvDp(6))
-            Button({ onEpisode(episode) }, Modifier.fillMaxWidth().height(tvDp(38)).tvFocus("detail-episode:${episode.videoId}").semantics { this.selected = selected; contentDescription = label }.width(IntrinsicSize.Max).height(IntrinsicSize.Min),
+            Button({ onEpisode(episode) }, Modifier.fillMaxWidth().height(tvDp(38)).tvFocus("detail-episode:${episode.videoId}")
+                .onFocusChanged { focus -> if (focus.isFocused) notifyFocus?.invoke(episode) }
+                .semantics { this.selected = selected; contentDescription = label },
                 contentPadding = PaddingValues(horizontal = tvDp(4)), shape = ButtonDefaults.shape(shape), scale = ButtonDefaults.scale(focusedScale = 1f),
                 colors = ButtonDefaults.colors(containerColor = if (selected) HongguoColors.Accent else Color.White.copy(alpha = .1f), contentColor = Color(0xFFEEEEF3), focusedContainerColor = if (selected) HongguoColors.Accent else Color.White.copy(alpha = .16f), focusedContentColor = Color.White),
                 border = ButtonDefaults.border(focusedBorder = Border(BorderStroke(3.dp, Color.White), shape = shape)),

@@ -1,7 +1,6 @@
 package rocks.aston.hongguotv.feature.settings
 
 import android.widget.Toast
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
@@ -36,9 +35,6 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Text
-import androidx.tv.material3.Border
-import androidx.tv.material3.Button
-import androidx.tv.material3.ButtonDefaults
 import kotlinx.coroutines.launch
 import rocks.aston.hongguotv.core.designsystem.*
 import rocks.aston.hongguotv.core.designsystem.TvAccountAction as TvButton
@@ -218,10 +214,9 @@ private fun ruleStatusKey(phase: RuleUpdatePhase) = when (phase) {
 internal fun settingsLabel(zh: String, tw: String, ja: String) = when (LocalTvStrings.current.locale) { "zh-TW" -> tw; "ja-JP" -> ja; else -> zh }
 
 internal fun announcementRuleState(announcement: Announcement, rules: RuleUpdateState): String {
-    if (!rules.repairEnabled) return "repair.announcementOff"
     if (rules.phase in setOf(RuleUpdatePhase.CHECKING, RuleUpdatePhase.DOWNLOADING, RuleUpdatePhase.VERIFYING)) return "repair.checking"
     val minimum = announcement.action?.minimumRuleRevision?.toBigIntegerOrNull()
-    val active = rules.activeRepair?.revision?.toBigIntegerOrNull()
+    val active = rules.activeProfile?.revision?.toBigIntegerOrNull()
     return if (minimum != null && minimum.signum() > 0 && active != null && active >= minimum) "repair.announcementReady" else "repair.announcementPending"
 }
 
@@ -251,28 +246,9 @@ private fun DanmakuSizePreview(percent: Int) {
 private fun RulesSettingsCard(rules: RuleUpdateState, viewModel: SettingsViewModel) {
     SettingsCard(tvText("repair.eyebrow"), null) {
         Column(Modifier.padding(vertical = tvDp(19)), verticalArrangement = Arrangement.spacedBy(tvDp(10))) {
-            val repair = rules.activeRepair?.takeIf { rules.repairEnabled }
-            val active = repair ?: rules.activeProfile
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(tvDp(13))) {
-                Text(tvText(if (repair != null) "repair.repairRule" else if (active != null) "repair.defaultRule" else "repair.builtinRule"), fontSize = tvSp(26), fontWeight = FontWeight.SemiBold)
-            }
+            val active = rules.activeProfile
+            Text(tvText(if (active != null) "repair.defaultRule" else "repair.builtinRule"), fontSize = tvSp(26), fontWeight = FontWeight.SemiBold)
             active?.let { Text(tvText("repair.version", "version" to it.version), color = Color(0xFFB7B7C2), fontSize = tvSp(15)) }
-        }
-        Box(Modifier.fillMaxWidth().height(tvDp(1)).background(Color(0xFF30303A)))
-        Row(Modifier.fillMaxWidth().padding(vertical = tvDp(17)), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(tvDp(16))) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(tvDp(6))) {
-                Text(tvText("repair.title"), fontSize = tvSp(16), fontWeight = FontWeight.Bold)
-            }
-            val shape = RoundedCornerShape(tvDp(10))
-            Button({ viewModel.enableRepair(!rules.repairEnabled) }, Modifier.tvFocus("settings:repair-toggle"), shape = ButtonDefaults.shape(shape), scale = ButtonDefaults.scale(focusedScale = 1f),
-                colors = ButtonDefaults.colors(containerColor = Color(0xFF26262E), focusedContainerColor = Color(0xFF484856)), border = ButtonDefaults.border(border = Border(BorderStroke(tvDp(1), Color(0xFF45454F)), shape = shape), focusedBorder = Border(BorderStroke(tvDp(2), Color.White), shape = shape)), contentPadding = PaddingValues(horizontal = tvDp(16), vertical = tvDp(13))) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(tvDp(13))) {
-                    Text(tvText(if (rules.repairEnabled) "repair.onLabel" else "repair.offLabel"), fontSize = tvSp(16))
-                    Box(Modifier.width(tvDp(43)).height(tvDp(24)).background(if (rules.repairEnabled) Color(0xFFBD7F4C) else Color(0xFF50505B), RoundedCornerShape(tvDp(16))).padding(tvDp(3)), contentAlignment = if (rules.repairEnabled) Alignment.CenterEnd else Alignment.CenterStart) {
-                        Box(Modifier.size(tvDp(18)).background(if (rules.repairEnabled) Color.White else Color(0xFFD5D5DB), RoundedCornerShape(tvDp(16))))
-                    }
-                }
-            }
         }
         Box(Modifier.fillMaxWidth().height(tvDp(1)).background(Color(0xFF30303A)))
         rules.checkedAtMs?.let { Text(tvText("repair.checked", "time" to DateFormats.dateTime(it, includeSeconds = true)), color = Color(0xFFB7B7C2), fontSize = tvSp(15)) }

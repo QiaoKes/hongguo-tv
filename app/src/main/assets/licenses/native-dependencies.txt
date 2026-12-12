@@ -1,7 +1,7 @@
 Native Android TV application third-party inventory
-Reviewed: 2026-12-07
+Reviewed: 2026-12-12
 
-Exact Gradle artifacts: 92 release runtime coordinates; 98 debug runtime coordinates.
+Exact Gradle artifacts: 91 release runtime coordinates; 97 debug runtime coordinates.
 Six debug-only coordinates are labelled in third-party-index.json. Platform/BOM and
 multiplatform metadata coordinates are recorded separately in licenses/runtime-dependencies.json.
 Every listed software entry opens its full licence text and retained copyright/NOTICE.
@@ -10,11 +10,9 @@ This record verifies dependencies and notice delivery; it is not legal complianc
 Release versions include Kotlin 2.3.21 (empty JDK 7/8 compatibility artifacts 1.8.21),
 Compose UI/Foundation/Animation 1.10.3, Compose for TV Material 1.1.0, Activity 1.12.2,
 Lifecycle 2.10.0, Core 1.17.0, TV Provider 1.1.0, Coil 3.3.0, OkHttp 4.12.0,
-Okio 3.15.0, Coroutines 1.10.2, Serialization 1.9.0, Rhino 1.9.2,
+Okio 3.15.0, Coroutines 1.10.2, Serialization 1.9.0,
 Bouncy Castle 1.83 and ZXing 3.5.3. All reachable external artifacts are listed below.
 
-Rhino includes MPL-2.0, V8 BSD-3-Clause and number-conversion MIT notices; the
-unmodified exact corresponding sources are linked from its notice text.
 Bouncy Castle retains the exact artifact's 2000–2023 MIT licence, NTRU CC0 source
 provenance, Serpent origin acknowledgement and public-domain implementation notices.
 OkHttp's bundled Public Suffix List has its own MPL-2.0 resource notice and source link.
@@ -26,9 +24,7 @@ source archive, patches and replacement tools. See native/mpv/ and mpv-notices.t
 The application JNI bridge is MIT licensed. Playback signing/rules/profile ports
 preserve GPL-3.0-only origins and corresponding source attribution.
 
-OpenCC 1.4.2 dictionary notices are retained. Buffer 6.0.3, the Browserify Buffer
-5.2.1 global shim, base64-js 1.5.1 and generated Babel helpers retain MIT notices;
-ieee754 1.2.1 retains BSD-3-Clause. Browserify is a build tool, not a shipped Node runtime.
+OpenCC 1.4.2 dictionary notices are retained.
 The inherited bracket-code emoji pack has source provenance but independently
 unconfirmed artwork permissions. Its provenance record grants no new licence.
 
@@ -130,7 +126,6 @@ org.jetbrains.kotlinx:kotlinx-serialization-core-jvm:1.9.0
 org.jetbrains.kotlinx:kotlinx-serialization-json-jvm:1.9.0
 org.jetbrains:annotations:23.0.0
 org.jspecify:jspecify:1.0.0
-org.mozilla:rhino:1.9.2
 
 Full machine-readable index: licenses/third-party-index.json
 Source, POM, artifact and text hashes: repository licenses/runtime-dependencies.json

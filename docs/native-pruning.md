@@ -31,10 +31,10 @@
 | --- | --- | --- |
 | 旧 Android 入口、业务页面、Go 数据层 | `app/`、`core/src/`、`feature/`；根 Kotlin DSL | Kotlin 原生替代已落地；UI、接口与数据迁移验收按[验收记录](native-validation.md)分别记录 |
 | MPV/JNI、C3 补丁、构建来源与公开证书 | `native/mpv/`、`licenses/release-signing-cert.sha256`；`core/.../playback/` 与保留的 `MPVLib.kt` JNI ABI | 保留 Surface 直出、AudioTrack 安全、单主解码器复用与 demux 预取；物理 C3 仍需独立验证 |
-| 动态播放规则、profile、签名/更新协议 | `core/src/main/kotlin/.../rules/`、`core/src/main/assets/rules/`、`core/rules/source/` | 显式规则清单保留必要 JS，包括注册播放 profile 使用的 `network-diagnostic.js` 固定安全原因映射；新生成/发布链路无需旧 Go/webOS 文件，来源/公钥/版本语义保留 |
+| 播放配置与签名更新 | `core/src/main/kotlin/.../rules/`、`core/src/main/assets/rules/` | Kotlin 校验并执行 JSON 配置，旧脚本源码、打包工具和 Rhino 已移除 |
 | 详情关联与片尾业务 | `NativeSeriesRepository`、`SeriesDetail.related`、`feature/.../player/` | 官网初始/延迟 JSON数据解析为领域对象，目录补齐不丢关联数据；EOF使用当前详情related、确认与倒计时状态机，不保留旧HTML主界面或执行网站脚本 |
-| 旧 UI 三语言与繁体转换字典 | `core/src/main/assets/designsystem/`、`third_party/opencc/` | 四项字典可离线重建；固定原始字典、上游提交、LICENSE/NOTICE 保留 |
-| 品牌 SVG、原生图标与 banner | `assets/branding/`、`app/src/main/res/` | 原生资源生成校验后摘要未变化，构建无需绘图依赖 |
+| 旧 UI 三语言与繁体转换字典 | `core/src/main/assets/designsystem/`、`core/third_party/opencc/` | 四项字典可离线重建；固定原始字典、上游提交、LICENSE/NOTICE 保留 |
+| 品牌 SVG、原生图标与 banner | `app/branding/`、`app/src/main/res/` | 原生资源生成校验后摘要未变化，构建无需绘图依赖 |
 | 表情与播放器图标来源 | `feature/src/main/assets/player/emoji/`、`icons-source.json` 及原生 drawable | 53 张原图与来源摘要保留；表情 artwork 权利未独立核验，仍列于许可审计开放项 |
 | 当前赞助图片 | `feature/src/main/assets/player/support/` | 保留 `source.json` 的作者来源、`fixed20-v1` 配置和微信/支付宝两张原图，已核对来源摘要及 PNG CRC；界面只显示当前方式的一张大图，不保留旧 selector |
 | 手机输入/搜索 companion 页面 | `core/.../data/input/CompanionPages.kt`、`LanInputServer`、`NativePhoneInputRepository` | 保留外部手机使用的必要 HTML/JS；App 主界面使用原生 Compose |
@@ -64,14 +64,14 @@ scripts/publish_public_release.py
 scripts/check_mpv_software.c
 scripts/build_chinese_content.py
 scripts/render_brand_icons.mjs
-scripts/build_playback_rules.mjs
-scripts/publish_playback_rules.mjs
-scripts/tests/playback_rules_publish.test.mjs
+scripts/test_native_delivery.py
+scripts/publish_playback_rules.py
+scripts/test_playback_rules_publish.py
 scripts/run_tv_emulator.py
 scripts/test_run_tv_emulator.py
 ```
 
-模拟器两脚本保留硬件加速、运行时与图形环境约束；它们不进入 LGPL 对应源码包。`tests/` 当前保留 `test_native_delivery.py`；模块行为/设备测试跟随模块，真实 C/C++ 补丁测试位于 `native/mpv/tests/`。
+模拟器两脚本保留硬件加速、运行时与图形环境约束；它们不进入 LGPL 对应源码包。交付测试位于 `scripts/test_native_delivery.py`；模块行为/设备测试跟随模块，真实 C/C++ 补丁测试位于 `native/mpv/tests/`。
 
 保留七项工作流：`ci.yml`、`release.yml`、`device-preview.yml`、`update-export-checks.yml`、`mpv-software-check.yml`、`publish-downloads.yml`、`resolver-rules.yml`。构建与预览只上传 artifact；应用/规则的公开发布仍由独立手动入口控制，本次未公开发布。
 

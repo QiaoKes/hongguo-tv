@@ -15,17 +15,17 @@ class ProviderSequenceTest {
     @Test fun `media failure visits each variant once in retained order`()=runTest {
         val calls=mutableListOf<String>()
         fun source(name:String):suspend(RuleRequest)->List<RuleOption> = { calls+=name;option(name) }
-        val sources=ProviderSources(source("repair"),source("profile"),source("tab"),source("v5"),source("legacy"),source("registered"),source("single"))
+        val sources=ProviderSources(source("profile"),source("tab"),source("v5"),source("legacy"),source("registered"),source("single"))
         val sequence=NativePlaybackResolver(sources).openSequence(request)
-        repeat(7) { index->val found=sequence.next(if(index==0)null else mediaFailure());assertTrue(found.single().mainUrl.contains(calls.last())) }
-        assertEquals(listOf("repair","profile","tab","v5","legacy","registered","single"),calls)
+        repeat(6) { index->val found=sequence.next(if(index==0)null else mediaFailure());assertTrue(found.single().mainUrl.contains(calls.last())) }
+        assertEquals(listOf("profile","tab","v5","legacy","registered","single"),calls)
         assertFailure { sequence.next(mediaFailure()) }
-        assertEquals(7,calls.size)
+        assertEquals(6,calls.size)
     }
 
-    @Test fun `optional runtime error and quality mismatch retain native chain`()=runTest {
+    @Test fun `quality mismatch retain native chain`()=runTest {
         val calls=mutableListOf<String>()
-        val sources=ProviderSources(repair={throw IllegalStateException("sensitive runtime content")},profile={calls+="profile";option("profile")},tab={calls+="tab";option("tab")},mobile={noModel()},legacy={noModel()},registeredSingle={noModel()},legacySingle={noModel()})
+        val sources=ProviderSources(profile={calls+="profile";option("profile")},tab={calls+="tab";option("tab")},mobile={noModel()},legacy={noModel()},registeredSingle={noModel()},legacySingle={noModel()})
         val sequence=NativePlaybackResolver(sources).openSequence(request)
         assertTrue(sequence.next().single().mainUrl.contains("profile"))
         val quality=AppFailure(FailureKind.INVALID_DATA,"unavailable",code="VIDEO_MODEL_NO_QUALITY",stage="source_select")
@@ -58,7 +58,7 @@ class ProviderSequenceTest {
 
     @Test fun `only resolving time consumes cumulative budget`()=runTest {
         var now=0L;var calls=0
-        val sources=ProviderSources(repair={now+=8_000_000_000;emptyList()},profile={now+=3_000_000_000;emptyList()},tab={calls++;now+=8_000_000_000;option("tab")},mobile={calls++;now+=8_000_000_000;option("mobile")},legacy={calls++;now+=3_000_000_000;noModel()},registeredSingle={calls++;option("single")},legacySingle={noModel()})
+        val sources=ProviderSources(profile={now+=11_000_000_000;emptyList()},tab={calls++;now+=8_000_000_000;option("tab")},mobile={calls++;now+=8_000_000_000;option("mobile")},legacy={calls++;now+=3_000_000_000;noModel()},registeredSingle={calls++;option("single")},legacySingle={noModel()})
         val sequence=NativePlaybackResolver(sources,nanoTime={now}).openSequence(request)
         sequence.next();now+=99_000_000_000 // bytes download time is outside a resolver call
         sequence.next(mediaFailure());assertFailure { sequence.next(mediaFailure()) }

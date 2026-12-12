@@ -92,6 +92,41 @@ class HomeViewModelTest {
         assertFalse(vm.state.value.selection!!.automatic)
     }
 
+    @Test fun reversingAtFirstItemCancelsPendingJumpButRetainsPage() = runTest {
+        val next = CompletableDeferred<CatalogPage>()
+        catalog.read = { _, _, token -> if (token == null) page("a", cursor = cursor(1)) else next.await() }
+        val vm = viewModel()
+        runCurrent()
+        vm.switch(1)
+        vm.switch(-1)
+        next.complete(page("b"))
+        advanceUntilIdle()
+        assertEquals("a", vm.state.value.current?.seriesId)
+        assertEquals("ui.firstRecommendation", vm.state.value.noticeKey)
+        vm.switch(1)
+        assertEquals("b", vm.state.value.current?.seriesId)
+        assertEquals(2, catalog.calls)
+    }
+
+    @Test fun failedBackgroundPageIsSilentUntilAnExplicitAdvanceFails() = runTest {
+        catalog.read = { _, _, token -> if (token == null) page("a", "b", cursor = cursor(2)) else error("offline") }
+        val vm = viewModel()
+        advanceUntilIdle()
+        vm.switch(1)
+        advanceUntilIdle()
+        assertNull(vm.state.value.noticeKey)
+        assertEquals(2, catalog.calls)
+        vm.switch(1)
+        advanceUntilIdle()
+        assertEquals("ui.recommendationRetry", vm.state.value.noticeKey)
+        assertEquals(3, catalog.calls)
+        catalog.read = { _, _, _ -> page("c") }
+        vm.switch(1)
+        advanceUntilIdle()
+        assertEquals("c", vm.state.value.current?.seriesId)
+        assertNull(vm.state.value.noticeKey)
+    }
+
     @Test fun emptyAdvancingPagesAreNotPresentedAsEndOfFeed() = runTest {
         catalog.read = { _, _, token -> when (token) {
             null -> page(cursor = cursor(1))

@@ -15,7 +15,8 @@ class TvStringsTest {
 
     @Test fun allThreeLocalesRetainTheSameCompleteCatalog() {
         val original = catalog("zh-CN")
-        assertTrue(original.size >= 1401)
+        assertTrue(original.size >= 1383)
+        assertTrue("player.waiting" !in original)
         assertEquals(original.keys, catalog("zh-TW").keys)
         assertEquals(original.keys, catalog("ja-JP").keys)
     }

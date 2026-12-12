@@ -115,7 +115,6 @@ fun AccountRoute(viewModel: AccountViewModel, modifier: Modifier = Modifier) {
                             }
                         }
                     }
-                    Text(accountLabel("扫码填写短信，核对后手动发送", "掃碼填寫簡訊，核對後手動發送", "QRコードでSMSを作成し、内容を確認して送信してください"), color = HongguoColors.Muted, fontSize = tvSp(14))
                     Text(tvText("account.mfaSendHint"), color = HongguoColors.Muted, fontSize = tvSp(14))
                     Row(horizontalArrangement = Arrangement.spacedBy(tvDp(12))) {
                         TvButton(tvText(if (state.busy) "ui.waitingConfirm" else "account.sent"), viewModel::verifySms, enabled = !state.busy && !expired)

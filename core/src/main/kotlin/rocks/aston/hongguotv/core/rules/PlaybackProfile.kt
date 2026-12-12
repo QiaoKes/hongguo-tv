@@ -127,7 +127,10 @@ internal class PlaybackProfile private constructor(
                     val host = (g["host"] as? JsonPrimitive)?.content.orEmpty(); val hosts = (g["hosts"] as? JsonArray).orEmpty().map { it.jsonPrimitive.content }
                     require(if (key == "model") host.isNotEmpty() && hosts.isEmpty() else host.isEmpty() && hosts.size in 1..3)
                     require((if (host.isNotEmpty()) listOf(host) else hosts).all { Regex("(?:[a-z0-9-]+\\.)*(?:fqnovel|snssdk)\\.com").matches(it) })
-                    val path = g.string("path"); require(path == if (key == "model") "/novel/player/multi_video_model/player/v1" else "/reading/bookapi/video_tab/multi_video_model/v1/")
+                    val path = g.string("path")
+                    val route = if (key == "model") Regex("/novel/player/multi_video_model/player/v[1-9][0-9]?")
+                        else Regex("/reading/bookapi/video_tab/multi_video_model/v[1-9][0-9]?/")
+                    require(route.matches(path))
                     val ua = g.string("userAgent"); require(ua.isNotEmpty() && ua.toByteArray().size <= 512 && ua.none { it in "\r\n" })
                     return ProfileGate(host, hosts, path, ua)
                 }

@@ -12,8 +12,6 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import rocks.aston.hongguotv.core.model.*
 import java.io.File
-import java.util.concurrent.atomic.AtomicLong
-import kotlin.coroutines.coroutineContext
 
 /** Pass the retained files/hongguo-tv directory. Existing signed state is verified in place. */
 class NativeRuleUpdateRepository(
@@ -24,35 +22,21 @@ class NativeRuleUpdateRepository(
     private val initialization = Mutex()
     private val updates = Mutex()
     private val preferenceGate = Mutex()
-    private val scriptInitialization = Mutex()
-    private val followups = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var profile: RuleArtifactManager? = null
-    private var repair: RuleArtifactManager? = null
     private var initialized = false
-    private var preferenceWarning: AppFailure? = null
     private var customDeviceWarning: AppFailure? = null
     @Volatile private var customIds: Pair<String, String>? = null
-    private val generation = AtomicLong()
-    @Volatile private var repairEnabled = false
-    @Volatile private var repairCheckJob: Job? = null
     private val profileBytes by lazy { assets("rules/profile.json").copyOf() }
-    private val scriptBytes by lazy { assets("rules/resolver.js").copyOf() }
     private val profileHash by lazy { ruleDigest(profileBytes) }
-    private val scriptHash by lazy { ruleDigest(scriptBytes) }
     private val mutableState = MutableStateFlow(RuleUpdateState())
     override val state: StateFlow<RuleUpdateState> = mutableState.asStateFlow()
     private val mutableCustomDevice = MutableStateFlow(CustomPlaybackDevice())
     override val customDevice: StateFlow<CustomPlaybackDevice> = mutableCustomDevice.asStateFlow()
-    private val pending = linkedMapOf<RulePolicy, RuleCandidate>()
+    private var pending: RuleCandidate? = null
 
     override suspend fun initialize() = initialization.withLock {
         if (initialized) return@withLock
         withContext(Dispatchers.IO) {
-            val preference = File(dataDirectory, "playback-repair/preference.json")
-            if (preference.exists()) {
-                try { repairEnabled = preference.inputStream().use { RuleJson.parse(boundedRuleRead(it, 1024), 1024) }.obj("enabled").boolean("enabled") }
-                catch (_: Exception) { preferenceWarning = AppFailure(FailureKind.MIGRATION, "播放修复设置读取失败", "REPAIR_PREFERENCE_REJECTED", "rule_migration") }
-            }
             val custom = File(dataDirectory, "playback-custom-device.json")
             if (custom.exists()) {
                 try {
@@ -68,61 +52,32 @@ class NativeRuleUpdateRepository(
         }
     }
 
-    private suspend fun repairManager(): RuleArtifactManager = scriptInitialization.withLock {
-        repair?.let { return@withLock it }
-        val buffer = assets("rules/vendor/buffer.js"); val vectors = assets("rules/signing-v5-wire.json")
-        // Let Rhino's CPU watchdog finish before the outer load deadline cancels it.
-        val manager = RuleArtifactManager(File(dataDirectory, "playback-repair/modules"), SignedRuleVerifier(RulePolicy.SCRIPT), scriptBytes, "2026.11.24.1", { bytes, version -> RhinoRuleRuntime.create(buffer, bytes, version, vectors, transport) },
-            loadTimeoutMs = RhinoRuleRuntime.INITIALIZATION_TIMEOUT_MS + 1000L)
-        manager.initialize(); repair = manager; manager
-    }
-
-    internal val repairAvailable: Boolean get() = repairEnabled && repair?.status?.active?.enabled == true
     internal fun customDevicePair(): Pair<String, String>? = customIds
     internal suspend fun resolveProfile(request: RuleRequest): List<RuleOption> {
         initialize()
         try { return checkNotNull(profile).resolve(request) }
         finally { publish(if (profile?.status?.event == "rolled_back") RuleUpdatePhase.ROLLED_BACK else mutableState.value.phase) }
     }
-    internal suspend fun resolveRepair(request: RuleRequest): List<RuleOption> {
-        initialize()
-        if (!repairEnabled) return emptyList()
-        val manager = repairManager()
-        if (!repairEnabled || manager.status.active?.enabled != true) return emptyList()
-        try { return manager.resolve(request) }
-        finally { publish(if (manager.status.event == "rolled_back") RuleUpdatePhase.ROLLED_BACK else mutableState.value.phase) }
-    }
 
     override suspend fun check() {
         initialize()
         updates.withLock {
             mutableState.update { it.copy(phase = RuleUpdatePhase.CHECKING, failure = null) }
-            var failure: AppFailure? = null
             try {
+                val automatic = checkNotNull(profile)
                 withTimeout(70_000) {
-                    val automatic = checkNotNull(profile)
-                    try { automatic.check()?.let { candidate -> remember(RulePolicy.PROFILE, candidate); automatic.apply(candidate); forget(RulePolicy.PROFILE) } }
-                    catch (e: CancellationException) { throw e }
-                    catch (e: Exception) { failure = safeRuleFailure(e) }
-                    if (repairEnabled) {
-                        val captured = generation.get()
-                        coroutineScope {
-                            val job = async {
-                                val manager = repairManager()
-                                manager.check()?.let { candidate ->
-                                    if (repairEnabled && captured == generation.get()) { remember(RulePolicy.SCRIPT, candidate); manager.apply(candidate); forget(RulePolicy.SCRIPT) }
-                                }
-                            }
-                            repairCheckJob = job
-                            try { job.await() }
-                            catch (e: CancellationException) { coroutineContext.ensureActive(); if (repairEnabled && captured == generation.get()) throw e }
-                            catch (e: Exception) { failure = safeRuleFailure(e) }
-                            finally { if (repairCheckJob === job) repairCheckJob = null }
-                        }
+                    automatic.check()?.let { candidate ->
+                        remember(candidate)
+                        automatic.apply(candidate)
+                        remember(null)
                     }
                 }
-                mutableState.update { it.copy(checkedAtMs = System.currentTimeMillis(), failure = failure) }
-                publish(if (failure == null) RuleUpdatePhase.ACTIVE else RuleUpdatePhase.FAILED)
+                mutableState.update { it.copy(checkedAtMs = System.currentTimeMillis(), failure = null) }
+                publish(RuleUpdatePhase.ACTIVE)
+            } catch (e: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                mutableState.update { it.copy(checkedAtMs = System.currentTimeMillis(), failure = AppFailure(FailureKind.TIMEOUT, "播放规则更新超时", "RULE_UPDATE_TIMEOUT", "rule_update", retryable = true)) }
+                publish(RuleUpdatePhase.FAILED)
             } catch (e: CancellationException) {
                 publish(RuleUpdatePhase.IDLE); throw e
             } catch (e: Exception) {
@@ -137,34 +92,21 @@ class NativeRuleUpdateRepository(
         updates.withLock {
             mutableState.update { it.copy(phase = RuleUpdatePhase.VERIFYING, failure = null) }
             try {
-                pending.toMap().forEach { (policy, candidate) ->
-                    if (policy == RulePolicy.SCRIPT && !repairEnabled) return@forEach
-                    val manager = if (policy == RulePolicy.PROFILE) checkNotNull(profile) else repairManager()
-                    manager.apply(candidate); forget(policy)
+                pending?.let { candidate ->
+                    checkNotNull(profile).apply(candidate)
+                    remember(null)
                 }
                 publish(RuleUpdatePhase.ACTIVE)
-            } catch (e: CancellationException) { throw e }
+            } catch (e: CancellationException) { publish(RuleUpdatePhase.IDLE); throw e }
             catch (e: Exception) { mutableState.update { it.copy(failure = safeRuleFailure(e)) }; publish(RuleUpdatePhase.FAILED) }
         }
     }
 
     override suspend fun rollback(kind: RuleArtifactKind) {
         initialize()
-        try { (if (kind == RuleArtifactKind.PROFILE) checkNotNull(profile) else repairManager()).rollback(); publish(RuleUpdatePhase.ROLLED_BACK) }
+        try { checkNotNull(profile).rollback(); publish(RuleUpdatePhase.ROLLED_BACK) }
         catch (e: CancellationException) { throw e }
         catch (e: Exception) { throw AppException(safeRuleFailure(e)) }
-    }
-
-    override suspend fun setRepairEnabled(enabled: Boolean) = preferenceGate.withLock {
-        initialize()
-        try { withContext(Dispatchers.IO) { atomicWrite(File(dataDirectory, "playback-repair/preference.json"), RuleJson.canonical(buildJsonObject { put("enabled", enabled) }).toByteArray()) } }
-        catch (e: CancellationException) { throw e }
-        catch (_: Exception) { throw AppException(AppFailure(FailureKind.STORAGE, "播放修复设置保存失败", "REPAIR_PREFERENCE_STORAGE", "rule_update")) }
-        preferenceWarning = null
-        repairEnabled = enabled; generation.incrementAndGet()
-        if (!enabled) repairCheckJob?.cancel()
-        mutableState.update { it.copy(repairEnabled = enabled, failure = null) }
-        if (enabled) followups.launch { check() }
     }
 
     override suspend fun setCustomDevice(value: CustomPlaybackDevice) = preferenceGate.withLock {
@@ -182,39 +124,32 @@ class NativeRuleUpdateRepository(
     override suspend fun importExistingArtifacts(): MigrationReport {
         initialize()
         val warnings = mutableListOf<AppFailure>()
-        preferenceWarning?.let(warnings::add)
         customDeviceWarning?.let(warnings::add)
         if (profile?.status?.event == "state_rejected") warnings += AppFailure(FailureKind.MIGRATION, "自动播放规则记录校验失败", "PROFILE_STATE_REJECTED", "rule_migration")
-        // Verify optional persisted artifacts during migration even while the user's switch is off.
-        if (File(dataDirectory, "playback-repair/modules/state.json").exists()) {
-            try { if (repairManager().status.event == "state_rejected") warnings += AppFailure(FailureKind.MIGRATION, "播放修复规则记录校验失败", "REPAIR_STATE_REJECTED", "rule_migration") }
-            catch (e: CancellationException) { throw e }
-            catch (e: Exception) { warnings += safeRuleFailure(e).copy(kind = FailureKind.MIGRATION) }
-        }
-        return MigrationReport(warnings.isEmpty(), setOf("playback-profile", "playback-repair", "playback-custom-device.json"), warnings)
+        return MigrationReport(warnings.isEmpty(), setOf("playback-profile", "playback-custom-device.json"), warnings)
     }
 
     private fun publish(phase: RuleUpdatePhase) {
-        fun version(manager: RuleArtifactManager?, kind: RuleArtifactKind): RuleArtifactVersion? = manager?.let {
-            val active = it.status.active; val artifact = active?.module
-            RuleArtifactVersion(kind, artifact?.version ?: it.embeddedVersion, active?.revision?.toString() ?: "0", artifact?.sha256 ?: if (kind == RuleArtifactKind.PROFILE) profileHash else scriptHash, active?.issuedAtSeconds?.times(1000), active?.expiresAtSeconds?.times(1000))
+        val manager = checkNotNull(profile)
+        val active = manager.status.active
+        val artifact = active?.module
+        val version = RuleArtifactVersion(RuleArtifactKind.PROFILE, artifact?.version ?: manager.embeddedVersion,
+            active?.revision?.toString() ?: "0", artifact?.sha256 ?: profileHash,
+            active?.issuedAtSeconds?.times(1000), active?.expiresAtSeconds?.times(1000))
+        mutableState.update { it.copy(phase = phase, activeProfile = version) }
+    }
+
+    private fun remember(candidate: RuleCandidate?) {
+        pending = candidate
+        val control = candidate?.control
+        val version = control?.module?.let { artifact ->
+            RuleArtifactVersion(RuleArtifactKind.PROFILE, artifact.version, control.revision.toString(),
+                artifact.sha256, control.issuedAtSeconds * 1000, control.expiresAtSeconds * 1000)
         }
-        mutableState.update { old -> old.copy(phase = phase, activeProfile = version(profile, RuleArtifactKind.PROFILE), activeRepair = version(repair, RuleArtifactKind.REPAIR_SCRIPT), repairEnabled = repairEnabled) }
+        mutableState.update { it.copy(available = listOfNotNull(version)) }
     }
 
-    private fun remember(policy: RulePolicy, candidate: RuleCandidate) {
-        pending[policy] = candidate
-        publishPending()
-    }
-    private fun forget(policy: RulePolicy) { pending.remove(policy); publishPending() }
-    private fun publishPending() {
-        val available = pending.mapNotNull { (policy, candidate) -> candidate.control.module?.let { artifact ->
-            RuleArtifactVersion(if (policy == RulePolicy.PROFILE) RuleArtifactKind.PROFILE else RuleArtifactKind.REPAIR_SCRIPT, artifact.version, candidate.control.revision.toString(), artifact.sha256, candidate.control.issuedAtSeconds * 1000, candidate.control.expiresAtSeconds * 1000)
-        } }
-        mutableState.update { it.copy(available = available) }
-    }
-
-    suspend fun close() { followups.cancel(); repairCheckJob?.cancelAndJoin(); updates.withLock { profile?.close(); repair?.close() } }
+    suspend fun close() = updates.withLock { profile?.close() }
 }
 
 internal fun validateCustomIds(did: String, uid: String): Pair<String, String>? {

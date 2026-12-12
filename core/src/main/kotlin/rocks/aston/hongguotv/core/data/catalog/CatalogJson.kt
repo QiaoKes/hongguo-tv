@@ -45,7 +45,7 @@ internal fun dramaTags(value: JsonObject): List<String> {
     return runCatching { catalogJson.parseToJsonElement(encoded).arr().map { it.obj().s("name").trim() }.filter { it.isNotEmpty() && it.codePointCount(0,it.length) <= 40 }.distinct().take(8) }.getOrDefault(emptyList())
 }
 
-internal fun coverFallback(cover: String): String? = runCatching {
+fun coverFallback(cover: String): String? = runCatching {
     val uri = URI(cover); val path = uri.path.orEmpty(); val host = uri.host.orEmpty().lowercase()
     if (!path.endsWith(".heic", true) || !(host.endsWith(".fqnovelpic.com") || host.endsWith(".byteimg.com")) || !path.startsWith("/novel-pic/") || !path.contains('~')) null
     else "https://p3-novel.byteimg.com${path.substringBefore('~')}~tplv-shrink:640:0.image"

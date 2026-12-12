@@ -82,12 +82,16 @@ class DetailViewModel(
             library.state.collect { snapshot ->
                 if (snapshot.context == accounts.state.value.context) {
                     val entry = snapshot.entries.firstOrNull { it.drama.seriesId == state.value.seriesId }
-                    mutableState.update { it.copy(favorite = (entry?.favoriteAtMs ?: 0) > 0, rememberedEpisode = entry?.episode?.coerceAtLeast(1) ?: it.rememberedEpisode) }
+                    mutableState.update { state ->
+                        val remembered = entry?.episode?.coerceAtLeast(1) ?: state.rememberedEpisode
+                        state.copy(favorite = (entry?.favoriteAtMs ?: 0) > 0,
+                            rememberedEpisode = state.detail?.let { highlightedEpisode(it, state.activeVideoId, remembered) } ?: remembered)
+                    }
                 }
             }
         }
     }
-    fun open(seriesId: String, contentType: String = "1004", activeVideoId: String? = null, initialSection: DetailSection = DetailSection.EPISODES, resumePresentation: Boolean = false, presentationId: Long = 0) {
+    fun open(seriesId: String, contentType: String = "1004", activeVideoId: String? = null, initialSection: DetailSection = DetailSection.EPISODES, resumePresentation: Boolean = false, presentationId: Long = 0, cached: ((RequestContext, String, String) -> SeriesDetail?)? = null) {
         val context = accounts.state.value.context
         val key = PresentationKey(context, presentationId, seriesId, contentType)
         if (open && activePresentationKey == key) {
@@ -99,10 +103,16 @@ class DetailViewModel(
         openInitialSection = initialSection
         activePresentationKey = key
         val saved = presentations.remove(key).takeIf { resumePresentation }
-        mutableState.value = saved?.copy(activeVideoId = activeVideoId)
+        val initial = saved?.copy(activeVideoId = activeVideoId)
             ?: DetailUiState(seriesId = seriesId, contentType = contentType, activeVideoId = activeVideoId, tab = initialSection.toDetailTab())
-        if (saved?.detail == null) load()
-        else if (saved.tab == DetailTab.SEASONS && !saved.seasonsLoaded) loadSeasons()
+        val hit = if (saved?.detail == null) cached?.invoke(context, seriesId, contentType) else null
+        mutableState.value = if (hit == null) initial else {
+            val entry = library.state.value.takeIf { it.context == context }?.entries?.firstOrNull { it.drama.seriesId == seriesId }
+            initial.copy(detail = hit, loading = false, failure = null, followed = hit.drama.followed,
+                favorite = (entry?.favoriteAtMs ?: 0) > 0, rememberedEpisode = highlightedEpisode(hit, activeVideoId, entry?.episode ?: 1))
+        }
+        if (state.value.detail == null) load()
+        else if (initial.tab == DetailTab.SEASONS && !initial.seasonsLoaded) loadSeasons()
     }
     /** A covered overlay may return; retain only bounded presentation state for its exact owner. */
     fun pause(presentationId: Long? = null) {
@@ -131,7 +141,10 @@ class DetailViewModel(
         detailJob = viewModelScope.launch {
             try {
                 val detail = series.detail(context, captured.seriesId, captured.contentType)
-                val progress = library.progress(context, captured.seriesId)
+                val snapshot = library.state.value
+                val progress = if (snapshot.context == context && (snapshot.load == LoadState.Ready || captured.activeVideoId != null))
+                    snapshot.entries.firstOrNull { it.drama.seriesId == captured.seriesId }
+                else library.progress(context, captured.seriesId)
                 if (!owns(token, context)) return@launch
                 mutableState.update { it.copy(detail = detail, loading = false, favorite = (progress?.favoriteAtMs ?: 0) > 0, rememberedEpisode = highlightedEpisode(detail, it.activeVideoId, progress?.episode ?: 1), followed = detail.drama.followed) }
                 if (state.value.tab == DetailTab.SEASONS) loadSeasons()

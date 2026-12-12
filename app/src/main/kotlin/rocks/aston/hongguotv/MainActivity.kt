@@ -37,6 +37,13 @@ import rocks.aston.hongguotv.platform.tvhome.TvHomeChannelManager
 import rocks.aston.hongguotv.platform.display.StartupDisplayPolicy
 
 class MainActivity : ComponentActivity() {
+    override fun dump(prefix: String, fd: java.io.FileDescriptor?, writer: java.io.PrintWriter, args: Array<out String>?) {
+        if (args?.contains("switch-times") == true) {
+            rocks.aston.hongguotv.core.playback.SwitchTiming.dump(writer)
+            return
+        }
+        super.dump(prefix, fd, writer, args)
+    }
     private val container get() = (application as HongguoApplication).container
     private val navigation by lazy { ViewModelProvider(this)[AppNavigation::class.java] }
     private val displayStartup by lazy { ViewModelProvider(this)[StartupDisplayState::class.java] }
@@ -159,7 +166,7 @@ class ScreenModels(activity: ComponentActivity, container: AppContainer, navigat
         override fun <T : ViewModel> create(modelClass: Class<T>): T = with(container) {
             when (modelClass) {
                 HomeViewModel::class.java -> HomeViewModel(catalog, accounts, settings)
-                PlayerViewModel::class.java -> PlayerViewModel(createPlayerController(), media, series, catalog, library, engagement, settings, accounts, phoneInput, rules, navigator)
+                PlayerViewModel::class.java -> PlayerViewModel(createPlayerController(), media, series, catalog, library, engagement, settings, accounts, phoneInput, navigator)
                 SearchViewModel::class.java -> SearchViewModel(catalog, settings, accounts, phoneInput, navigator)
                 DiscoveryViewModel::class.java -> DiscoveryViewModel(catalog, library, accounts, navigator)
                 DetailViewModel::class.java -> DetailViewModel(series, library, accounts, navigator)

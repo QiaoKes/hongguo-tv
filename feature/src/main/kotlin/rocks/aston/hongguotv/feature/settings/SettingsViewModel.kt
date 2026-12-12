@@ -46,7 +46,6 @@ class SettingsViewModel(
     fun checkRules() = operation { rules.check() }
     fun applyRules() = operation { rules.applyAvailable() }
     fun rollbackRules(kind: RuleArtifactKind) = operation { rules.rollback(kind) }
-    fun enableRepair(enabled: Boolean) = operation { rules.setRepairEnabled(enabled) }
     fun checkUpdates() = operation { updates.check() }
     fun downloadUpdate() = operation { updates.download() }
     fun cancelDownload() { viewModelScope.launch { updates.cancelDownload() } }
@@ -72,9 +71,8 @@ class SettingsViewModel(
         when (item.action?.kind) {
             AnnouncementActionKind.CHECK_APP_UPDATE -> { closeAnnouncement(); checkUpdates() }
             AnnouncementActionKind.CHECK_RULES, AnnouncementActionKind.OPEN_RULES -> {
-                val enabled = ruleState.value.repairEnabled
-                mutable.update { it.copy(selectedAnnouncement = null, focusRequest = if (enabled) "settings:repair-check" else "settings:repair-toggle") }
-                if (enabled) checkRules()
+                mutable.update { it.copy(selectedAnnouncement = null, focusRequest = "settings:repair-check") }
+                checkRules()
             }
             else -> Unit
         }

@@ -9,6 +9,42 @@ import rocks.aston.hongguotv.core.model.*
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class PrefetchLaneTest {
+    @Test fun firstBlocksTransferWhileFullDownloadIsPending() = runTest {
+        val lane = PrefetchLane(backgroundScope, Repository {
+            if (it.readingMode == ReadingMode.SEQUENTIAL) awaitCancellation()
+            Lease(it.videoId)
+        }, { _, _ -> }, {}, { testScheduler.currentTime })
+        lane.warmEpisodes(request("next"), request("previous"), true)
+        lane.offer(request("next", ReadingMode.SEQUENTIAL), PrefetchLane.Priority.EPISODE)
+        runCurrent()
+        for (id in listOf("next", "previous")) {
+            val lease = lane.claim(request(id, ReadingMode.AUTO))
+            assertEquals(id, lease?.media?.videoId)
+            lease?.close()
+        }
+        assertEquals(0L, testScheduler.currentTime)
+        lane.clearAndJoin()
+    }
+    @Test fun focusedEpisodeTakesPriorityAndFeedResumes() = runTest {
+        val requests = mutableListOf<String>()
+        val lane = PrefetchLane(backgroundScope, Repository {
+            requests += it.videoId
+            if (requests.size == 1) awaitCancellation()
+            Lease(it.videoId)
+        }, { _, _ -> }, {}, { testScheduler.currentTime })
+        lane.offer(request("feed"), PrefetchLane.Priority.RECOMMENDATION)
+        runCurrent()
+        lane.focus(request("selected"))
+        runCurrent()
+        assertEquals(listOf("feed","selected","feed"), requests)
+        lane.focus(null)
+        val selected = lane.claim(request("selected", ReadingMode.AUTO))
+        assertNotNull(selected)
+        selected?.close()
+        lane.clearEpisode()
+        assertTrue(lane.hasReadyCandidate(request("feed")))
+        lane.clear()
+    }
     private class Lease(val key: String): MediaLease {
         var closed = false
         override val media = PreparedMedia(key,"s",key,"http://127.0.0.1/media/$key","720P",listOf("720P"),"h264",1280,720,60_000,null,MediaDiagnostics())
@@ -22,6 +58,28 @@ class PrefetchLaneTest {
         override suspend fun close() {}
     }
     private fun request(video: String,mode: ReadingMode = ReadingMode.RANGE,owner: String = "a") = MediaRequest(RequestContext(owner,1),"s",video,readingMode = mode,purpose = MediaPurpose.PREFETCH)
+
+    @Test fun clearingAnImmediateCacheHitReleasesItsLease() = runTest {
+        val lease = Lease("hit")
+        val lane = PrefetchLane(backgroundScope + UnconfinedTestDispatcher(testScheduler),
+            Repository { lease }, { _, _ -> }, {}, { testScheduler.currentTime })
+        lane.offer(request("hit"), PrefetchLane.Priority.RECOMMENDATION)
+        lane.clear()
+        assertTrue(lease.closed)
+    }
+
+    @Test fun replacingBeforeFirstDispatchReleasesTheLane() = runTest {
+        val started = mutableListOf<String>()
+        val lane = PrefetchLane(backgroundScope, Repository {
+            started += it.videoId
+            Lease(it.videoId)
+        }, { _, _ -> }, {}, { testScheduler.currentTime })
+        lane.offer(request("old"), PrefetchLane.Priority.RECOMMENDATION)
+        lane.offer(request("new"), PrefetchLane.Priority.RECOMMENDATION)
+        runCurrent()
+        assertEquals(listOf("new"), started)
+        lane.clear()
+    }
 
     @Test fun recommendationPreemptsButWaitsForCanceledLowLaneToSettle() = runTest {
         val calls = mutableListOf<String>(); val gate = CompletableDeferred<Unit>(); var first = true

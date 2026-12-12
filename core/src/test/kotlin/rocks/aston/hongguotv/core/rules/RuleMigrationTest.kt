@@ -19,7 +19,7 @@ class RuleMigrationTest {
         try {
             val report = repository.importExistingArtifacts()
             assertTrue(report.complete)
-            assertTrue(repository.state.value.repairEnabled)
+            assertNotNull(repository.state.value.activeProfile)
             assertEquals(CustomPlaybackDevice("7704857946630409240", "7704857946630409241"), repository.customDevice.value)
             assertEquals("7704857946630409240" to "7704857946630409241", repository.customDevicePair())
             repository.setCustomDevice(CustomPlaybackDevice(" 123 ", " 456 "))
@@ -40,10 +40,9 @@ class RuleMigrationTest {
         try {
             val report = repository.importExistingArtifacts()
             assertFalse(report.complete)
-            assertEquals(setOf("REPAIR_PREFERENCE_REJECTED", "CUSTOM_PLAYBACK_DEVICE_REJECTED", "PROFILE_STATE_REJECTED"), report.warnings.map { it.code }.toSet())
+            assertEquals(setOf("CUSTOM_PLAYBACK_DEVICE_REJECTED", "PROFILE_STATE_REJECTED"), report.warnings.map { it.code }.toSet())
             assertEquals(rejected, File(profile, "state.json").readText())
             assertEquals("retained-source", retainedArtifact.readText())
-            repository.setRepairEnabled(false)
             repository.setCustomDevice(CustomPlaybackDevice())
             assertEquals(listOf("PROFILE_STATE_REJECTED"), repository.importExistingArtifacts().warnings.map { it.code })
         } finally { repository.close(); directory.deleteRecursively() }

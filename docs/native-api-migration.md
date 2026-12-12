@@ -83,18 +83,22 @@
 
 ## 互动、播放与动态规则
 
+两个模型接口允许在原有路径前缀内选择 v1 至 v99，保持各自结尾斜杠约定和域名限制。默认配置仍为 v1。旧客户端只接受 v1，发布新路径前需核实上游接口和客户端兼容性。规则支持受限的主机列表、请求参数、请求体模板和字段映射，新增执行逻辑需要升级客户端。
+
 | 能力 / 旧源码 | 当前实现 / 协议 | 等价约束与回归 |
 | --- | --- | --- |
 | 当前集互动 / `engagement.go` | [NativeEngagementRepository](../core/src/main/kotlin/rocks/aston/hongguotv/core/data/catalog/NativeEngagementRepository.kt)；preload / album_detail | 校验剧集与当前VID；缺少评论数才补读列表，显式零不覆盖；合集统计与上传视频互动身份分离；`CatalogMappingTest`、`CatalogProtocolTest` |
 | 评论/回复/弹幕 / `discussion.go`、`player_actions.go` | GET comment/list/&lt;vid&gt;/v1；POST reply/list/&lt;id&gt;/v1；comment/add、reply/add、do_action、del | 评论type4/source4/channel18/count20，回复source504/count10，弹幕type20/source601/channel1000/count90和毫秒窗口；评论单请求、回复按父ID独立请求/游标及展开状态；近尾自动续页，失败暂停自动续页并显式重试，同游标或连续三页无新增ID终止；评论500/弹幕100 Unicode字符；发布需返回ID，含糊结果不自动重试；`CatalogProtocolTest`、`PlayerDiscussionPaginationTest`、`PlayerViewModelTest` |
-| 播放模型与后备源 / `minireel_source_sequence.go`、`minireel_mobile_v5.go`、`internal/jsresolver` | [NativePlaybackResolver](../core/src/main/kotlin/rocks/aston/hongguotv/core/rules/NativePlaybackResolver.kt)、`NativePlaybackProviders`、`PlaybackProfile` | 匿名独立身份；修复/Profile/TAB/MULTI/SINGLE/自定义链保持有界预算；媒体失败反馈决定是否继续；只有真实字节准备成功训练偏好；`ProviderSequenceTest`、`ProviderModelTest`、`PlaybackSignaturesTest` |
+| 播放模型与后备源 / `minireel_source_sequence.go`、`minireel_mobile_v5.go`、`internal/jsresolver` | [NativePlaybackResolver](../core/src/main/kotlin/rocks/aston/hongguotv/core/rules/NativePlaybackResolver.kt)、`NativePlaybackProviders`、`PlaybackProfile` | 匿名独立身份；Profile/TAB/MULTI/SINGLE/自定义链保持有界预算；媒体失败反馈决定是否继续；只有真实字节准备成功训练偏好；`ProviderSequenceTest`、`ProviderModelTest`、`PlaybackSignaturesTest` |
 | EOF续播/确认/相关推荐 / 原TV `app.js`、`end-recommendations.js` | `PlayerViewModel`、`PlayerEndRecommendations`、`PlayerEndPromptDialog`；复用 `continuation`、`setReservation`、`setFollow` 与当前 `SeriesDetail.related` | 下集/已确认可播相邻季优先；按资格执行预约→追更→related，确认默认取消且要求上游确认；源/账号/代次及实际封面/焦点就绪控制唯一30秒倒计时，取消不重启，fallback仅手动；`PlayerEndRecommendationTest`、`PlayerEndPromptTest` |
 | 缓存/Range/解密 / `media_cache_lease_unix.go`、`minireel_range.go`、`minireel.go` | [NativeMediaRepository](../core/src/main/kotlin/rocks/aston/hongguotv/core/media/NativeMediaRepository.kt)、`RangeSource`、`CencMp4` | 内容键、ETag/长度、偏移、备用URL、取消/共享租约；回环HTTP仅接受媒体token，不接上游URL/任意文件；保留字节级Go golden fixtures；`CencMp4Test`、`RangeSourceTest`、`MediaTransportTest`、`NativeMediaRepositoryTest` |
 | 当前媒体诊断 / `playback_diagnostics.go`、`playback-diagnostics.js` | `MediaRepository.diagnostics(mediaId)`、`PlayerDiagnosticGuidance`；仅本机状态与当前类型化失败 | 精确ID读取缓存/长度/模式/准备时长及实际loopback HTTP，未知/已释放ID为null；`networkReason/responseBytes/precedingRangeFailure` 保留安全生产事实，缺值不补零、不按错误原文分类，不发新请求；`LocalMediaDiagnosticTest`、`PlayerDiagnosticGuidanceTest` |
-| 动态修复执行 / Goja runtime | [RhinoRuleRuntime](../core/src/main/kotlin/rocks/aston/hongguotv/core/rules/RhinoRuleRuntime.kt) + `core/rules/source/` | 保留六宿主原语、Buffer字节语义、大整数JSON及必要 `network-diagnostic.js` 固定原因映射；真实指令中断、无Java反射/任意模块加载；CPU/IO/输出预算，不宣称独立硬堆配额；`RulesCompatibilityTest`、`RuleSandboxTest` |
+| 播放配置 | [PlaybackProfile](../core/src/main/kotlin/rocks/aston/hongguotv/core/rules/PlaybackProfile.kt) | 解析白名单字段和模板，拒绝未知操作与不受信任的来源 |
 | 规则签名/更新/回滚 / `internal/jsupdate` 等 | [SignedRuleVerifier](../core/src/main/kotlin/rocks/aston/hongguotv/core/rules/SignedRuleVerifier.kt)、`RuleArtifactManager`、`NativeRuleUpdateRepository` | canonical payload、Ed25519、product/protocol/hostAPI/大小/摘要/来源/有效期；递增控制高水位、同版本内容冲突拒绝、active/previous隔离回滚、坏摘要隔离；导入原规则目录不接受未验签缓存；`RuleTrustTest`、`RuleMigrationTest`、`RulePublicationTest` |
 
-规则生成入口为 [build_playback_rules.mjs](../scripts/build_playback_rules.mjs)。动态修复与媒体服务是保留能力，不是旧 Go/JS 界面的替代壳。MPV/JNI、C3直接Surface、主解码器复用与预取生命周期详见 [架构说明](native-architecture.md)、[保留播放结论](native-playback.md) 和 [源码/重新链接说明](mpv-library-source.md)。
+维护 [profile.json](../core/src/main/assets/rules/profile.json) 时保持 schema 兼容。原生客户端支持约束内的服务器列表、请求参数、字段模板和响应处理所需的协议数据。新增算法或超出当前解析器的结构需要发布新版 APK。旧 JS 修复包不再参与解析。
+
+[手动发布工作流](../.github/workflows/resolver-rules.yml) 调用 [Python 发布工具](../scripts/publish_playback_rules.py) 的 prepare、sign、verify。先由 Kotlin 生产解析器验证候选文件，再签名并检查历史控制版本。发布目标为 resolver-profile 频道。客户端启动后后台检查，保留手动检查、验签、上一版本回退和内置默认配置。禁止将私钥放进 APK 或仓库。
 
 上述 EOF 与诊断方法的身份、缺值和取消边界见 [片尾与当前源诊断契约](../.trellis/spec/android/player-completion-and-diagnostics.md)。表中的测试名称是回归入口，不宣称本轮已运行或通过。
 

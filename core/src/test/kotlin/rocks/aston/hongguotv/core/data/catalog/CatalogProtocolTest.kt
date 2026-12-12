@@ -82,6 +82,11 @@ class CatalogProtocolTest {
             NativeEngagementRepository(api(server),Credentials(context),{context}).discussions(context,DiscussionQuery("1","12",DiscussionKind.DANMAKU,windowStartMs=30000,windowEndMs=60000,durationMs=90000))
             val request=server.takeRequest()
             assertEquals("/novel/commentapi/comment/list/12/v1/",request.requestUrl!!.encodedPath)
+            assertEquals("GET", request.method)
+            mapOf("comment_source" to "601", "server_channel" to "1000", "comment_type" to "20",
+                "count" to "90", "cursor" to "0", "need_danmaku_guide_type" to "24").forEach { (name, value) ->
+                assertEquals(value, request.requestUrl!!.queryParameter(name))
+            }
             assertEquals("90000",request.requestUrl!!.queryParameter("playlet_item_duration"))
             assertEquals("30000",request.requestUrl!!.queryParameter("start_offset_time"))
         }

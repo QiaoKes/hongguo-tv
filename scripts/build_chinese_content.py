@@ -8,7 +8,7 @@ import pathlib
 import struct
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-SOURCE = ROOT / "third_party/opencc"
+SOURCE = ROOT / "core/third_party/opencc"
 OUTPUT = ROOT / "core/src/main/assets/designsystem/chinese-content"
 NAMES = (
     "CJK_Compatibility_Ideographs", "STPhrases",

@@ -11,6 +11,25 @@ import java.util.concurrent.atomic.AtomicLong
 class MpvSurfaceHost(context: Context, private val controller: PlaybackController) : FrameLayout(context), SurfaceHolder.Callback {
     val videoSurface = SurfaceView(context).apply { isFocusable = false; isFocusableInTouchMode = false }
     private var epoch = nextEpoch.incrementAndGet()
+    private var videoWidth = 0
+    private var videoHeight = 0
+
+    internal fun setVideoSize(width: Int, height: Int) {
+        if (videoWidth == width && videoHeight == height) return
+        videoWidth = width
+        videoHeight = height
+        requestLayout()
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        // The Compose host changes bounds independently of the decoded Surface buffer.
+        val fit = MpvVideoOutput.fit(measuredWidth, measuredHeight, videoWidth, videoHeight) ?: return
+        if (videoSurface.measuredWidth != fit[0] || videoSurface.measuredHeight != fit[1]) {
+            videoSurface.measure(MeasureSpec.makeMeasureSpec(fit[0], MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(fit[1], MeasureSpec.EXACTLY))
+        }
+    }
     init {
         isFocusable = false
         addView(videoSurface, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT, Gravity.CENTER))

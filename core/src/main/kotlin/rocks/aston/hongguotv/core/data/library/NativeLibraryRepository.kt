@@ -100,7 +100,10 @@ class NativeLibraryRepository(
         return Page(sorted.take(end), if(end < sorted.size) PageCursor.Opaque(key, "library", "$id:$end") else null, total = sorted.size.toLong())
     }
 
-    override suspend fun saveProgress(context: RequestContext, progress: PlaybackProgress): MutationReceipt = localCommit { receipt(context, store.saveProgress(context, progress)).also { publish(context); signal(context) } }
+    override suspend fun saveProgress(context: RequestContext, progress: PlaybackProgress): MutationReceipt =
+        withContext(kotlinx.coroutines.Dispatchers.IO) {
+            localCommit { receipt(context, store.saveProgress(context, progress)).also { publish(context); signal(context) } }
+        }
     override suspend fun setFavorite(context: RequestContext, drama: Drama, favorite: Boolean): MutationReceipt = localCommit { receipt(context, store.favorite(context, drama, favorite)).also { publish(context); signal(context) } }
     override suspend fun setVideoLike(context: RequestContext, drama: Drama, videoId: String, episode: Int, liked: Boolean): MutationReceipt = domain { likeGate.withLock {
         if(context.isGuest) loginRequired()
