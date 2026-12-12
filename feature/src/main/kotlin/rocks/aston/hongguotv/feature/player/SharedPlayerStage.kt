@@ -6,6 +6,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.res.painterResource
@@ -93,19 +94,29 @@ fun SharedPlayerStage(
     onOpenSeasons: (String,String)->Unit = onOpenDetail,
     onAdvanceRecommendation: (Long)->Unit = {},
 ) {
-    val state by viewModel.state.collectAsStateWithLifecycle()
+    val live = viewModel.state.collectAsStateWithLifecycle()
+    // Playback clock ticks belong to time-dependent UI, not the whole video surface.
+    val state by remember(live) {
+        derivedStateOf(structuralEqualityPolicy()) {
+            val current = live.value
+            current.copy(playback = current.playback.copy(positionMs = 0L, bufferedUntilMs = 0L))
+        }
+    }
     val feed = remember { FocusRequester() }
     val registry = LocalTvFocusRegistry.current
     val surfaceLabel = tvText("hero.recommendVideo")
     val timelineLabel = tvText("hero.playbackProgress")
     var lastControl by remember { mutableStateOf("player-controls:pause") }
-    var focusedControl by remember { mutableStateOf<String?>(null) }
+    val controlFocus = remember { mutableStateOf<String?>(null) }
+    var focusedControl by controlFocus
     val toolbarList = rememberLazyListState()
     val view = LocalView.current
     var openingMenu by remember(active, state.panel) { mutableStateOf(false) }
     val pendingKeys = remember(active, state.panel) { ArrayList<KeyEvent>() }
     val showSeasons = state.drama?.multiSeason == true || (state.drama?.seasonIndex ?: 0) > 0 || state.seasons.size > 1 || state.seasons.any { it.label.isNotBlank() || (it.drama.seasonIndex ?: 0) > 0 }
-    val controlIds = buildList { add("pause"); add("episodes"); if (showSeasons) add("seasons"); addAll(listOf("quality","speed","diagnostics","danmaku","send","fullscreen")) }
+    val controlIds = remember(showSeasons) {
+        buildList { add("pause"); add("episodes"); if (showSeasons) add("seasons"); addAll(listOf("quality","speed","diagnostics","danmaku","send","fullscreen")) }
+    }
     var stageFocused by remember { mutableStateOf(false) }
     LaunchedEffect(state.fullscreen) { onFullscreenChanged(state.fullscreen) }
     // A new selection can reach Compose before the player. Keep its pending media lease.
@@ -179,7 +190,7 @@ fun SharedPlayerStage(
         PortraitBackdrop(viewModel,state,active,Modifier.fillMaxSize())
         AndroidView(factory = { MpvSurfaceHost(it,viewModel.controller) },modifier = Modifier.fillMaxSize(),onRelease = { it.release() })
         // SurfaceView clears its bounds in the window. Paint all controls after both surfaces.
-        DanmakuLayer(state,active,Modifier.fillMaxSize())
+        LiveDanmaku(live,active,Modifier.fillMaxSize())
         if (active && state.showCover && state.preparing) {
             // Some TV HEIC decoders return a successful image with green columns.
             val drama = state.drama
@@ -243,8 +254,11 @@ fun SharedPlayerStage(
             val actionTextMeasurer = rememberTextMeasurer()
             val actionDensity = LocalDensity.current
             val actionCountStyle = TextStyle(fontSize = tvSp(19),lineHeight = tvSp(22),fontWeight = FontWeight.SemiBold)
-            val actionTextWidth = listOf(state.engagement?.likes,state.engagement?.favorites,state.engagement?.comments)
-                .maxOf { actionTextMeasurer.measure(it?.let(::compactCount) ?: "—",actionCountStyle,maxLines = 1).size.width }
+            val engagement = state.engagement
+            val actionTextWidth = remember(actionTextMeasurer, actionCountStyle, engagement) {
+                listOf(engagement?.likes, engagement?.favorites, engagement?.comments)
+                    .maxOf { actionTextMeasurer.measure(it?.let(::compactCount) ?: "—",actionCountStyle,maxLines = 1).size.width }
+            }
             // The original action column has a 66px minimum, then grows to its widest count.
             // Reserve both 8dp insets and a small glyph allowance so the unit never wraps away.
             val actionWidth = maxOf(tvDp(66),with(actionDensity) { actionTextWidth.toDp() }+tvDp(18))
@@ -274,26 +288,8 @@ fun SharedPlayerStage(
                 PlayerAction(R.drawable.player_ic_comment,tvText("modal.reviews"),state.engagement?.comments,false,"player-actions:comments",actionWidth) { viewModel.showPanel(PlayerPanel.COMMENTS) }
             }
             val controlSide = tvDp(if (compact) 16 else 28)
+            val toolbarWidth = maxWidth - controlSide * 2
             val playing = state.playback.phase in setOf(PlaybackPhase.PLAYING,PlaybackPhase.BUFFERING)
-            val labels = mapOf(
-                "pause" to tvText(if (playing) "ui.pause" else "common.play"),
-                "episodes" to totalLabel.ifBlank { tvText("modal.selectEpisode") },
-                "seasons" to tvText("ui.selectSeasonCount","count" to state.seasons.count { it.playable && !it.drama.upcoming }),
-                "quality" to (state.quality?.let { (if (state.preferences.quality == null) tvText("diagnostic.auto")+" · " else "")+it } ?: tvText("ui.quality")),
-                "speed" to "${state.preferences.speed}x",
-                "diagnostics" to tvText("modal.diagnostics"),
-                "danmaku" to tvText(if (state.preferences.danmaku.enabled) "ui.danmakuOpen" else "ui.danmakuClosed"),
-                "send" to tvText("player.sendDanmaku"),
-                "fullscreen" to tvText(if (state.fullscreen) "ui.exitFullscreen" else "ui.fullscreen"),
-            )
-            val textMeasurer = rememberTextMeasurer()
-            val density = LocalDensity.current
-            val focusedLabel = focusedControl?.substringAfter(':')?.let(labels::get)
-            val labelWidth = focusedLabel?.let { textMeasurer.measure(it,TextStyle(fontSize = tvSp(16),lineHeight = tvSp(20),fontWeight = FontWeight.Normal),maxLines = 1).size.width } ?: 0
-            val focusedExtra = if (focusedLabel == null) tvDp(0) else minOf(with(density) { labelWidth.toDp() },tvDp(220))+tvDp(3)
-            // One lazy row retains sequential remote navigation; the utility controls stay at its
-            // trailing edge exactly as the original flex group's margin-left:auto.
-            val utilityGap = (maxWidth-controlSide*2-tvDp(controlIds.size*44+(controlIds.size-1)*13)-focusedExtra).coerceAtLeast(tvDp(0))
             val onControlFocus: (String,Boolean)->Unit = { key,focused ->
                 if (focused) { lastControl = key; focusedControl = key }
                 else if (focusedControl == key) focusedControl = null
@@ -301,13 +297,14 @@ fun SharedPlayerStage(
             Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = controlSide,end = controlSide,bottom = tvDp(16)),verticalArrangement = Arrangement.spacedBy(tvDp(if (compact) 6 else 12))) {
                 val duration = if (state.preparing) 0L else state.playback.durationMs
                 Row(verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(tvDp(13))) {
-                    Text("${timeLabel(if (state.preparing) 0L else state.playback.positionMs)} / ${if (duration > 0) timeLabel(duration) else "--:--"}",fontSize = tvSp(15),color = Color(0xFFEEEEF3))
+                    val seconds by remember(live) { derivedStateOf { live.value.playback.positionMs / 1000L } }
+                    Text("${timeLabel(if (state.preparing) 0L else seconds * 1000L)} / ${if (duration > 0) timeLabel(duration) else "--:--"}",fontSize = tvSp(15),color = Color(0xFFEEEEF3))
                     var timelineFocus by remember { mutableStateOf(false) }
                     val trackHeight = tvDp(4)
                     val knobRadius = tvDp(if (timelineFocus) 9 else 5)
                     val haloRadius = tvDp(13)
                     Canvas(Modifier.weight(1f).height(tvDp(44))
-                        .semantics { contentDescription = timelineLabel; progressBarRangeInfo = ProgressBarRangeInfo(state.playback.positionMs.coerceIn(0,duration.coerceAtLeast(1)).toFloat(),0f..duration.coerceAtLeast(1).toFloat()); setProgress { vmPosition -> viewModel.seekTo(vmPosition.toLong()); true } }.focusProperties { canFocus = duration > 0 && state.playback.firstFrameReady }.tvFocus("player-controls:timeline").onFocusChanged { timelineFocus = it.isFocused; if (it.isFocused) viewModel.toolbarFocus(true) }
+                        .semantics { contentDescription = timelineLabel; progressBarRangeInfo = ProgressBarRangeInfo(live.value.playback.positionMs.coerceIn(0,duration.coerceAtLeast(1)).toFloat(),0f..duration.coerceAtLeast(1).toFloat()); setProgress { vmPosition -> viewModel.seekTo(vmPosition.toLong()); true } }.focusProperties { canFocus = duration > 0 && state.playback.firstFrameReady }.tvFocus("player-controls:timeline").onFocusChanged { timelineFocus = it.isFocused; if (it.isFocused) viewModel.toolbarFocus(true) }
                         .onKeyEvent { event ->
                             val code = event.nativeKeyEvent.keyCode
                             if (code !in KeyEvent.KEYCODE_DPAD_UP..KeyEvent.KEYCODE_DPAD_CENTER && code != KeyEvent.KEYCODE_ENTER && code != KeyEvent.KEYCODE_NUMPAD_ENTER) false
@@ -319,7 +316,7 @@ fun SharedPlayerStage(
                             }; true }
                         }.focusable()) {
                         val bar = trackHeight.toPx()
-                        val progress = if (duration > 0) (state.playback.positionMs.toFloat()/duration).coerceIn(0f,1f) else 0f
+                        val progress = if (duration > 0) (live.value.playback.positionMs.toFloat()/duration).coerceIn(0f,1f) else 0f
                         val fill = size.width*progress
                         drawRoundRect(Color.White.copy(.35f),Offset(0f,(size.height-bar)/2),Size(size.width,bar),CornerRadius(bar,bar))
                         if (fill > 0) drawRoundRect(HongguoColors.Accent,Offset(0f,(size.height-bar)/2),Size(fill,bar),CornerRadius(bar,bar))
@@ -330,38 +327,19 @@ fun SharedPlayerStage(
                         }
                     }
                 }
-                LazyRow(Modifier.fillMaxWidth().testTag("player-controls").onPreviewKeyEvent { event ->
-                    when (event.nativeKeyEvent.keyCode) {
-                        KeyEvent.KEYCODE_DPAD_UP -> {
-                            if (event.type == KeyEventType.KeyDown) {
-                                if (duration > 0 && state.playback.firstFrameReady) registry?.request("player-controls:timeline")
-                                else if (focusedControl != "player-controls:fullscreen") feed.requestFocus()
-                            }
-                            true
-                        }
-                        KeyEvent.KEYCODE_DPAD_DOWN -> true
-                        KeyEvent.KEYCODE_DPAD_LEFT -> {
-                            val atStart = focusedControl == "player-controls:pause"
-                            if (atStart && !state.fullscreen && event.type == KeyEventType.KeyDown) onSidebarFocus()
-                            atStart
-                        }
-                        KeyEvent.KEYCODE_DPAD_RIGHT -> focusedControl == "player-controls:fullscreen"
-                        else -> false
-                    }
-                },state = toolbarList,horizontalArrangement = Arrangement.spacedBy(tvDp(13)),contentPadding = PaddingValues(vertical = tvDp(3))) {
-                    item(key = "pause") { PlayerControl(labels.getValue("pause"),if (playing) R.drawable.player_ic_pause else R.drawable.player_ic_play,"pause",{ viewModel.togglePause() },viewModel,onFocused = onControlFocus) }
-                    item(key = "episodes") { PlayerControl(labels.getValue("episodes"),R.drawable.player_ic_episodes,"episodes",{ state.drama?.let { onOpenDetail(it.seriesId,it.contentType) } },viewModel,onFocused = onControlFocus) }
-                    if (showSeasons) item(key = "seasons") { PlayerControl(labels.getValue("seasons"),R.drawable.player_ic_seasons,"seasons",{ state.drama?.let { onOpenSeasons(it.seriesId,it.contentType) } },viewModel,onFocused = onControlFocus) }
-                    item(key = "quality") { PlayerControl(labels.getValue("quality"),R.drawable.player_ic_quality,"quality",{ viewModel.showPanel(PlayerPanel.QUALITY) },viewModel,onFocused = onControlFocus) }
-                    item(key = "speed") { PlayerControl(labels.getValue("speed"),R.drawable.player_ic_speed,"speed",{ viewModel.showPanel(PlayerPanel.SPEED) },viewModel,onFocused = onControlFocus) }
-                    item(key = "diagnostics") { PlayerControl(labels.getValue("diagnostics"),R.drawable.player_ic_diagnostics,"diagnostics",{ viewModel.showPanel(PlayerPanel.DIAGNOSTICS) },viewModel,onFocused = onControlFocus) }
-                    item(key = "danmaku") { PlayerControl(labels.getValue("danmaku"),if (state.preferences.danmaku.enabled) R.drawable.player_ic_danmaku else R.drawable.player_ic_danmaku_off,"danmaku",{ viewModel.toggleDanmaku() },viewModel,Modifier.padding(start = utilityGap),onControlFocus) }
-                    item(key = "send") { PlayerControl(labels.getValue("send"),R.drawable.player_ic_send,"send",{ viewModel.showPanel(PlayerPanel.DANMAKU_COMPOSER) },viewModel,onFocused = onControlFocus) }
-                    item(key = "fullscreen") { PlayerControl(labels.getValue("fullscreen"),if (state.fullscreen) R.drawable.player_ic_fullscreen_exit else R.drawable.player_ic_fullscreen,"fullscreen",{ viewModel.setFullscreen(!state.fullscreen) },viewModel,onFocused = onControlFocus) }
-                }
+                PlayerToolbar(
+                    viewModel, toolbarList, controlFocus, onControlFocus, feed,
+                    toolbarWidth, controlIds.size, playing,
+                    duration > 0 && state.playback.firstFrameReady, state.fullscreen,
+                    state.preferences, state.quality, state.drama, totalLabel, showSeasons, state.seasons,
+                    onOpenDetail, onOpenSeasons, onSidebarFocus,
+                )
             }
         }
-        playerNextSeasonHint(state,active,playbackWindowFocused)?.let { hint ->
+        val seasonHint by remember(live, active, playbackWindowFocused) {
+            derivedStateOf { playerNextSeasonHint(live.value, active, playbackWindowFocused) }
+        }
+        seasonHint?.let { hint ->
             PlayerNextSeasonHint(hint,state.controlsVisible,maxWidth,Modifier.align(Alignment.BottomEnd))
         }
         state.failure?.takeIf { active }?.let { failure -> Column(Modifier.align(Alignment.Center).widthIn(max = tvDp(650)).background(HongguoColors.Surface,RoundedCornerShape(tvDp(15))).padding(tvDp(24)).onPreviewKeyEvent { event ->
@@ -379,7 +357,7 @@ fun SharedPlayerStage(
             Row(horizontalArrangement = Arrangement.spacedBy(tvDp(10))) { TvButton(tvText("common.retry"),{ viewModel.retry() },focusKey = "player-failure:retry"); TvButton(tvText("modal.diagnostics"),{ viewModel.showPanel(PlayerPanel.DIAGNOSTICS) }) }
         } }
         state.notice?.takeIf { active }?.let { notice -> TvButton(notice.message,{ viewModel.clearNotice() },Modifier.align(Alignment.TopCenter).padding(tvDp(12))) }
-        if (active && state.panel != PlayerPanel.NONE) PlayerDialog(state,viewModel,onOpenSupport,onExportDiagnostics,maxWidth)
+        if (active && state.panel != PlayerPanel.NONE) PlayerDialog(live.value,viewModel,onOpenSupport,onExportDiagnostics,maxWidth)
     }
     state.endPrompt?.takeIf { active }?.let { prompt ->
         PlayerEndPromptDialog(prompt,{ viewModel.confirmEndPrompt(prompt.source,prompt.kind) },{ viewModel.dismissEndPrompt(prompt.source,prompt.kind) })
@@ -404,13 +382,88 @@ internal fun PlayerAction(icon: Int,label: String,count: Long?,selected: Boolean
     }
 }
 
+// Keep position ticks out of the button row and focus changes out of the video stage.
+@Composable
+private fun PlayerToolbar(
+    viewModel: PlayerViewModel,
+    toolbarList: LazyListState,
+    controlFocus: State<String?>,
+    onControlFocus: (String, Boolean) -> Unit,
+    feed: FocusRequester,
+    availableWidth: Dp,
+    controlCount: Int,
+    playing: Boolean,
+    canSeek: Boolean,
+    fullscreen: Boolean,
+    preferences: PlaybackPreferences,
+    quality: String?,
+    drama: Drama?,
+    totalLabel: String,
+    showSeasons: Boolean,
+    seasons: List<SeriesSeason>,
+    onOpenDetail: (String, String) -> Unit,
+    onOpenSeasons: (String, String) -> Unit,
+    onSidebarFocus: () -> Unit,
+) {
+    val registry = LocalTvFocusRegistry.current
+    val focusedControl by controlFocus
+    val labels = mapOf(
+        "pause" to tvText(if (playing) "ui.pause" else "common.play"),
+        "episodes" to totalLabel.ifBlank { tvText("modal.selectEpisode") },
+        "seasons" to tvText("ui.selectSeasonCount","count" to seasons.count { it.playable && !it.drama.upcoming }),
+        "quality" to (quality?.let { (if (preferences.quality == null) tvText("diagnostic.auto")+" · " else "")+it } ?: tvText("ui.quality")),
+        "speed" to "${preferences.speed}x",
+        "diagnostics" to tvText("modal.diagnostics"),
+        "danmaku" to tvText(if (preferences.danmaku.enabled) "ui.danmakuOpen" else "ui.danmakuClosed"),
+        "send" to tvText("player.sendDanmaku"),
+        "fullscreen" to tvText(if (fullscreen) "ui.exitFullscreen" else "ui.fullscreen"),
+    )
+    val textMeasurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val focusedLabel = focusedControl?.substringAfter(':')?.let(labels::get)
+    val labelWidth = focusedLabel?.let { textMeasurer.measure(it,TextStyle(fontSize = tvSp(16),lineHeight = tvSp(20),fontWeight = FontWeight.Normal),maxLines = 1).size.width } ?: 0
+    val focusedExtra = if (focusedLabel == null) tvDp(0) else minOf(with(density) { labelWidth.toDp() },tvDp(220))+tvDp(3)
+    // One lazy row retains sequential remote navigation; the utility controls stay at its
+    // trailing edge exactly as the original flex group's margin-left:auto.
+    val utilityGap = (availableWidth-tvDp(controlCount*44+(controlCount-1)*13)-focusedExtra).coerceAtLeast(tvDp(0))
+    LazyRow(Modifier.fillMaxWidth().testTag("player-controls").onPreviewKeyEvent { event ->
+        when (event.nativeKeyEvent.keyCode) {
+            KeyEvent.KEYCODE_DPAD_UP -> {
+                if (event.type == KeyEventType.KeyDown) {
+                    if (canSeek) registry?.request("player-controls:timeline")
+                    else if (focusedControl != "player-controls:fullscreen") feed.requestFocus()
+                }
+                true
+            }
+            KeyEvent.KEYCODE_DPAD_DOWN -> true
+            KeyEvent.KEYCODE_DPAD_LEFT -> {
+                val atStart = focusedControl == "player-controls:pause"
+                if (atStart && !fullscreen && event.type == KeyEventType.KeyDown) onSidebarFocus()
+                atStart
+            }
+            KeyEvent.KEYCODE_DPAD_RIGHT -> focusedControl == "player-controls:fullscreen"
+            else -> false
+        }
+    },state = toolbarList,horizontalArrangement = Arrangement.spacedBy(tvDp(13)),contentPadding = PaddingValues(vertical = tvDp(3))) {
+        item(key = "pause") { PlayerControl(labels.getValue("pause"),if (playing) R.drawable.player_ic_pause else R.drawable.player_ic_play,"pause",{ viewModel.togglePause() },viewModel,onFocused = onControlFocus) }
+        item(key = "episodes") { PlayerControl(labels.getValue("episodes"),R.drawable.player_ic_episodes,"episodes",{ drama?.let { onOpenDetail(it.seriesId,it.contentType) } },viewModel,onFocused = onControlFocus) }
+        if (showSeasons) item(key = "seasons") { PlayerControl(labels.getValue("seasons"),R.drawable.player_ic_seasons,"seasons",{ drama?.let { onOpenSeasons(it.seriesId,it.contentType) } },viewModel,onFocused = onControlFocus) }
+        item(key = "quality") { PlayerControl(labels.getValue("quality"),R.drawable.player_ic_quality,"quality",{ viewModel.showPanel(PlayerPanel.QUALITY) },viewModel,onFocused = onControlFocus) }
+        item(key = "speed") { PlayerControl(labels.getValue("speed"),R.drawable.player_ic_speed,"speed",{ viewModel.showPanel(PlayerPanel.SPEED) },viewModel,onFocused = onControlFocus) }
+        item(key = "diagnostics") { PlayerControl(labels.getValue("diagnostics"),R.drawable.player_ic_diagnostics,"diagnostics",{ viewModel.showPanel(PlayerPanel.DIAGNOSTICS) },viewModel,onFocused = onControlFocus) }
+        item(key = "danmaku") { PlayerControl(labels.getValue("danmaku"),if (preferences.danmaku.enabled) R.drawable.player_ic_danmaku else R.drawable.player_ic_danmaku_off,"danmaku",{ viewModel.toggleDanmaku() },viewModel,Modifier.padding(start = utilityGap),onControlFocus) }
+        item(key = "send") { PlayerControl(labels.getValue("send"),R.drawable.player_ic_send,"send",{ viewModel.showPanel(PlayerPanel.DANMAKU_COMPOSER) },viewModel,onFocused = onControlFocus) }
+        item(key = "fullscreen") { PlayerControl(labels.getValue("fullscreen"),if (fullscreen) R.drawable.player_ic_fullscreen_exit else R.drawable.player_ic_fullscreen,"fullscreen",{ viewModel.setFullscreen(!fullscreen) },viewModel,onFocused = onControlFocus) }
+    }
+}
+
 @Composable
 private fun PlayerControl(label: String,icon: Int,id: String,onClick: ()->Unit,vm: PlayerViewModel,modifier: Modifier = Modifier,onFocused:(String,Boolean)->Unit) {
     var focused by remember(id) { mutableStateOf(false) }
     DisposableEffect(id) { onDispose { onFocused("player-controls:$id",false) } }
     val shape = RoundedCornerShape(tvDp(7))
-    val width = if (focused) Modifier.widthIn(min = tvDp(44),max = tvDp(264)) else Modifier.width(tvDp(44))
-    Button(onClick = onClick,modifier = modifier.then(width).height(tvDp(44)).width(IntrinsicSize.Max).tvFocus("player-controls:$id").onFocusChanged {
+    val width = if (focused) Modifier.widthIn(min = tvDp(44),max = tvDp(264)).width(IntrinsicSize.Max) else Modifier.width(tvDp(44))
+    Button(onClick = onClick,modifier = modifier.then(width).height(tvDp(44)).tvFocus("player-controls:$id").onFocusChanged {
         focused = it.isFocused; onFocused("player-controls:$id",it.isFocused)
         if (it.isFocused) vm.toolbarFocus(true)
     }.semantics { contentDescription = label },shape = ButtonDefaults.shape(shape),scale = ButtonDefaults.scale(focusedScale = 1f),
@@ -434,6 +487,11 @@ private fun PortraitBackdrop(vm: PlayerViewModel,state: PlayerUiState,active: Bo
         if (enabled) while (true) { val next = vm.controller.captureBackdrop(); if (next != null) { bitmap = next }; delay(2_000) }
     }
     bitmap?.takeUnless { it.isRecycled }?.let { Image(it.asImageBitmap(),null,modifier.blur(18.dp),contentScale = ContentScale.Crop,alpha = .55f) }
+}
+
+@Composable
+private fun LiveDanmaku(live: State<PlayerUiState>, active: Boolean, modifier: Modifier) {
+    DanmakuLayer(live.value, active, modifier)
 }
 
 @Composable

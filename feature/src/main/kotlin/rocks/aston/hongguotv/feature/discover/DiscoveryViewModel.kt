@@ -42,8 +42,8 @@ class DiscoveryViewModel(
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(DiscoveryUiState())
     val state = mutableState.asStateFlow()
-    private var job: Job? = null
-    private var generation = 0L
+    // Keep at most the current and one recently visited page in flight.
+    private val loads = linkedMapOf<String, Job>()
     private var initialized = false
     private val pages = mutableMapOf<String, DiscoveryUiState>()
     private var modeFocusSequence = 0L
@@ -53,7 +53,8 @@ class DiscoveryViewModel(
     init {
         viewModelScope.launch {
             accounts.state.map { it.context }.distinctUntilChanged().collect {
-                job?.cancel(); generation++; pages.clear()
+                loads.values.toList().forEach { job -> job.cancel() }
+                loads.clear(); pages.clear()
                 mutableModeFocus.value = null
                 mutableState.update { it.copy(results = CatalogUiState(), radar = null, mutationIds = emptySet(), mutationFailure = null) }
                 if (initialized) refresh()
@@ -71,7 +72,11 @@ class DiscoveryViewModel(
         if (initialized) pages[currentKey] = state.value.copy(rankFilterOpen = false)
         val saved = pages[key]
         if (saved != null && isDefaultDestination(target)) {
-            job?.cancel(); generation++
+            loads.remove(key)?.let { running ->
+                loads[key] = running
+                mutableState.value = saved.copy(mutationIds = emptySet())
+                return
+            }
             mutableState.value = saved.copy(results = saved.results.copy(loading = false, loadingMore = false), mutationIds = emptySet())
             initialized = true
             if (!saved.results.hasLoaded && saved.radar == null) refresh()
@@ -177,16 +182,23 @@ class DiscoveryViewModel(
     fun loadMore() { if (state.value.results.hasMore && !state.value.results.loading && !state.value.results.loadingMore) load(true) }
     private fun load(append: Boolean) {
         if (append && state.value.results.cursor == null) return
-        job?.cancel()
-        val token = ++generation
         val captured = state.value
+        val key = pageKey(captured.destination)
+        loads.remove(key)?.cancel()
+        if (loads.size >= 2) loads.remove(loads.keys.first())?.cancel()
         val context = accounts.state.value.context
         mutableState.update { it.copy(results = if (append) it.results.copy(loadingMore = true, failure = null) else CatalogUiState(loading = true)) }
-        job = viewModelScope.launch {
+        val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            val owner = coroutineContext.job
+            fun publish(update: (DiscoveryUiState) -> DiscoveryUiState) {
+                if (loads[key] !== owner || context != accounts.state.value.context) return
+                if (state.value.destination == captured.destination) mutableState.update(update)
+                else pages[key]?.takeIf { it.destination == captured.destination }?.let { pages[key] = update(it) }
+            }
             try {
                 if (captured.destination == Destination.Radar) {
                     val radar = catalog.radar(context, forceRefresh = captured.radar != null)
-                    if (generation == token && context == accounts.state.value.context) mutableState.update { it.copy(radar = radar, results = CatalogUiState()) }
+                    publish { it.copy(radar = radar, results = CatalogUiState()) }
                     return@launch
                 }
                 val cursor = if (append) captured.results.cursor else null
@@ -197,11 +209,13 @@ class DiscoveryViewModel(
                     is Destination.Ranks -> catalog.ranks(context, target.query, cursor)
                     else -> catalog.categories(context, CategoryQuery(), cursor)
                 }
-                if (generation != token || context != accounts.state.value.context) return@launch
-                mutableState.update { it.copy(results = it.results.loaded(page.page, append), filters = page.filters.ifEmpty { it.filters }, ranks = page.ranks.ifEmpty { it.ranks }, calendar = page.calendar ?: it.calendar) }
+                publish { it.copy(results = it.results.loaded(page.page, append), filters = page.filters.ifEmpty { it.filters }, ranks = page.ranks.ifEmpty { it.ranks }, calendar = page.calendar ?: it.calendar) }
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { if (generation == token && context == accounts.state.value.context) mutableState.update { it.copy(results = it.results.copy(loading = false, loadingMore = false, failure = e.discoveryFailure())) } }
+            catch (e: Exception) { publish { it.copy(results = it.results.copy(loading = false, loadingMore = false, failure = e.discoveryFailure())) } }
+            finally { if (loads[key] === owner) loads.remove(key) }
         }
+        loads[key] = job
+        job.start()
     }
     fun play(drama: Drama) {
         when {

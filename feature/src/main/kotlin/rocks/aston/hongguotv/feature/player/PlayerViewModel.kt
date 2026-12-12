@@ -454,10 +454,18 @@ class PlayerViewModel(
         val autoEpisode = automatic && intent.kind == PlayIntentKind.EPISODE && !switchingSeries
         SwitchTiming.mark("begin ${intent.kind} auto=$autoEpisode")
         val record = library.state.value.takeIf { it.context == context }?.entries?.firstOrNull { it.drama.seriesId == intent.seriesId }
-        val previewId = intent.videoId ?: if (intent.kind == PlayIntentKind.RECOMMENDATION)
-            cachedDetail(context, intent.seriesId, intent.contentType)?.episodes?.firstOrNull {
-                it.index == (record?.episode?.takeIf { index -> index > 0 } ?: 1)
-            }?.videoId else null
+        val feedSwitch = switchingSeries && intent.kind == PlayIntentKind.RECOMMENDATION && !preservePause
+        val cached = if (intent.kind == PlayIntentKind.RECOMMENDATION)
+            cachedDetail(context, intent.seriesId, intent.contentType) else null
+        val resumeIndex = writes[context to intent.seriesId]?.episode ?: record?.episode ?: 1
+        val previewEpisode = cached?.episodes?.let { episodes ->
+            episodes.firstOrNull { it.index == resumeIndex } ?: episodes.firstOrNull()
+        }
+        val previewId = intent.videoId ?: previewEpisode?.videoId
+        fun readyForSwitch(media: MediaRequest) =
+            previousFeed?.first == media || prefetch.hasReadyCandidate(media)
+        val skipCover = feedSwitch && cached != null && previewEpisode != null &&
+            readyForSwitch(request(context, cached.drama, previewEpisode, MediaPurpose.PLAYBACK))
         val preview = previewId?.let { recentCounts[CountKey(context, intent.seriesId, it)] }
             ?.takeIf { monotonic() - it.first in 0L until 30_000 && it.second.isCompleted && !it.second.isCancelled }?.second
         val target = intent.drama?.takeIf { intent.kind == PlayIntentKind.RECOMMENDATION && !preservePause }
@@ -468,7 +476,7 @@ class PlayerViewModel(
         openJob = viewModelScope.launch {
             var lease: MediaLease? = null
             val cachedCounts = preview?.await()?.takeIf { it.seriesId == intent.seriesId && it.videoId == previewId }
-            mutableState.update { it.copy(context = context, drama = intent.drama ?: it.drama?.takeIf { drama -> drama.seriesId == intent.seriesId }, preparing = true, presentationSource = null, presentationWidth = 0, presentationHeight = 0, showCover = cover, controlsVisible = !autoEpisode && (cover || it.controlsVisible), favorite = (record?.favoriteAtMs ?: 0) > 0, liked = record?.likedVideos?.any { it.videoId == previewId } == true, episode = if (switchingSeries) null else it.episode, episodes = if (switchingSeries) emptyList() else it.episodes, recommendation = recommendation, selectionRevision = selectionRevision, automaticSelection = automatic, failure = null, panel = PlayerPanel.NONE, phoneEditor = null, nextSeasonHint = null, endRecommendations = emptyList(), endRecommendationCountdownSeconds = null, endPrompt = null, publicationBusy = false, composer = "", replyingTo = null, discussionFailure = null, commentsFailure = null, comments = emptyList(), replies = emptyMap(), replyCursors = emptyMap(), replyLoaded = emptySet(), expandedReplies = emptySet(), replyLoading = emptySet(), replyFailures = emptyMap(), discussionCursor = null, discussionLoading = false, commentsTotal = null, danmaku = emptyList(), engagement = cachedCounts) }
+            mutableState.update { it.copy(context = context, drama = intent.drama ?: it.drama?.takeIf { drama -> drama.seriesId == intent.seriesId }, preparing = true, presentationSource = null, presentationWidth = 0, presentationHeight = 0, showCover = cover && !skipCover, controlsVisible = !autoEpisode && (cover || it.controlsVisible), favorite = (record?.favoriteAtMs ?: 0) > 0, liked = record?.likedVideos?.any { it.videoId == previewId } == true, episode = if (switchingSeries) null else it.episode, episodes = if (switchingSeries) emptyList() else it.episodes, recommendation = recommendation, selectionRevision = selectionRevision, automaticSelection = automatic, failure = null, panel = PlayerPanel.NONE, phoneEditor = null, nextSeasonHint = null, endRecommendations = emptyList(), endRecommendationCountdownSeconds = null, endPrompt = null, publicationBusy = false, composer = "", replyingTo = null, discussionFailure = null, commentsFailure = null, comments = emptyList(), replies = emptyMap(), replyCursors = emptyMap(), replyLoaded = emptySet(), expandedReplies = emptySet(), replyLoading = emptySet(), replyFailures = emptyMap(), discussionCursor = null, discussionLoading = false, commentsTotal = null, danmaku = emptyList(), engagement = cachedCounts) }
             try {
                 transition.withLock {
                     ensureCurrent(revision, context)
@@ -493,6 +501,12 @@ class PlayerViewModel(
                     updateLibraryFlags(library.state.value)
                     loadEngagement(revision,context)
                     val request = request(context,detail.drama,episode,MediaPurpose.PLAYBACK)
+                    // History may resolve to a different episode than the immediate preview.
+                    if (feedSwitch) {
+                        val ready = readyForSwitch(request)
+                        if (ready != skipCover) mutableState.update { it.copy(showCover = !ready) }
+                        SwitchTiming.mark("feed cover=${!ready}")
+                    }
                     if (!preservePause && previousFeed?.first == request) {
                         previousExpiry?.cancel()
                         lease = previousFeed?.second

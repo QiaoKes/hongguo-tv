@@ -260,6 +260,9 @@ class PlayerViewModelTest {
             runCurrent()
             assertFalse(media.prefetchRequests.any { it.videoId == "101" })
             vm.selectRecommendation(next,2,false); runCurrent()
+            assertTrue(vm.state.value.preparing)
+            assertFalse(vm.state.value.showCover)
+            assertTrue(vm.state.value.controlsVisible)
             assertEquals(listOf("10","20"),calls)
             assertEquals("201",vm.state.value.episode?.videoId)
             assertFalse(media.leases.any { it.video == "201" })
@@ -269,6 +272,7 @@ class PlayerViewModelTest {
             assertFalse(first.closed)
             val callsBeforeReturn = media.leases.size
             vm.selectRecommendation(Drama("10","First"),3,false); runCurrent()
+            assertFalse(vm.state.value.showCover)
             assertEquals("101", vm.state.value.episode?.videoId)
             assertEquals(callsBeforeReturn, media.leases.size)
             engine.ready(); runCurrent()

@@ -13,6 +13,33 @@ import java.lang.reflect.Proxy
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class DiscoveryViewModelTest {
+    @Test fun rapidRankAndNewSeriesReturnReusesPendingReadsAndIsolatesTheirResponses() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val store = ViewModelStore()
+        try {
+            val catalog = Catalog { destination, _ ->
+                val rank = destination is Destination.Ranks
+                kotlinx.coroutines.delay(if (rank) 800L else 300L)
+                CatalogPage(Page(listOf(Drama(if (rank) "rank" else "new", "Title"))))
+            }
+            val vm = DiscoveryViewModel(catalog, library(), Accounts(), Navigation())
+            store.put("discover", vm); runCurrent()
+            vm.enter(Destination.Ranks()); runCurrent()
+            advanceTimeBy(200)
+            vm.enter(Destination.NewSeries()); runCurrent()
+            advanceTimeBy(200)
+            vm.enter(Destination.Ranks()); runCurrent()
+            advanceTimeBy(200)
+            assertTrue(vm.state.value.results.loading)
+            assertTrue(vm.state.value.results.items.isEmpty())
+            advanceTimeBy(200); runCurrent()
+            assertEquals("rank", vm.state.value.results.items.single().seriesId)
+            vm.enter(Destination.NewSeries())
+            assertEquals("new", vm.state.value.results.items.single().seriesId)
+            assertEquals(2, catalog.calls.size)
+        } finally { store.clear(); Dispatchers.resetMain() }
+    }
+
     @Test fun calendarIsANavigationDestinationAndDeepPagesSurviveDetailPlayerAndModeReturns() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val store = ViewModelStore()

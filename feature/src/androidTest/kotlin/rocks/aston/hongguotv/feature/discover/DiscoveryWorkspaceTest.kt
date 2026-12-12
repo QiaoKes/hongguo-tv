@@ -24,6 +24,22 @@ class DiscoveryWorkspaceTest {
     @get:Rule val compose = createComposeRule()
     private lateinit var registry: TvFocusRegistry
 
+    @Test fun rapidNewSeriesReversalsKeepColumn() = checkWorkspace(Destination.NewSeries()) {
+        for (id in listOf(1, 3)) {
+            compose.runOnIdle { registry.request("new-result:$id") }
+            compose.onNodeWithText("Drama $id").assertIsFocused()
+            compose.onRoot().performKeyInput {
+                repeat(3) { pressKey(Key.DirectionDown) }
+                repeat(3) { pressKey(Key.DirectionUp) }
+            }
+            compose.onNodeWithText("Drama $id").assertIsFocused().assertIsDisplayed()
+            compose.onRoot().performKeyInput { repeat(3) { pressKey(Key.DirectionDown) } }
+            compose.onNodeWithText("Drama ${id + 15}").assertIsFocused().assertIsDisplayed()
+            compose.onRoot().performKeyInput { repeat(3) { pressKey(Key.DirectionUp) } }
+            compose.onNodeWithText("Drama $id").assertIsFocused().assertIsDisplayed()
+        }
+    }
+
     @Test fun newSeriesHeadingScrollsWithPostersAndCanBeReachedAgain() = checkWorkspace(Destination.NewSeries()) {
         compose.onNodeWithTag("discover-workspace").performScrollToNode(hasText("Drama 25"))
         compose.onNodeWithText("Drama 25").assertIsDisplayed()

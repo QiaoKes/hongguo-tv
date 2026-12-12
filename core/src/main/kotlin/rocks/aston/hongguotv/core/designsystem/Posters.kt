@@ -1,6 +1,17 @@
 package rocks.aston.hongguotv.core.designsystem
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -64,6 +75,7 @@ fun TvPosterCard(
     supportingText: String? = null,
     footnote: String? = null,
     posterLabel: String? = null,
+    animateFocus: () -> Boolean = { false },
 ) {
     var focused by remember { mutableStateOf(false) }
     val posterFocus = style == TvPosterStyle.SEARCH || style == TvPosterStyle.NEW || style == TvPosterStyle.LIBRARY
@@ -88,25 +100,7 @@ fun TvPosterCard(
         TvPosterStyle.NEW, TvPosterStyle.RELATED -> 9
         else -> 8
     }
-    Button(
-        onClick = onClick,
-        onLongClick = onLongClick,
-        modifier = modifier.tvFocus(focusKey, onFocused).onFocusChanged { focused = it.isFocused }
-            .offset(y = if (style == TvPosterStyle.FOLLOW && focused) -tvDp(3) else 0.dp),
-        contentPadding = PaddingValues(0.dp),
-        shape = ButtonDefaults.shape(shape),
-        scale = ButtonDefaults.scale(focusedScale = 1f),
-        colors = ButtonDefaults.colors(
-            containerColor = cardColor,
-            contentColor = Color.White,
-            focusedContainerColor = if (style == TvPosterStyle.ACTOR) Color.White.copy(alpha = .06f) else cardColor,
-            focusedContentColor = Color.White,
-        ),
-        border = ButtonDefaults.border(
-            border = Border(BorderStroke(1.dp, if (style == TvPosterStyle.FOLLOW) Color(0xFF30313C) else Color.Transparent), shape = shape),
-            focusedBorder = Border(BorderStroke(if (posterFocus) 0.dp else tvDp(3), if (posterFocus) Color.Transparent else Color.White), shape = shape),
-        ),
-    ) {
+    val content: @Composable () -> Unit = {
         Column(Modifier.fillMaxWidth().padding(if (style == TvPosterStyle.RELATED) 0.dp else 1.dp).padding(bottom = tvDp(bottomPadding))) {
             val coverSize = when (style) {
                 TvPosterStyle.FOLLOW -> Modifier.height(tvDp(220))
@@ -156,7 +150,11 @@ fun TvPosterCard(
                 )
                 // Baseline search/new/library focus belongs to the entire button, but only
                 // the reserved cover paints an inset ring, including on image failure.
-                if (posterFocus && focused) Box(Modifier.fillMaxSize().border(tvDp(3), Color.White, posterShape))
+                if (posterFocus) {
+                    val width = tvDp(3)
+                    val radius = tvDp(10)
+                    PosterFocusRing({ focused }, animateFocus, width, radius)
+                }
             }
             val unnamed = tvText("ui.unnamedDrama")
             Text(
@@ -205,6 +203,60 @@ fun TvPosterCard(
             }
         }
     }
+    if (posterFocus) {
+        // Cover-only focus needs no animated TV surface around the entire card.
+        Box(modifier.tvFocus(focusKey, onFocused).onFocusChanged { focused = it.isFocused }
+            .combinedClickable(interactionSource = null, indication = null, role = Role.Button,
+                onLongClick = onLongClick, onClick = onClick)) {
+            content()
+        }
+        return
+    }
+    Button(
+        onClick = onClick,
+        onLongClick = onLongClick,
+        modifier = modifier.tvFocus(focusKey, onFocused).onFocusChanged { focused = it.isFocused }
+            .offset(y = if (style == TvPosterStyle.FOLLOW && focused) -tvDp(3) else 0.dp),
+        contentPadding = PaddingValues(0.dp),
+        shape = ButtonDefaults.shape(shape),
+        scale = ButtonDefaults.scale(focusedScale = 1f),
+        colors = ButtonDefaults.colors(
+            containerColor = cardColor,
+            contentColor = Color.White,
+            focusedContainerColor = if (style == TvPosterStyle.ACTOR) Color.White.copy(alpha = .06f) else cardColor,
+            focusedContentColor = Color.White,
+        ),
+        border = ButtonDefaults.border(
+            border = Border(BorderStroke(1.dp, if (style == TvPosterStyle.FOLLOW) Color(0xFF30313C) else Color.Transparent), shape = shape),
+            focusedBorder = Border(BorderStroke(tvDp(3), Color.White), shape = shape),
+        ),
+    ) {
+        content()
+    }
+}
+
+@Composable
+private fun PosterFocusRing(focused: () -> Boolean, animate: () -> Boolean, width: androidx.compose.ui.unit.Dp, radius: androidx.compose.ui.unit.Dp) {
+    val emphasis = if (focused() && animate()) {
+        val value = remember { Animatable(1.4f) }
+        LaunchedEffect(value) { value.animateTo(1f, tween(100)) }
+        value
+    } else null
+    Box(Modifier.fillMaxSize().drawWithContent {
+        if (!focused()) return@drawWithContent
+        val w = width.toPx() * (emphasis?.value ?: 1f)
+        val inset = w / 2
+        drawRoundRect(Color.White, Offset(inset, inset),
+            Size(size.width - w, size.height - w), CornerRadius(radius.toPx() - inset),
+            style = Stroke(w))
+    })
+}
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+fun rememberPosterGridState(): LazyGridState {
+    val window = remember { LazyLayoutCacheWindow(aheadFraction = .65f, behindFraction = .65f) }
+    return rememberLazyGridState(cacheWindow = window)
 }
 
 @Composable

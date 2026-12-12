@@ -127,8 +127,10 @@ fun AppSidebar(
             RailItem("settings", "nav.settings", R.drawable.rail_settings, Destination.Settings),
         )
     }
-    val keys = navItems.map { "rail:${it.key}" } +
-        (if (resume != null) listOf("rail:watch") else emptyList()) + bottomItems.map { "rail:${it.key}" }
+    val keys = remember(resume != null) {
+        navItems.map { "rail:${it.key}" } +
+            (if (resume != null) listOf("rail:watch") else emptyList()) + bottomItems.map { "rail:${it.key}" }
+    }
     val navDescription = tvText("accessibility.mainNav")
     var navViewportHeight by remember { mutableStateOf(0) }
     val focusMargin = with(LocalDensity.current) { tvDp(6).toPx() }
@@ -211,8 +213,8 @@ private fun Modifier.railKeys(key: String, keys: List<String>, registry: TvFocus
         if (event.type != KeyEventType.KeyDown) false else when (event.key) {
             Key.DirectionUp, Key.DirectionDown -> {
                 val index = keys.indexOf(key)
-                val target = if (index == 0 && event.key == Key.DirectionUp) keys.lastIndex
-                    else (index + if (event.key == Key.DirectionUp) -1 else 1).coerceIn(0, keys.lastIndex)
+                val delta = if (event.key == Key.DirectionUp) -1 else 1
+                val target = (index + delta).mod(keys.size)
                 if (target != index) registry.request(keys[target])
                 true
             }
@@ -236,7 +238,8 @@ private fun RailButton(
 ) {
     val reveal = remember { BringIntoViewRequester() }
     var focused by remember { mutableStateOf(false) }
-    LaunchedEffect(focused, scrollViewportHeight) {
+    // tvFocus already reveals each move. Only correct a changed viewport here.
+    LaunchedEffect(scrollViewportHeight) {
         if (focused && scrollViewportHeight > 0) {
             // Startup may focus before placement, or add Continue watching and shrink the rail.
             // Reveal again with the measured viewport without issuing another focus request.
@@ -256,7 +259,7 @@ private fun RailButton(
                 if (unread) stateDescription = unreadLabel
             },
         shape = ButtonDefaults.shape(shape),
-        scale = ButtonDefaults.scale(focusedScale = 1.018f),
+        scale = ButtonDefaults.scale(focusedScale = 1f),
         colors = ButtonDefaults.colors(
             containerColor = if (selected) HongguoColors.Selected else Color.Transparent,
             contentColor = if (selected) HongguoColors.Accent else HongguoColors.Muted,

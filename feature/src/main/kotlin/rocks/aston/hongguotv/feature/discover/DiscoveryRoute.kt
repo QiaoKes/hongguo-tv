@@ -14,7 +14,6 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -207,19 +206,35 @@ private fun RankFilterButton(onClick: () -> Unit) {
 @Composable
 private fun NewSeriesWorkspace(state: DiscoveryUiState, viewModel: DiscoveryViewModel, modifier: Modifier, onSidebarFocus: () -> Unit, modeFocus: DiscoveryModeFocusRequest?) {
     val page = state.results
-    val grid = rememberLazyGridState()
+    val grid = rememberPosterGridState()
+    var horizontal by remember { mutableStateOf(true) }
+    val registry = LocalTvFocusRegistry.current
+    val scope = rememberCoroutineScope()
+    var targetIndex by remember(grid, state.destination) { mutableIntStateOf(-1) }
+    var move by remember(grid) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val readyFocus = readyModeFocus(modeFocus) { grid.scrollToItem(0) }
     val columns = LocalTvLayout.current.catalogColumns
     val boundary = rememberCatalogBoundary(page) { target, _ -> grid.scrollToItem(target + 1) }
     val load by rememberUpdatedState(viewModel::loadMore)
-    val preload = with(LocalDensity.current) { tvDp(280).roundToPx() }
-    LaunchedEffect(grid, page.cursor, page.hasLoaded, page.hasMore, page.loading, page.loadingMore, page.failure, page.items.lastOrNull()?.seriesId) {
+    LaunchedEffect(grid, columns, page.cursor, page.hasLoaded, page.hasMore, page.loading, page.loadingMore, page.failure, page.items.lastOrNull()?.seriesId) {
         if (page.hasLoaded && page.hasMore && !page.loading && !page.loadingMore && page.failure == null) {
-            snapshotFlow { page.items.isEmpty() || grid.layoutInfo.visibleItemsInfo.any { it.key == "new:tail" || (it.key == page.items.lastOrNull()?.seriesId && it.offset.y + it.size.height < grid.layoutInfo.viewportEndOffset + preload) } }
+            // Index zero is the header. Start the next request two rows before the tail.
+            snapshotFlow { page.items.isEmpty() || grid.layoutInfo.visibleItemsInfo.any {
+                it.index > 0 && it.index >= page.items.size - 2 * columns
+            } }
                 .distinctUntilChanged().collect { if (it) load() }
         }
     }
-    LazyVerticalGrid(GridCells.Fixed(columns), modifier.then(boundary.modifier(page, columns, viewModel::loadMore)).testTag("discover-workspace"), state = grid,
+    LazyVerticalGrid(GridCells.Fixed(columns), modifier.onFocusChanged {
+        if (!it.hasFocus) {
+            horizontal = true
+            move?.cancel()
+            targetIndex = -1
+        }
+    }.onPreviewKeyEvent {
+        if (it.type == KeyEventType.KeyDown) horizontal = it.key == Key.DirectionLeft || it.key == Key.DirectionRight
+        false
+    }.then(boundary.modifier(page, columns, viewModel::loadMore)).testTag("discover-workspace"), state = grid,
         contentPadding = PaddingValues(top = tvDp(12), bottom = tvDp(68)),
         horizontalArrangement = Arrangement.spacedBy(tvDp(20))) {
         item("new:heading", span = { GridItemSpan(maxLineSpan) }) { DiscoveryPageHeading(state, viewModel, readyFocus) }
@@ -230,8 +245,42 @@ private fun NewSeriesWorkspace(state: DiscoveryUiState, viewModel: DiscoveryView
             val key = "new-result:${drama.seriesId}"
             Box(Modifier.padding(bottom = if (index / columns == page.items.lastIndex / columns) tvDp(0) else tvDp(28))) {
             TvPosterCard(drama, { viewModel.play(drama) }, Modifier.onPreviewKeyEvent { event ->
-                if (index % columns == 0 && event.type == KeyEventType.KeyDown && event.key == Key.DirectionLeft) { onSidebarFocus(); true } else false
-            }, focusKey = key, onFocused = { boundary.focused(key) }, style = TvPosterStyle.NEW)
+                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                val origin = targetIndex.takeIf { it >= 0 } ?: index
+                move?.cancel()
+                targetIndex = -1
+                if (index % columns == 0 && event.key == Key.DirectionLeft) {
+                    onSidebarFocus()
+                    return@onPreviewKeyEvent true
+                }
+                val next = when (event.key) {
+                    Key.DirectionDown -> origin + columns
+                    Key.DirectionUp -> origin - columns
+                    else -> return@onPreviewKeyEvent false
+                }
+                if (registry == null) return@onPreviewKeyEvent false
+                val target = viewModel.state.value.results.items.getOrNull(next)?.seriesId
+                    ?: return@onPreviewKeyEvent false
+                if (next == index) return@onPreviewKeyEvent true
+                if (grid.layoutInfo.visibleItemsInfo.any { it.key == target }) {
+                    registry.request("new-result:$target")
+                } else {
+                    // Consecutive key events can arrive before the next row has been composed.
+                    targetIndex = next
+                    move = scope.launch {
+                        withFrameNanos { }
+                        targetIndex = -1
+                        if (boundary.focusedKey != key || viewModel.state.value.results.items.getOrNull(next)?.seriesId != target) return@launch
+                        val layout = grid.layoutInfo
+                        val rowHeight = layout.visibleItemsInfo.firstOrNull { it.key == drama.seriesId }?.size?.height ?: 0
+                        val offset = if (next > index && rowHeight > 0)
+                            (layout.viewportEndOffset - rowHeight).coerceAtLeast(0) else 0
+                        grid.scrollToItem(next + 1, -offset)
+                        registry.request("new-result:$target")
+                    }
+                }
+                true
+            }, focusKey = key, onFocused = { boundary.focused(key) }, style = TvPosterStyle.NEW, animateFocus = { horizontal })
             }
         }
         item("new:tail", span = { GridItemSpan(maxLineSpan) }) { PageTail(page, viewModel::loadMore) }

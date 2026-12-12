@@ -10,6 +10,8 @@ import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLException
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -51,7 +53,7 @@ class SignedApiClient(
         version: String = "7.3.5.32",
         international: Boolean = false,
         headers: Map<String, String> = emptyMap(),
-    ): WireResponse {
+    ): WireResponse = withContext(Dispatchers.Default) {
         val values = passportQuery(session).toMutableMap().also { q -> query.forEach { (k, v) -> q[k] = listOf(v) } }
         val signed = signer.sign(values, body, clock(), session.deviceId, version, international)
         val url = endpoint(apiBase, path).newBuilder().encodedQuery(signed.query).build()
@@ -73,7 +75,7 @@ class SignedApiClient(
         val response = execute(http, request.build(), cap)
         requireHttpSuccess(response)
         val payload = parseObject(response.bytes, response.status)
-        return WireResponse(payload, SessionUpdate(response.cookies, response.headers["X-Tt-Token"]?.takeIf(String::isNotEmpty)))
+        WireResponse(payload, SessionUpdate(response.cookies, response.headers["X-Tt-Token"]?.takeIf(String::isNotEmpty)))
     }
 
     suspend fun registration(query: Map<String, List<String>>, body: ByteArray, stampMs: Long): RawResponse {

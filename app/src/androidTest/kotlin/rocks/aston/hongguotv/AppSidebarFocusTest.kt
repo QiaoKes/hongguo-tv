@@ -129,6 +129,8 @@ class AppSidebarFocusTest {
         head.zipWithNext().forEach { (from, to) -> step(from, Key.DirectionUp, to) }
         item("推荐").assertIsDisplayed()
         step("推荐", Key.DirectionUp, "设置")
+        step("设置", Key.DirectionDown, "推荐")
+        item("推荐").assertIsDisplayed()
     }
 
     private fun item(label: String) = compose.onNode((hasText(label) or hasContentDescription(label)) and isFocusable())

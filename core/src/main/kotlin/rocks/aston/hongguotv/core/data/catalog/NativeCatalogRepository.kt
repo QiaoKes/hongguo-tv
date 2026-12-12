@@ -1,6 +1,8 @@
 package rocks.aston.hongguotv.core.data.catalog
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
@@ -19,7 +21,7 @@ class NativeCatalogRepository(
     private data class DiscoveryCache(val context:RequestContext,val expiresAtMs:Long,val outcome:Result<SearchDiscovery>)
     private var discoveryCache:DiscoveryCache?=null
 
-    override suspend fun categories(context:RequestContext,query:CategoryQuery,cursor:PageCursor?):CatalogPage {
+    override suspend fun categories(context:RequestContext,query:CategoryQuery,cursor:PageCursor?):CatalogPage = withContext(Dispatchers.Default) {
         val key=cursorKey(context,"category",query.path,query.filters.toSortedMap().toString());checkCursor(cursor,key)
         val page=cursor as? PageCursor.Category
         if(cursor!=null && page==null) input("分类游标无效")
@@ -38,10 +40,10 @@ class NativeCatalogRepository(
         val data=remote.category(context,body).data()
         val items=dramas(data["video_data"]);val offset=page?.offset?:0;val next=data.l("next_offset")?.takeIf { it!=0L }?:offset+items.size
         val continuation=if(data.b("has_more")&&next>offset) PageCursor.Category(key,next,data.s("session_id"),(page?.shownIds.orEmpty()+items.map(Drama::seriesId)).distinct().takeLast(1000)) else null
-        return CatalogPage(Page(items,continuation),filters=if(selectors) parseCategoryFilters(data["selector_rows"]) else emptyList())
+        return@withContext CatalogPage(Page(items,continuation),filters=if(selectors) parseCategoryFilters(data["selector_rows"]) else emptyList())
     }
 
-    override suspend fun recommendations(context:RequestContext,channel:RecommendationChannel,cursor:PageCursor?):CatalogPage {
+    override suspend fun recommendations(context:RequestContext,channel:RecommendationChannel,cursor:PageCursor?):CatalogPage = withContext(Dispatchers.Default) {
         val key=cursorKey(context,"recommend",channel.wireId);checkCursor(cursor,key)
         val previous=cursor as? PageCursor.Recommendation
         if(cursor!=null && previous==null) input("推荐游标无效")
@@ -53,7 +55,7 @@ class NativeCatalogRepository(
             val items=feedDramas(data.o("cell_view")["cell_data"])
             val offset=data.l("next_offset")?:0;val more=data.b("has_more")&&offset>(previous?.offset?:0)
             val next=if(more) PageCursor.Recommendation(key,offset,data.s("session_id"),cell,plan,(previous?.shownIds.orEmpty()+items.map(Drama::seriesId)).distinct().takeLast(1000)) else null
-            return CatalogPage(Page(items,next))
+            return@withContext CatalogPage(Page(items,next))
         }
         val params=mapOf("bottom_tab_type" to "7","landing_bottom_tab_type" to "7","need_personal_recommend" to "1","device_level" to "3","screen_width_px" to "1078","is_horizontal_screen" to "false","disable_digg_stat" to "false","auth_aweme" to "true","auth_backward" to "true","has_video_cache" to "false","last_tab_type" to "0","last_tab_index" to "0","tab_index" to "0","req_rank_category_id" to "0","video_type_preferences_str" to "[]","tab_type" to channel.wireId,"offset" to "0","session_id" to "","client_req_type" to "1")
         val data=remote.get(context,"/reading/bookapi/bookmall/tab/v",params).data()
@@ -64,13 +66,13 @@ class NativeCatalogRepository(
         val cellId=target?.let { first(it.s("cell_id_str"),it.s("cell_id")) };val planId=tab.s("bookstore_id")
         val more=if(channel==RecommendationChannel.FOLLOWING) target?.b("has_more")==true else tab.b("bottom_unlimited")
         val next=if(more&&cellId?.id()==true&&planId.id()) PageCursor.Recommendation(key,if(channel==RecommendationChannel.FOLLOWING) target?.l("next_offset")?:0 else 0,tab.s("session_id"),cellId,planId,items.map(Drama::seriesId)) else null
-        return CatalogPage(Page(items,next))
+        return@withContext CatalogPage(Page(items,next))
     }
 
-    override suspend fun search(context:RequestContext,query:String,cursor:PageCursor?):CatalogPage {
+    override suspend fun search(context:RequestContext,query:String,cursor:PageCursor?):CatalogPage = withContext(Dispatchers.Default) {
         val text=query.trim();if(text.isEmpty()||text.codePointCount(0,text.length)>80) input("搜索关键词无效")
         val key=cursorKey(context,"search",text);checkCursor(cursor,key)
-        if(cursor is PageCursor.SearchWeb) return webSearch(context,text,cursor.consumedPages+1,key)
+        if(cursor is PageCursor.SearchWeb) return@withContext webSearch(context,text,cursor.consumedPages+1,key)
         val page=cursor as? PageCursor.SearchApp
         if(cursor!=null&&page==null) input("搜索游标无效")
         try {
@@ -80,11 +82,11 @@ class NativeCatalogRepository(
             val items=searchDramas(tab)
             val offset=tab.l("next_offset")?:0
             val next=if(tab.b("has_more")&&offset>(page?.offset?:0)) PageCursor.SearchApp(key,offset,tab.s("search_id"),tab.s("passback")) else null
-            return CatalogPage(Page(items,next))
+            return@withContext CatalogPage(Page(items,next))
         } catch(e:CancellationException) { throw e } catch(e:Exception) {
             remote.fence(context)
             if(cursor!=null || (e is AppException && e.failure.kind==FailureKind.SESSION_CHANGED)) throw e
-            return webSearch(context,text,1,key)
+            return@withContext webSearch(context,text,1,key)
         }
     }
     private suspend fun webSearch(context:RequestContext,query:String,page:Int,key:String):CatalogPage {
@@ -97,10 +99,10 @@ class NativeCatalogRepository(
         return CatalogPage(Page(items,if(more) PageCursor.SearchWeb(key,page) else null))
     }
 
-    override suspend fun suggestions(context:RequestContext,query:String):List<SearchSuggestion> {
-        val text=query.trim();if(text.isEmpty()) return emptyList();if(text.codePointCount(0,text.length)>100) input("搜索关键词过长")
+    override suspend fun suggestions(context:RequestContext,query:String):List<SearchSuggestion> = withContext(Dispatchers.Default) {
+        val text=query.trim();if(text.isEmpty()) return@withContext emptyList();if(text.codePointCount(0,text.length)>100) input("搜索关键词过长")
         val result=remote.web(context,"/incent_resource/suggestion",mapOf("app_id" to "8662","query" to text,"count" to "10"))
-        return result.a("suggest_list").mapNotNull { raw->
+        return@withContext result.a("suggest_list").mapNotNull { raw->
             val row=raw.obj();val name=first(row.s("name"),strings(row["display_words"]).firstOrNull().orEmpty());if(name.isEmpty()) return@mapNotNull null
             val kind=row.s("word_type");val video=row.o("video_data");val drama=normalizeDrama(video)?.let { if(it.title=="未命名短剧") it.copy(title=name) else it }
             val description=(video.a("category_list").take(3).map { it.obj().s("name") }+listOf(video.o("hot_score_data").s("text"),if(video.i("episode_cnt")>0) "全${video.i("episode_cnt")}集" else "")).filter(String::isNotEmpty).joinToString(" · ")
@@ -137,7 +139,7 @@ class NativeCatalogRepository(
         }
     }
 
-    override suspend fun ranks(context:RequestContext,query:RankQuery,cursor:PageCursor?):CatalogPage {
+    override suspend fun ranks(context:RequestContext,query:RankQuery,cursor:PageCursor?):CatalogPage = withContext(Dispatchers.Default) {
         val key=cursorKey(context,"rank",query.toString());checkCursor(cursor,key);val page=cursor as? PageCursor.Rank
         if(cursor!=null&&page==null) input("榜单游标无效")
         val params=mapOf("tab_type" to if((page?.offset?:0)==0L) "26" else "18","client_req_type" to "2","client_template" to "2","background_selected_items" to selectionJson(query.backgroundSelections),"category_id" to "0","limit" to "20","cell_sub_id" to "0","gender" to "2","cell_id" to "7470092475068071998","selected_items" to (query.rankId?:"all"),"sub_selected_items" to (query.subRankId?:"ranklist_hot_play_sc"),"panel_selected_items" to selectionJson(query.panelSelections),"offset" to (page?.offset?:0).toString(),"session_id" to page?.sessionId.orEmpty(),"filter_ids" to page?.nextCursor.orEmpty(),"unlimited_selector_change_type" to "0")
@@ -149,18 +151,18 @@ class NativeCatalogRepository(
         }
         val info=if(data.containsKey("next_offset")) data else cell;val offset=info.l("next_offset")?:0
         val next=if(info.b("has_more")&&offset>(page?.offset?:0)) PageCursor.Rank(key,offset,info.s("session_id"),(page?.nextCursor.orEmpty().split(",")+items.map(Drama::seriesId)).filter(String::isNotEmpty).distinct().takeLast(1000).joinToString(",")) else null
-        return CatalogPage(Page(items.distinctBy(Drama::seriesId),next),ranks=parseRankOptions(cell.o("cell_selector")))
+        return@withContext CatalogPage(Page(items.distinctBy(Drama::seriesId),next),ranks=parseRankOptions(cell.o("cell_selector")))
     }
 
-    override suspend fun newSeries(context:RequestContext,query:NewSeriesQuery,cursor:PageCursor?):CatalogPage {
+    override suspend fun newSeries(context:RequestContext,query:NewSeriesQuery,cursor:PageCursor?):CatalogPage = withContext(Dispatchers.Default) {
         val key=cursorKey(context,"new",query.gender.name);checkCursor(cursor,key);val page=cursor as? PageCursor.NewSeries
         if(cursor!=null&&page==null) input("新剧游标无效")
         val data=remote.get(context,"/reading/bookapi/bookmall/cell/change/v1/",mapOf("change_type" to "1","selected_items" to "firstonlinetime_new","client_req_type" to "1","cell_id" to "7431550523368554558","limit" to "20","offset" to (page?.offset?:0).toString(),"cell_gender" to query.gender.wireValue,"session_id" to page?.sessionId.orEmpty())).data()
         val offset=data.l("next_offset")?:0;val next=if(data.b("has_more")&&offset>(page?.offset?:0)) PageCursor.NewSeries(key,offset,data.s("session_id")) else null
-        return CatalogPage(Page(dramas(data.o("cell_view")["video_data"]),next))
+        return@withContext CatalogPage(Page(dramas(data.o("cell_view")["video_data"]),next))
     }
 
-    override suspend fun calendar(context:RequestContext,query:CalendarQuery,cursor:PageCursor?):CatalogPage {
+    override suspend fun calendar(context:RequestContext,query:CalendarQuery,cursor:PageCursor?):CatalogPage = withContext(Dispatchers.Default) {
         query.date?.let { if(!Regex("[0-9]{8}").matches(it)) input("追剧日历日期无效") }
         val key=cursorKey(context,"calendar",query.date.orEmpty(),query.gender.name);checkCursor(cursor,key);val page=cursor as? PageCursor.Subscription
         if(cursor!=null&&page==null) input("日历游标无效")
@@ -170,7 +172,7 @@ class NativeCatalogRepository(
         val advances=offset>(page?.offset?:0)||(subscribe!=null&&(page?.subscribeOffset==null||subscribe>page.subscribeOffset))
         val next=if((data.b("has_more")||location.b("down_has_more"))&&advances) PageCursor.Subscription(key,offset,data.s("session_id"),subscribe) else null
         val schema=data.o("calendar_schema")
-        return CatalogPage(Page(data.a("subscribe_items").mapNotNull(::reservationDrama),next),calendar=schema.takeIf { it.isNotEmpty() }?.let { CalendarSchema(strings(it["date_list"]),it.s("default_date").ifEmpty { null },it.s("current_date").ifEmpty { null }) },onlineTotal=data.l("online_total_count")?.takeIf { it>=0 },offlineTotal=data.l("offline_total_count")?.takeIf { it>=0 })
+        return@withContext CatalogPage(Page(data.a("subscribe_items").mapNotNull(::reservationDrama),next),calendar=schema.takeIf { it.isNotEmpty() }?.let { CalendarSchema(strings(it["date_list"]),it.s("default_date").ifEmpty { null },it.s("current_date").ifEmpty { null }) },onlineTotal=data.l("online_total_count")?.takeIf { it>=0 },offlineTotal=data.l("offline_total_count")?.takeIf { it>=0 })
     }
     override suspend fun radar(context:RequestContext,forceRefresh:Boolean):RadarSnapshot=remote.guarded(context) { radarRepository.snapshot(forceRefresh) }
 }

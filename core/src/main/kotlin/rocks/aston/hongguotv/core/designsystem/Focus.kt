@@ -36,9 +36,11 @@ class TvFocusRegistry internal constructor(initial: Map<String, String> = emptyM
 
     /** A request is deferred if its lazy item has not entered composition yet. */
     fun request(key: String) {
-        pendingKey = key
-        requesters[key]?.let { requester ->
-            if (runCatching { requester.requestFocus() }.getOrDefault(false)) pendingKey = null
+        // All composed targets observe pendingKey. Keep ordinary D-pad moves local.
+        pendingKey = null
+        val requester = requesters[key]
+        if (requester == null || !runCatching { requester.requestFocus() }.getOrDefault(false)) {
+            pendingKey = key
         }
     }
 

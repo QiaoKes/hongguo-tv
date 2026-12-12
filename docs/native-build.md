@@ -54,6 +54,17 @@ python3 scripts/build_native_android.py \
 
 固定生产证书的公开 SHA-256 保存在 `licenses/release-signing-cert.sha256`。验证器默认以它验证 release，拒绝换签；检查 v1/v2/v3 签名及安装包身份。调试包并行安装不能证明生产数据升级成功。
 
+### ADB 安装与首启性能
+
+在 Android 14 电视上测试首次启动和滚动时，用同一次 release 构建的 APK 和 DEX 元数据覆盖安装。按 `output-metadata.json` 中的 `baselineProfiles` 匹配设备 API，当前 API 34 对应目录 0。
+
+```sh
+adb install-multiple -r app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/baselineProfiles/0/app-release.dm
+adb shell dumpsys package rocks.aston.hongguotv.mpv
+```
+
+记录 Dexopt 的实际状态。C3 Pro 配套安装后为 `speed-profile`、`install-dm`，仅安装 APK 后曾为 `verify`。分开报告普通安装、配套安装与手动编译的结果，分别测首轮和回滚，避免将编译状态差异归因于界面改动。
+
 ## 验证与交付文件
 
 构建脚本输出 APK、对应 MPV 源码 ZIP、`apk-verification.json`、`mpv-library-build.json`、`release-signing-cert.sha256`、`COMMIT.txt` 和 `SHA256SUMS.txt`。验证包括：

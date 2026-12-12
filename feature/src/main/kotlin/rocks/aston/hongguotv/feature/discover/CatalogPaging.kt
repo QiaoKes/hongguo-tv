@@ -24,9 +24,11 @@ internal class CatalogBoundary {
     fun modifier(page: CatalogUiState, columns: Int, onMore: () -> Unit, allowBoundary: (String) -> Boolean = { true }): Modifier = Modifier
         .onFocusChanged { if (!it.hasFocus) { focusedKey = null; pending = null } }
         .onPreviewKeyEvent { event ->
-            val key = focusedKey
-            val index = page.items.indexOfFirst { key?.substringAfter(':') == it.seriesId }
-            if (event.type != KeyEventType.KeyDown || event.key != Key.DirectionDown || key == null || !allowBoundary(key) || index < 0 ||
+            if (event.type != KeyEventType.KeyDown || event.key != Key.DirectionDown) return@onPreviewKeyEvent false
+            val key = focusedKey ?: return@onPreviewKeyEvent false
+            val id = key.substringAfter(':')
+            val index = page.items.indexOfFirst { id == it.seriesId }
+            if (!allowBoundary(key) || index < 0 ||
                 index / columns != page.items.lastIndex / columns || !page.hasMore || page.failure != null) false
             else {
                 pending = Pending(key, index, (index / columns + 1) * columns, index + columns)
