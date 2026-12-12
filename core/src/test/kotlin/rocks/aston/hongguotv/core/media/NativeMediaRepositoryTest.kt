@@ -159,6 +159,33 @@ class NativeMediaRepositoryTest {
         }
     }
 
+    @Test fun `foreground skips the same invalid range probe after prefetch`() = runBlocking {
+        MediaTestServer().use { server ->
+            val bytes = CencMp4Test.fixture("hevc-stco-iv8")
+            server.handler = { response -> MediaTestServer.respond(response, bytes, "W/\"weak\"") }
+            val resolver = TestResolver { _, _ -> listOf(MediaTestServer.rendition(server.url)) }
+            withRepository(resolver) { repository ->
+                try {
+                    repository.prefetch(request.copy(readingMode = ReadingMode.RANGE))
+                    fail("weak validator accepted")
+                } catch (error: AppException) {
+                    assertEquals("RANGE_INIT_INVALID", error.failure.code)
+                }
+                val lease = repository.prepare(request)
+                assertTrue(lease.media.diagnostics.rangeFallback)
+                assertEquals(ReadingMode.SEQUENTIAL, lease.media.diagnostics.readingMode)
+                assertEquals(2, resolver.requests.size)
+                assertEquals(1, resolver.feedback.size)
+                lease.close()
+                repository.clearCache()
+                server.serve(bytes)
+                val retry = repository.prepare(request)
+                assertEquals(ReadingMode.RANGE, retry.media.diagnostics.readingMode)
+                retry.close()
+            }
+        }
+    }
+
     @Test fun `unsupported Range falls back once but resolver authentication failure does not`() = runBlocking {
         MediaTestServer().use { server ->
             val bytes = CencMp4Test.fixture("hevc-stco-iv8")

@@ -131,6 +131,13 @@ class AppSidebarFocusTest {
         step("推荐", Key.DirectionUp, "设置")
         step("设置", Key.DirectionDown, "推荐")
         item("推荐").assertIsDisplayed()
+        item("推荐").performKeyInput {
+            pressKey(Key.DirectionDown)
+            pressKey(Key.DirectionDown)
+            pressKey(Key.DirectionUp)
+        }
+        item("找剧").assertIsFocused().assertIsDisplayed()
+        step("找剧", Key.DirectionUp, "推荐")
     }
 
     private fun item(label: String) = compose.onNode((hasText(label) or hasContentDescription(label)) and isFocusable())

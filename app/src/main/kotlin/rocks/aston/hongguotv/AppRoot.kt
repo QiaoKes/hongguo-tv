@@ -92,6 +92,7 @@ private fun NativeScreens(container: AppContainer, models: ScreenModels, navigat
                 a.selectionRevision == b.selectionRevision && a.drama?.seriesId == b.drama?.seriesId &&
                 a.episode?.videoId == b.episode?.videoId && a.panel == b.panel &&
                 a.fullscreen == b.fullscreen && a.controlsVisible == b.controlsVisible &&
+                a.presentationSource == b.presentationSource &&
                 a.playback.phase == b.playback.phase && a.playback.source == b.playback.source
         }
     }.collectAsStateWithLifecycle(initialValue = models.player.state.value)
@@ -186,16 +187,21 @@ private fun NativeScreens(container: AppContainer, models: ScreenModels, navigat
     }
     val imageContext = androidx.compose.ui.platform.LocalContext.current
     val upcoming = home.items.getOrNull(home.index + 1)
-    LaunchedEffect(upcoming, destination is Destination.Home, preferences.playback.prefetch) {
-        if (destination !is Destination.Home || preferences.playback.prefetch == rocks.aston.hongguotv.core.model.PrefetchMode.DISABLED) return@LaunchedEffect
+    val feedPresented = destination is Destination.Home && playbackActive &&
+        player.presentationSource != null && player.presentationSource == player.playback.source
+    LaunchedEffect(upcoming, feedPresented, preferences.playback.prefetch) {
+        if (!feedPresented || preferences.playback.prefetch == rocks.aston.hongguotv.core.model.PrefetchMode.DISABLED) return@LaunchedEffect
         val cover = upcoming?.let { it.coverFallback ?: it.cover }?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
         val display = imageContext.resources.displayMetrics
         coil3.SingletonImageLoader.get(imageContext).execute(coil3.request.ImageRequest.Builder(imageContext)
             .data(cover).size(display.widthPixels, display.heightPixels).build())
     }
-    LaunchedEffect(home.items, home.index, home.selection?.revision) {
-        models.player.setRecommendationCandidate(home.items.getOrNull(home.index + 1), home.selection?.revision ?: 0,
-            home.selection?.drama, home.items.getOrNull(home.index + 2))
+    val warmEntry = !playingPage && player.drama == null &&
+        preferences.playback.prefetch != PrefetchMode.DISABLED
+    LaunchedEffect(home.items, home.index, home.selection?.revision, feedPresented, warmEntry) {
+        // Before the first visit, resolve the selected directory instead of the second card.
+        models.player.setRecommendationCandidate(if (warmEntry) home.selection?.drama else upcoming, home.selection?.revision ?: 0,
+            home.selection?.drama, if (feedPresented) home.items.getOrNull(home.index + 2) else null)
     }
     LaunchedEffect(home.context, home.channel, home.items) {
         if (home.items.isNotEmpty()) container.tvHome.syncRecommendations(home.context, home.channel, home.items)
@@ -266,6 +272,7 @@ private fun NativeScreens(container: AppContainer, models: ScreenModels, navigat
                 onOpenDetail = { id, type -> navigation.open(Destination.Detail(id, type)) },
                 onOpenSeasons = { id, type -> navigation.open(Destination.Detail(id, type, DetailSection.SEASONS)) },
                 onFeedStep = models.home::switch,
+                feedIndex = if (destination is Destination.Home) home.index else -1,
                 onAdvanceRecommendation = { revision ->
                     if (home.selection?.revision == revision) models.home.advanceAutomatically()
                 },

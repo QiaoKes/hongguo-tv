@@ -219,7 +219,7 @@ private fun PlayerDiagnosticDetails(s: PlayerUiState,modifier: Modifier) {
     Column(modifier.border(if (focused) tvDp(2) else tvDp(0),if (focused) Color.White else Color.Transparent,RoundedCornerShape(tvDp(8))).padding(horizontal = tvDp(10),vertical = tvDp(8)).verticalScroll(scroll).onFocusChanged { focused = it.isFocused }.onKeyEvent { event ->
         val direction = when (event.key) { Key.DirectionDown -> 1; Key.DirectionUp -> -1; else -> 0 }
         val canScroll = direction > 0 && scroll.value < scroll.maxValue || direction < 0 && scroll.value > 0
-        if (direction != 0 && canScroll) { if (event.type == KeyEventType.KeyDown) scope.launch { scroll.animateScrollBy(direction*scrollStep) }; true } else false
+        if (direction != 0 && canScroll) { if (event.type == KeyEventType.KeyDown) scope.launch { scroll.animateScrollBy(direction*scrollStep, TvMotion.scroll) }; true } else false
     }.focusable()) {
         val assessmentColor = when (guidance.state) { "attention" -> Color(0xFF372F29); "ok" -> Color(0xFF263832); "pending" -> Color(0xFF2A3343); else -> Color(0xFF303340) }
         Column(Modifier.fillMaxWidth().background(assessmentColor,RoundedCornerShape(tvDp(8))).padding(tvDp(14))) {

@@ -203,6 +203,8 @@ class PlayerViewModel(
     }
     private data class Directory(val owner: RequestContext, val detail: SeriesDetail, val fetchedAt: Long)
     private val directories = ArrayDeque<Directory>(4)
+    private var renewal: Job? = null
+    private var renewalRevision = -1L
 
     // Playing and previous plus two upcoming directories. Hits never extend freshness.
     fun cachedDetail(context: RequestContext, id: String, type: String): SeriesDetail? =
@@ -227,19 +229,37 @@ class PlayerViewModel(
             ) return cached.detail
             directories.remove(cached)
         }
-        val detail = series.detail(context, intent.seriesId, intent.contentType)
+        return fetchDirectory(context, intent.seriesId, intent.contentType)
+    }
+
+    private suspend fun fetchDirectory(context: RequestContext, seriesId: String, contentType: String): SeriesDetail {
+        val detail = series.detail(context, seriesId, contentType)
         currentCoroutineContext().ensureActive()
         val drama = detail.drama
-        if (context == account.state.value.context && drama.seriesId == intent.seriesId && drama.contentType == intent.contentType &&
-            drama.episodeCount > 0 && detail.episodes.size == drama.episodeCount &&
+        if (context != account.state.value.context || drama.seriesId != seriesId || drama.contentType != contentType) return detail
+        directories.removeAll { it.owner == context && it.detail.drama.seriesId == seriesId && it.detail.drama.contentType == contentType }
+        if (drama.episodeCount > 0 && detail.episodes.size == drama.episodeCount &&
             (drama.accessibleEpisodeCount ?: drama.episodeCount) >= drama.episodeCount &&
             detail.episodes.withIndex().all { (i, e) -> e.index == i + 1 && e.videoId.isNotBlank() && !e.locked && !e.lockedInferred }
         ) {
-            directories.removeAll { it.detail.drama.seriesId == intent.seriesId }
             if (directories.size == 4) directories.removeFirst()
             directories.addLast(Directory(context, detail, monotonic()))
         }
         return detail
+    }
+    private fun renewBeforeEnd(s: PlayerUiState, drama: Drama) {
+        val remaining = s.playback.durationMs - s.playback.positionMs
+        if (remaining !in 1..20_000L || renewalRevision == generation) return
+        val cached = directories.firstOrNull { it.owner == s.context &&
+            it.detail.drama.seriesId == drama.seriesId && it.detail.drama.contentType == drama.contentType }
+        if (cached != null && monotonic() - cached.fetchedAt + remaining < 120_000L) return
+        renewalRevision = generation
+        renewal = viewModelScope.launch {
+            try {
+                fetchDirectory(s.context, drama.seriesId, drama.contentType)
+            } catch (cancel: CancellationException) { throw cancel }
+            catch (_: Exception) { /* Normal foreground validation still runs on a miss. */ }
+        }
     }
     private var focusedEpisodeJob: Job? = null
     fun focusEpisode(episode: Episode?) {
@@ -326,6 +346,7 @@ class PlayerViewModel(
             controller.setSpeed(prefs.playback.speed)
             controller.setDecodeMode(prefs.playback.decodeMode)
             if (previous.prefetch != prefs.playback.prefetch || previous.decodeMode != prefs.playback.decodeMode || previous.quality != prefs.playback.quality) {
+                renewal?.cancel()
                 discardFeedHistory()
                 prefetch.clear()
             }
@@ -334,7 +355,7 @@ class PlayerViewModel(
         } }
         viewModelScope.launch { account.state.map { it.context }.distinctUntilChanged().collect { context ->
             if (context != state.value.context) {
-                ++generation; cancelPendingContinuation(clear = true); resetEndSequence(); resetEndRecommendations(); relatedRecommendations = emptyList(); openJob?.cancel(); cancelDiscussion(); danmakuJob?.cancel(); hideJob?.cancel(); prefetch.clear()
+                ++generation; renewal?.cancel(); cancelPendingContinuation(clear = true); resetEndSequence(); resetEndRecommendations(); relatedRecommendations = emptyList(); openJob?.cancel(); cancelDiscussion(); danmakuJob?.cancel(); hideJob?.cancel(); prefetch.clear()
                 discardFeedHistory()
                 transition.withLock { flushProgress(); controller.stop(); currentLease?.close(); retiredLeases.forEach { it.close() }; retiredLeases.clear(); currentLease = null; playbackIdentity = null }
                 flushWatch(); watch.reset(); watchSegments.clear(); statRevision = null; clearLookups(); candidateTarget = null; candidate = null
@@ -425,8 +446,13 @@ class PlayerViewModel(
                     val target = detail.episodes.firstOrNull { it.index == history?.episode } ?: detail.episodes.firstOrNull()
                     if (target != null) {
                         candidateTarget = detail.drama to target
-                        if (settings.preferences.value.playback.prefetch != PrefetchMode.DISABLED && foreground)
+                        if (settings.preferences.value.playback.prefetch != PrefetchMode.DISABLED && foreground) {
+                            if (selected == drama && state.value.drama == null && !target.locked && !target.lockedInferred) {
+                                val entry = request(context, detail.drama, target, MediaPurpose.PREFETCH)
+                                prefetch.offer(entry.copy(readingMode = ReadingMode.RANGE), PrefetchLane.Priority.RECOMMENDATION)
+                            }
                             counts(context, detail.drama.seriesId, target.videoId)
+                        }
                         maybePrefetch()
                     }
                 }
@@ -442,6 +468,7 @@ class PlayerViewModel(
         resetEndRecommendations()
         relatedRecommendations = emptyList()
         lastIntent = intent
+        renewal?.cancel()
         pendingCardCinema = fromCard && settings.preferences.value.autoCinema
         focusEpisode(null)
         val revision = ++generation
@@ -520,7 +547,7 @@ class PlayerViewModel(
                     if (lease != null || !prefetch.hasPendingRange(request)) {
                         if (recommendation && !preservePause && intent.kind == PlayIntentKind.EPISODE)
                             prefetch.clearEpisode() else prefetch.clear()
-                        if (recommendation && !preservePause) {
+                        if (recommendation && !preservePause && lease != null) {
                             feedWarmupRevision = revision
                             maybePrefetch()
                         }
@@ -931,6 +958,7 @@ class PlayerViewModel(
         if (!value) discardFeedHistory()
         if (visible == value) return
         visible = value; controller.setVideoVisible(value)
+        if (!value) renewal?.cancel()
         if (!value) pendingCardCinema = false
         if (!value) { cancelPendingContinuation(clear = false); resetEndSequence(); resetEndRecommendations(); prefetch.clear(); danmakuJob?.cancel(); lastDanmakuWindow = -1; watch.reset(); controller.pause(); cancelPhoneEditor(); viewModelScope.launch { flushProgress(); flushWatch() } }
         else { applyPlaybackIntent(); resumePendingContinuation() }
@@ -938,6 +966,7 @@ class PlayerViewModel(
     fun setForeground(value: Boolean) {
         if (foreground == value) return
         foreground = value
+        if (!value) renewal?.cancel()
         if (!value) pendingCardCinema = false
         if (!value) discardFeedHistory()
         if (!value) { cancelPendingContinuation(clear = false); resetEndSequence(); resetEndRecommendations(); cancelPhoneEditor(); prefetch.clear(); danmakuJob?.cancel(); lastDanmakuWindow = -1; watch.reset(); viewModelScope.launch { flushProgress(); flushWatch() } }
@@ -1010,6 +1039,7 @@ class PlayerViewModel(
         if (s.playback.durationMs <= 0 || s.playback.positionMs < 0 || s.playback.positionMs >= s.playback.durationMs) return
         val backward = reversingEpisodes && s.playback.durationMs - s.playback.positionMs > 15_000
         val next = PlayerPolicies.adjacent(s.episodes,episode.index,1)
+        if (next != null) renewBeforeEnd(s, drama)
         val previous = PlayerPolicies.adjacent(s.episodes,episode.index,-1)
         val target = if (backward) previous ?: next else next ?: previous
         val other = if (target == next) previous else next
@@ -1096,6 +1126,7 @@ class PlayerViewModel(
     private fun notice(error: Throwable) { mutableState.update { it.copy(notice = safeFailure(error)) } }
     private fun safeFailure(error: Throwable): AppFailure = (error as? AppException)?.failure ?: AppFailure(FailureKind.BUSINESS,"操作失败，请重试",retryable = true)
     suspend fun beforeAccountChange() {
+        renewal?.cancel()
         discardFeedHistory()
         ++generation; cancelPendingContinuation(clear = true); resetEndSequence(); resetEndRecommendations(); openJob?.cancelAndJoin(); cancelDiscussion(); danmakuJob?.cancel(); hideJob?.cancel(); clearLookups()
         cancelPhoneEditor(); prefetch.clearAndJoin()
@@ -1107,6 +1138,7 @@ class PlayerViewModel(
         directories.clear()
     }
     suspend fun closeAndFlush() {
+        renewal?.cancel()
         discardFeedHistory()
         if (closed) return
         closed = true; ++generation; cancelPendingContinuation(clear = true); resetEndSequence(); resetEndRecommendations(); openJob?.cancelAndJoin(); cancelDiscussion(); danmakuJob?.cancel(); hideJob?.cancel(); prefetch.clear()

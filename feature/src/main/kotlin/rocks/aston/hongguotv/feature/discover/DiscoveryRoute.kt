@@ -207,7 +207,7 @@ private fun RankFilterButton(onClick: () -> Unit) {
 private fun NewSeriesWorkspace(state: DiscoveryUiState, viewModel: DiscoveryViewModel, modifier: Modifier, onSidebarFocus: () -> Unit, modeFocus: DiscoveryModeFocusRequest?) {
     val page = state.results
     val grid = rememberPosterGridState()
-    var horizontal by remember { mutableStateOf(true) }
+    var repeating by remember { mutableStateOf(false) }
     val registry = LocalTvFocusRegistry.current
     val scope = rememberCoroutineScope()
     var targetIndex by remember(grid, state.destination) { mutableIntStateOf(-1) }
@@ -227,12 +227,12 @@ private fun NewSeriesWorkspace(state: DiscoveryUiState, viewModel: DiscoveryView
     }
     LazyVerticalGrid(GridCells.Fixed(columns), modifier.onFocusChanged {
         if (!it.hasFocus) {
-            horizontal = true
+            repeating = false
             move?.cancel()
             targetIndex = -1
         }
     }.onPreviewKeyEvent {
-        if (it.type == KeyEventType.KeyDown) horizontal = it.key == Key.DirectionLeft || it.key == Key.DirectionRight
+        if (it.type == KeyEventType.KeyDown) repeating = it.nativeKeyEvent.repeatCount > 0
         false
     }.then(boundary.modifier(page, columns, viewModel::loadMore)).testTag("discover-workspace"), state = grid,
         contentPadding = PaddingValues(top = tvDp(12), bottom = tvDp(68)),
@@ -280,7 +280,8 @@ private fun NewSeriesWorkspace(state: DiscoveryUiState, viewModel: DiscoveryView
                     }
                 }
                 true
-            }, focusKey = key, onFocused = { boundary.focused(key) }, style = TvPosterStyle.NEW, animateFocus = { horizontal })
+            }, focusKey = key, onFocused = { boundary.focused(key) }, style = TvPosterStyle.NEW,
+                animateFocus = { TvMotion.animateFocus(repeating, grid.isScrollInProgress) })
             }
         }
         item("new:tail", span = { GridItemSpan(maxLineSpan) }) { PageTail(page, viewModel::loadMore) }
@@ -650,9 +651,9 @@ private fun RadarContent(state: DiscoveryUiState, viewModel: DiscoveryViewModel,
             Box(Modifier.fillMaxWidth().horizontalScroll(horizontal).onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) false
                 else if (event.key == Key.DirectionRight && horizontal.value < horizontal.maxValue) {
-                    scope.launch { horizontal.animateScrollTo((horizontal.value + step).coerceAtMost(horizontal.maxValue)) }; true
+                    scope.launch { horizontal.animateScrollTo((horizontal.value + step).coerceAtMost(horizontal.maxValue), TvMotion.scroll) }; true
                 } else if (event.key == Key.DirectionLeft && horizontal.value > 0) {
-                    scope.launch { horizontal.animateScrollTo((horizontal.value - step).coerceAtLeast(0)) }; true
+                    scope.launch { horizontal.animateScrollTo((horizontal.value - step).coerceAtLeast(0), TvMotion.scroll) }; true
                 } else false
             }) {
             Column(Modifier.width(tableWidth).border(1.dp, Color.White.copy(alpha = .08f), RoundedCornerShape(tvDp(10)))) {

@@ -1,6 +1,8 @@
 package rocks.aston.hongguotv.core.data.catalog
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -15,10 +17,10 @@ import rocks.aston.hongguotv.core.network.HongguoApi
 class NativeSeriesRepository(api:HongguoApi,credentials:CredentialProvider,currentContext:()->RequestContext):SeriesRepository {
     private val remote=CatalogRequests(api,credentials,currentContext)
     private val relationshipSession=api.oneShotSession()
-    override suspend fun detail(context:RequestContext,seriesId:String,contentType:String):SeriesDetail {
+    override suspend fun detail(context:RequestContext,seriesId:String,contentType:String):SeriesDetail = withContext(Dispatchers.Default) {
         requireId(seriesId,"短剧 ID")
-        if(contentType=="1003") return parseAlbum(remote.post(context,"/novel/player/album_detail/v1/",albumBody(seriesId)),seriesId)
-        return catalogDeadline(20000) {
+        if(contentType=="1003") return@withContext parseAlbum(remote.post(context,"/novel/player/album_detail/v1/",albumBody(seriesId)),seriesId)
+        catalogDeadline(20000) {
             var web:SeriesDetail?=null
             try { web=withTimeout(6000) { parseWebDetail(remote.html(context,"/detail",mapOf("series_id" to seriesId)),seriesId) } }
             catch(e:CancellationException) { if(e !is kotlinx.coroutines.TimeoutCancellationException) throw e;currentCoroutineContext().ensureActive() }

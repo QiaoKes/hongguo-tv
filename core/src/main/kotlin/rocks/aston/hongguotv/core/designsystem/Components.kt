@@ -52,7 +52,7 @@ fun TvButton(
         modifier = modifier.tvFocus(focusKey, onFocused).semantics { this.selected = selected }.defaultMinSize(minHeight = tvDp(44))
             .width(IntrinsicSize.Max).height(IntrinsicSize.Min),
         shape = ButtonDefaults.shape(shape),
-        scale = ButtonDefaults.scale(focusedScale = 1.018f),
+        scale = TvMotion.buttonScale(),
         colors = ButtonDefaults.colors(
             containerColor = if (selected) HongguoColors.Selected else Color.White.copy(alpha = .06f),
             contentColor = if (selected) HongguoColors.Accent else HongguoColors.Text,
@@ -87,7 +87,7 @@ fun TvChip(
         modifier = modifier.tvFocus(focusKey, onFocused).semantics { this.selected = selected }.defaultMinSize(minHeight = tvDp(38))
             .width(IntrinsicSize.Max).height(IntrinsicSize.Min),
         shape = ButtonDefaults.shape(shape),
-        scale = ButtonDefaults.scale(focusedScale = 1f),
+        scale = TvMotion.buttonScale(),
         colors = ButtonDefaults.colors(
             containerColor = if (selected) Color.White.copy(alpha = .18f) else Color.Transparent,
             contentColor = if (selected) Color.White else HongguoColors.Muted,

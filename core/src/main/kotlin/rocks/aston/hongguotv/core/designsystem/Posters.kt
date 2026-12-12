@@ -1,7 +1,7 @@
 package rocks.aston.hongguotv.core.designsystem
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
+
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.combinedClickable
@@ -237,9 +237,9 @@ fun TvPosterCard(
 
 @Composable
 private fun PosterFocusRing(focused: () -> Boolean, animate: () -> Boolean, width: androidx.compose.ui.unit.Dp, radius: androidx.compose.ui.unit.Dp) {
-    val emphasis = if (focused() && animate()) {
+    val emphasis = if (focused() && remember { animate() }) {
         val value = remember { Animatable(1.4f) }
-        LaunchedEffect(value) { value.animateTo(1f, tween(100)) }
+        LaunchedEffect(value) { value.animateTo(1f, TvMotion.focus) }
         value
     } else null
     Box(Modifier.fillMaxSize().drawWithContent {

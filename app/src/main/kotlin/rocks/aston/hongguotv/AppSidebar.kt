@@ -1,6 +1,7 @@
 package rocks.aston.hongguotv
 
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.BringIntoViewSpec
@@ -41,15 +42,24 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.composed
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.lerp
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -78,6 +88,7 @@ import coil3.compose.AsyncImage
 import rocks.aston.hongguotv.core.designsystem.HongguoColors
 import rocks.aston.hongguotv.core.designsystem.LocalTvFocusRegistry
 import rocks.aston.hongguotv.core.designsystem.TvFocusRegistry
+import rocks.aston.hongguotv.core.designsystem.TvMotion
 import rocks.aston.hongguotv.core.designsystem.rememberTvFocusRegistry
 import rocks.aston.hongguotv.core.designsystem.tvContent
 import rocks.aston.hongguotv.core.designsystem.tvDp
@@ -132,6 +143,7 @@ fun AppSidebar(
             (if (resume != null) listOf("rail:watch") else emptyList()) + bottomItems.map { "rail:${it.key}" }
     }
     val navDescription = tvText("accessibility.mainNav")
+    val indicator = remember { RailIndicator() }
     var navViewportHeight by remember { mutableStateOf(0) }
     val focusMargin = with(LocalDensity.current) { tvDp(6).toPx() }
     // Unlike catalog rows, the original rail reveals only an obscured edge, with room for its ring.
@@ -148,6 +160,7 @@ fun AppSidebar(
         Column(
             Modifier.width(tvDp(if (compact) 104 else 200)).fillMaxHeight()
                 .background(HongguoColors.Sidebar)
+                .then(railIndicator(indicator, keys))
                 .drawBehind { drawLine(Color.White.copy(alpha = .04f), Offset(size.width, 0f), Offset(size.width, size.height), 1.dp.toPx()) }
                 .padding(start = tvDp(15), end = tvDp(15), top = tvDp(20), bottom = tvDp(16))
                 .semantics { contentDescription = navDescription },
@@ -169,20 +182,20 @@ fun AppSidebar(
             ) {
                 navItems.forEach { item ->
                     RailButton(item, compact, selection == item.key, item.key == "following" && unreadUpdates,
-                        registry, keys, onPlayerFocus, onNavigate, navViewportHeight)
+                        registry, keys, indicator, onPlayerFocus, onNavigate, navViewportHeight)
                 }
             }
             if (resume != null) {
                 Box(Modifier.fillMaxWidth().padding(start = tvDp(3), end = tvDp(3), top = tvDp(6))
                     .drawBehind { drawLine(Color(0xFF30313B), Offset.Zero, Offset(size.width, 0f), 1.dp.toPx()) }
                     .padding(top = tvDp(if (short) 6 else 10))) {
-                    WatchingReturn(resume, compact, short, Modifier.railKeys("rail:watch", keys, registry, onPlayerFocus), onResume)
+                    WatchingReturn(resume, compact, short, Modifier.railKeys("rail:watch", keys, registry, indicator, onPlayerFocus), onResume)
                 }
             }
             Column(Modifier.fillMaxWidth().padding(top = tvDp(24)), verticalArrangement = Arrangement.spacedBy(tvDp(5))) {
                 bottomItems.forEach { item ->
                     RailButton(item, compact, selection == item.key, item.key == "settings" && unreadAnnouncements,
-                        registry, keys, onPlayerFocus, onNavigate)
+                        registry, keys, indicator, onPlayerFocus, onNavigate)
                 }
             }
         }
@@ -208,10 +221,61 @@ internal fun sidebarSelection(destination: Destination): String? = when (destina
     is Destination.Detail, is Destination.ActorDetail, is Destination.Player -> null
 }
 
-private fun Modifier.railKeys(key: String, keys: List<String>, registry: TvFocusRegistry, onContentFocus: () -> Unit): Modifier =
-    onPreviewKeyEvent { event ->
+private class RailIndicator {
+    var focused by mutableStateOf<String?>(null)
+    val bounds = androidx.compose.runtime.mutableStateMapOf<String, Rect>()
+    var origin by mutableStateOf(Offset.Zero)
+    var lastDrawn: Rect? = null
+    var lastKey: String? = null
+    var lastMoveAt: Long? = null
+    var repeating = false
+}
+
+private fun railIndicator(indicator: RailIndicator, keys: List<String>): Modifier = Modifier.composed {
+    val key = indicator.focused
+    val start = remember(key) {
+        val previous = indicator.lastKey
+        indicator.lastDrawn?.takeIf { !indicator.repeating && previous != null && key != null &&
+            kotlin.math.abs(keys.indexOf(previous) - keys.indexOf(key)) == 1 }
+    }
+    // Show movement on the focus frame, before the animation clock's first tick.
+    val fraction = remember(key) { Animatable(if (start == null) 1f else .16f) }
+    LaunchedEffect(fraction) {
+        if (start != null) fraction.animateTo(1f, TvMotion.rail)
+    }
+    val radius = tvDp(if (key == "rail:watch") 10 else 13)
+    Modifier.onGloballyPositioned { indicator.origin = it.positionInRoot() }
+        .drawWithContent {
+            val target = key?.let { indicator.bounds[it] }
+            indicator.lastKey = key
+            if (target == null || target.isEmpty) {
+                indicator.lastDrawn = null
+                drawContent()
+                return@drawWithContent
+            }
+            val rect = if (start == null) target else lerp(start, target, fraction.value)
+            indicator.lastDrawn = rect
+            val position = rect.topLeft - indicator.origin
+            val corner = CornerRadius(radius.toPx())
+            val fill = if (key == "rail:watch") Color(0xFF272831) else HongguoColors.Focused
+            drawRoundRect(fill, position, rect.size, corner)
+            drawContent()
+            drawRoundRect(Color.White, position, rect.size, corner, style = Stroke(2.dp.toPx()))
+        }
+}
+
+private fun Modifier.railKeys(key: String, keys: List<String>, registry: TvFocusRegistry, indicator: RailIndicator, onContentFocus: () -> Unit): Modifier =
+    onGloballyPositioned { indicator.bounds[key] = it.boundsInRoot() }
+    .onFocusChanged {
+        if (it.isFocused) indicator.focused = key
+        else if (indicator.focused == key) indicator.focused = null
+    }.onPreviewKeyEvent { event ->
         if (event.type != KeyEventType.KeyDown) false else when (event.key) {
             Key.DirectionUp, Key.DirectionDown -> {
+                val input = event.nativeKeyEvent
+                indicator.repeating = input.repeatCount > 0 ||
+                    indicator.lastMoveAt?.let { input.eventTime - it in 0L..120L } == true
+                indicator.lastMoveAt = input.eventTime
                 val index = keys.indexOf(key)
                 val delta = if (event.key == Key.DirectionUp) -1 else 1
                 val target = (index + delta).mod(keys.size)
@@ -232,6 +296,7 @@ private fun RailButton(
     unread: Boolean,
     registry: TvFocusRegistry,
     keys: List<String>,
+    indicator: RailIndicator,
     onContentFocus: () -> Unit,
     onNavigate: (Destination) -> Unit,
     scrollViewportHeight: Int = 0,
@@ -252,7 +317,7 @@ private fun RailButton(
     val shape = RoundedCornerShape(tvDp(13))
     Button(
         onClick = { onNavigate(item.destination) },
-        modifier = Modifier.fillMaxWidth().height(tvDp(54)).railKeys("rail:${item.key}", keys, registry, onContentFocus)
+        modifier = Modifier.fillMaxWidth().height(tvDp(54)).railKeys("rail:${item.key}", keys, registry, indicator, onContentFocus)
             .bringIntoViewRequester(reveal).tvFocus("rail:${item.key}").onFocusChanged { focused = it.isFocused }.semantics {
                 this.selected = selected
                 if (compact) contentDescription = label
@@ -263,10 +328,10 @@ private fun RailButton(
         colors = ButtonDefaults.colors(
             containerColor = if (selected) HongguoColors.Selected else Color.Transparent,
             contentColor = if (selected) HongguoColors.Accent else HongguoColors.Muted,
-            focusedContainerColor = HongguoColors.Focused,
+            focusedContainerColor = Color.Transparent,
             focusedContentColor = Color.White,
         ),
-        border = ButtonDefaults.border(focusedBorder = Border(BorderStroke(2.dp, Color.White), shape = shape)),
+        border = ButtonDefaults.border(focusedBorder = Border.None),
         contentPadding = PaddingValues(horizontal = tvDp(if (compact) 0 else 16)),
     ) {
         Box(Modifier.fillMaxSize(), contentAlignment = if (compact) Alignment.Center else Alignment.CenterStart) {
@@ -303,10 +368,10 @@ private fun WatchingReturn(entry: LibraryEntry, compact: Boolean, short: Boolean
             shape = ButtonDefaults.shape(shape),
             scale = ButtonDefaults.scale(focusedScale = 1f),
             colors = ButtonDefaults.colors(containerColor = Color(0xFF1B1C24), contentColor = HongguoColors.Text,
-                focusedContainerColor = Color(0xFF272831), focusedContentColor = Color.White),
+                focusedContainerColor = Color.Transparent, focusedContentColor = Color.White),
             border = ButtonDefaults.border(
                 border = Border(BorderStroke(1.dp, Color(0xFF2B2C35)), shape = shape),
-                focusedBorder = Border(BorderStroke(2.dp, Color.White), shape = shape),
+                focusedBorder = Border.None,
             ),
             contentPadding = PaddingValues(tvDp(if (compact || short) 7 else 9)),
         ) {

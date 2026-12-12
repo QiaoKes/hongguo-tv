@@ -60,6 +60,8 @@ class NativeMediaRepository(
     private val transport = MediaTransport(mediaClient)
     private val disk = MediaDisk(cacheDirectory)
     private val jobs = linkedMapOf<String, Preparation>()
+    private data class RejectedRange(val key: String, val at: Long, val failure: AppFailure)
+    private var rejectedRange: RejectedRange? = null
     private val endpoints = mutableMapOf<String, Preparation>()
     private var closed = false
     private val mutableCache = MutableStateFlow(MediaCacheState(0, 0, 0))
@@ -138,6 +140,15 @@ class NativeMediaRepository(
             var obsolete: List<File> = emptyList()
             val plan = synchronized(guard) {
                 checkOpen()
+                // Only hand off a recent structural rejection. Never replay transient HTTP,
+                // auth or transport errors, and prefer an existing producer over this hint.
+                if (mode == ReadingMode.RANGE) {
+                    rejectedRange?.takeIf { it.key == key }?.let { rejection ->
+                        rejectedRange = null
+                        if (jobs[key] == null && request.purpose == MediaPurpose.PLAYBACK && nowMs() - rejection.at in 0L until 15_000L)
+                            throw AppException(rejection.failure)
+                    }
+                }
                 obsolete = cleanupLocked()
                 val existing = jobs[key]
                 if (existing != null && !existing.complete && existing.worker?.isCancelled == true)
@@ -210,7 +221,14 @@ class NativeMediaRepository(
                 if (failure == null) {
                     endpoints[record.token] = record
                     record.ready.complete(entry!!)
-                } else record.ready.completeExceptionally(failure)
+                } else {
+                    val reason = (failure as? AppException)?.failure
+                    if (record.mode == ReadingMode.RANGE && record.request.purpose == MediaPurpose.PREFETCH &&
+                        !record.evictWhenIdle && reason?.code == "RANGE_INIT_INVALID" && reason.stage == "range_init") {
+                        rejectedRange = RejectedRange(record.key, record.accessedAt, reason)
+                    }
+                    record.ready.completeExceptionally(failure)
+                }
                 record.cleaned.complete(Unit)
                 cleanupLocked()
             }
@@ -340,6 +358,7 @@ class NativeMediaRepository(
 
     override suspend fun clearCache() {
         val removed = synchronized(guard) {
+            rejectedRange = null
             jobs.values.forEach { it.evictWhenIdle = true }
             cleanupLocked()
         }

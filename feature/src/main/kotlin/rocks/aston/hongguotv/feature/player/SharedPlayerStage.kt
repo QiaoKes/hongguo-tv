@@ -93,8 +93,10 @@ fun SharedPlayerStage(
     feedHandoff: Boolean = false,
     onOpenSeasons: (String,String)->Unit = onOpenDetail,
     onAdvanceRecommendation: (Long)->Unit = {},
+    feedIndex: Int = -1,
 ) {
     val live = viewModel.state.collectAsStateWithLifecycle()
+
     // Playback clock ticks belong to time-dependent UI, not the whole video surface.
     val state by remember(live) {
         derivedStateOf(structuralEqualityPolicy()) {
@@ -105,6 +107,7 @@ fun SharedPlayerStage(
     val feed = remember { FocusRequester() }
     val registry = LocalTvFocusRegistry.current
     val surfaceLabel = tvText("hero.recommendVideo")
+    val copyMotion = rememberTvContentMotion(feedIndex, !state.automaticSelection && state.recommendation, feedHandoff)
     val timelineLabel = tvText("hero.playbackProgress")
     var lastControl by remember { mutableStateOf("player-controls:pause") }
     val controlFocus = remember { mutableStateOf<String?>(null) }
@@ -233,13 +236,13 @@ fun SharedPlayerStage(
             val title = tvContent(state.drama?.title.orEmpty())
             val episodeLabel = state.episode?.let { tvText("content.episodeNumber","episode" to it.index) }.orEmpty()
             val totalLabel = state.drama?.episodeCount?.takeIf { it > 0 }?.let { tvText("content.episodeCount","count" to it) }.orEmpty()
-            Column(Modifier.align(Alignment.TopStart).padding(start = tvDp(34),top = tvDp(84)).widthIn(max = minOf(tvDp(560),tvDp(LocalTvLayout.current.viewportWidth)/2)),verticalArrangement = Arrangement.spacedBy(tvDp(6))) {
+            Column(Modifier.align(Alignment.TopStart).then(copyMotion).padding(start = tvDp(34),top = tvDp(84)).widthIn(max = minOf(tvDp(560),tvDp(LocalTvLayout.current.viewportWidth)/2)),verticalArrangement = Arrangement.spacedBy(tvDp(6))) {
                 Text(title,fontSize = tvSp(17),lineHeight = tvSp(20),fontWeight = FontWeight.Bold,maxLines = 1,overflow = TextOverflow.Ellipsis,color = Color.White)
                 if (!state.preparing) Text(episodeLabel,fontSize = tvSp(14),lineHeight = tvSp(17),color = Color(0xFFC9C9D2))
             }
             val copyLeft = maxWidth*.08f
             val copyWidth = maxWidth*.65f
-            Column(Modifier.align(Alignment.BottomStart).padding(start = copyLeft,bottom = tvDp(208)).widthIn(max = copyWidth)) {
+            Column(Modifier.align(Alignment.BottomStart).then(copyMotion).padding(start = copyLeft,bottom = tvDp(208)).widthIn(max = copyWidth)) {
                 (state.engagement?.rankBadge ?: state.drama?.rankBadge)?.takeIf { it.isNotBlank() }?.let { badge ->
                     Row(Modifier.padding(bottom = tvDp(9)).clip(RoundedCornerShape(tvDp(7))).background(Color.Black.copy(.24f)).border(tvDp(1),Color.White.copy(.18f),RoundedCornerShape(tvDp(7))).padding(horizontal = tvDp(9),vertical = tvDp(5)),verticalAlignment = Alignment.CenterVertically,horizontalArrangement = Arrangement.spacedBy(tvDp(6))) {
                         Icon(painterResource(R.drawable.player_ic_rank),null,Modifier.size(tvDp(16)),tint = Color.White.copy(.88f))
@@ -248,8 +251,8 @@ fun SharedPlayerStage(
                 }
                 Text(title,fontSize = tvSp(22),lineHeight = tvSp(26),fontWeight = FontWeight.Bold,color = Color.White)
             }
-            Text(listOf(if (state.preparing) "" else episodeLabel,totalLabel).filter { it.isNotBlank() }.joinToString(" · "),Modifier.align(Alignment.BottomStart).padding(start = copyLeft,bottom = tvDp(178)).widthIn(max = copyWidth),fontSize = tvSp(15),lineHeight = tvSp(18),color = Color(0xFFC9C9D2))
-            Text(tvContent(state.drama?.intro.orEmpty()),Modifier.align(Alignment.BottomStart).padding(start = copyLeft,bottom = tvDp(130)).widthIn(max = minOf(tvDp(650),copyWidth)),fontSize = tvSp(14),lineHeight = tvSp(21),color = HongguoColors.Muted,maxLines = 2,overflow = TextOverflow.Ellipsis)
+            Text(listOf(if (state.preparing) "" else episodeLabel,totalLabel).filter { it.isNotBlank() }.joinToString(" · "),Modifier.align(Alignment.BottomStart).then(copyMotion).padding(start = copyLeft,bottom = tvDp(178)).widthIn(max = copyWidth),fontSize = tvSp(15),lineHeight = tvSp(18),color = Color(0xFFC9C9D2))
+            Text(tvContent(state.drama?.intro.orEmpty()),Modifier.align(Alignment.BottomStart).then(copyMotion).padding(start = copyLeft,bottom = tvDp(130)).widthIn(max = minOf(tvDp(650),copyWidth)),fontSize = tvSp(14),lineHeight = tvSp(21),color = HongguoColors.Muted,maxLines = 2,overflow = TextOverflow.Ellipsis)
             val compact = LocalTvLayout.current.viewportWidth <= 1400
             val actionTextMeasurer = rememberTextMeasurer()
             val actionDensity = LocalDensity.current
@@ -466,7 +469,7 @@ private fun PlayerControl(label: String,icon: Int,id: String,onClick: ()->Unit,v
     Button(onClick = onClick,modifier = modifier.then(width).height(tvDp(44)).tvFocus("player-controls:$id").onFocusChanged {
         focused = it.isFocused; onFocused("player-controls:$id",it.isFocused)
         if (it.isFocused) vm.toolbarFocus(true)
-    }.semantics { contentDescription = label },shape = ButtonDefaults.shape(shape),scale = ButtonDefaults.scale(focusedScale = 1f),
+    }.semantics { contentDescription = label },shape = ButtonDefaults.shape(shape),scale = TvMotion.buttonScale(),
         colors = ButtonDefaults.colors(containerColor = Color(0xFF141419).copy(.68f),contentColor = Color(0xFFECECF2),focusedContainerColor = Color.White.copy(.2f),focusedContentColor = Color(0xFFECECF2)),
         border = ButtonDefaults.border(focusedBorder = Border(BorderStroke(tvDp(3),Color.White),shape = shape)),contentPadding = PaddingValues(horizontal = tvDp(10),vertical = tvDp(9))) {
         Box(Modifier.fillMaxSize(),contentAlignment = Alignment.Center) {

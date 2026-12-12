@@ -217,6 +217,58 @@ class PlayerViewModelTest {
         } finally { store.clear(); runCurrent(); Dispatchers.resetMain() }
     }
 
+    @Test fun renewExpiringDirectoryBeforeEofAndCancelWhenHidden() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val engine = Engine()
+        var now = 1L
+        var calls = 0
+        var cancelled = false
+        val series = object: SeriesRepository {
+            override suspend fun detail(context:RequestContext, seriesId:String, contentType:String): SeriesDetail {
+                calls++
+                if (calls == 4) try { awaitCancellation() } finally { cancelled = true }
+                return detail(seriesId)
+            }
+            override suspend fun seasons(context:RequestContext, seriesId:String) = emptyList<SeriesSeason>()
+            override suspend fun nextSeason(context:RequestContext, seriesId:String):SeriesSeason? = null
+            override suspend fun continuation(context:RequestContext, seriesId:String) = SeasonContinuation(1,null,SeasonContinuationSource.PRIMARY_SELECTOR,true,true)
+        }
+        val settings = Settings().apply { preferences.value = AppPreferences(playback = PlaybackPreferences(prefetch = PrefetchMode.FULL)) }
+        val media = Media()
+        val vm = PlayerViewModel(engine,media,series,unused(),Library(guest),unused(),settings,Accounts(),Input(),unused(),{ now },{ now })
+        val store = ViewModelStore().apply { put("player",vm) }
+        try {
+            runCurrent()
+            val first = Drama("10","Title")
+            vm.setVisible(false)
+            vm.setRecommendationCandidate(first, now, first)
+            runCurrent()
+            assertEquals("101", media.prefetchRequests.single().videoId)
+            vm.setVisible(true)
+            vm.setRecommendationCandidate(null, now, first)
+            fun playNearExpiry(id: String) {
+                vm.selectRecommendation(Drama(id,"Title"),now,false); runCurrent()
+                engine.ready(); runCurrent()
+                now += 110_000
+                engine.seekTo(45_000); runCurrent()
+                advanceTimeBy(2_001); runCurrent()
+            }
+            playNearExpiry("10")
+            assertTrue(media.leases.isEmpty())
+            assertEquals(2, calls)
+            now += 15_000
+            engine.state.value = engine.state.value.copy(phase = PlaybackPhase.ENDED)
+            runCurrent()
+            engine.events.tryEmit(PlaybackEvent.Ended(engine.state.value.source!!)); runCurrent()
+            assertEquals("102",vm.state.value.episode?.videoId)
+            assertEquals(2,calls)
+            playNearExpiry("20")
+            assertEquals(4,calls)
+            vm.setVisible(false); runCurrent()
+            assertTrue(cancelled)
+        } finally { store.clear(); runCurrent(); Dispatchers.resetMain() }
+    }
+
     @Test fun directoryReuseAcrossEpisodeAndRecommendationRespectsExpiryAndLocks() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val engine = Engine()

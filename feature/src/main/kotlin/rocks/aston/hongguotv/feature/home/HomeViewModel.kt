@@ -96,8 +96,10 @@ class HomeViewModel(
         mutableState.value = HomeUiState(context, channel, loading = true)
         requestJob = viewModelScope.launch {
             try {
+                rocks.aston.hongguotv.core.playback.SwitchTiming.mark("feed request")
                 val result = readUntilNew(context, channel, null, emptySet())
                 if (!current(context, revision)) return@launch
+                rocks.aston.hongguotv.core.playback.SwitchTiming.mark("feed list")
                 val previous = settings.preferences.value.lastAutomaticRecommendationSeriesId
                 val index = chooseStart(result.items, previous)
                 mutableState.value = HomeUiState(
