@@ -4,6 +4,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import rocks.aston.hongguotv.core.model.*
 
 data class DiscoveryUiState(
@@ -46,6 +48,7 @@ class DiscoveryViewModel(
     private val loads = linkedMapOf<String, Job>()
     private var initialized = false
     private val pages = mutableMapOf<String, DiscoveryUiState>()
+    private val covers = LinkedHashMap<String, String>()
     private var modeFocusSequence = 0L
     private val mutableModeFocus = MutableStateFlow<DiscoveryModeFocusRequest?>(null)
     internal val pendingModeFocus = mutableModeFocus.asStateFlow()
@@ -54,7 +57,7 @@ class DiscoveryViewModel(
         viewModelScope.launch {
             accounts.state.map { it.context }.distinctUntilChanged().collect {
                 loads.values.toList().forEach { job -> job.cancel() }
-                loads.clear(); pages.clear()
+                loads.clear(); pages.clear(); covers.clear()
                 mutableModeFocus.value = null
                 mutableState.update { it.copy(results = CatalogUiState(), radar = null, mutationIds = emptySet(), mutationFailure = null) }
                 if (initialized) refresh()
@@ -126,7 +129,11 @@ class DiscoveryViewModel(
         if (initialized && state.value.destination == normalized) return
         if (initialized && pageKey(state.value.destination) != pageKey(normalized)) pages[pageKey(state.value.destination)] = state.value.copy(rankFilterOpen = false)
         initialized = true
-        mutableState.update { it.copy(destination = normalized, rankFilterOpen = false, filters = emptyList(), ranks = emptyList(), calendar = null) }
+        mutableState.update {
+            // Keep the focused subnav mounted while the replacement page loads.
+            val ranks = if (normalized is Destination.Ranks && it.destination is Destination.Ranks) it.ranks else emptyList()
+            it.copy(destination = normalized, rankFilterOpen = false, filters = emptyList(), ranks = ranks, calendar = null)
+        }
         refresh()
     }
     fun selectCategory(row: FilterRow, option: FilterOption) {
@@ -175,6 +182,27 @@ class DiscoveryViewModel(
         open(Destination.Calendar(query.copy(date = date)))
     }
     fun radarView(growth: Boolean) { mutableState.update { it.copy(radarGrowth = growth) } }
+    private val coverSlots = Semaphore(4)
+
+    internal suspend fun radarCover(id: String): String? {
+        covers[id]?.let { return it }
+        // Reuse the same URL (and Coil cache entry) as the preceding ranking page.
+        pages["rank"]?.results?.items?.firstOrNull { it.seriesId == id }?.let { drama ->
+            (drama.coverFallback ?: drama.cover).takeIf { it.isNotBlank() }?.let { return it }
+        }
+        return coverSlots.withPermit {
+            covers[id]?.let { return@withPermit it }
+            val url = try {
+                withTimeoutOrNull(4000) { catalog.radarCover(accounts.state.value.context, id) }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { null }
+            if (url != null) {
+                if (covers.size >= 256) covers.remove(covers.keys.first())
+                covers[id] = url
+            }
+            url
+        }
+    }
     fun radarKind(kind: RadarRankKind) { mutableState.update { it.copy(radarKind = kind) } }
     fun radarMetric(metric: RadarMetric) { mutableState.update { it.copy(radarMetric = metric) } }
     fun radarContent(kind: ContentKind) { mutableState.update { it.copy(radarContent = kind) } }
@@ -197,6 +225,9 @@ class DiscoveryViewModel(
             }
             try {
                 if (captured.destination == Destination.Radar) {
+                    if (captured.radar == null) catalog.cachedRadar(context)?.let { cached ->
+                        publish { it.copy(radar = cached) }
+                    }
                     val radar = catalog.radar(context, forceRefresh = captured.radar != null)
                     publish { it.copy(radar = radar, results = CatalogUiState()) }
                     return@launch

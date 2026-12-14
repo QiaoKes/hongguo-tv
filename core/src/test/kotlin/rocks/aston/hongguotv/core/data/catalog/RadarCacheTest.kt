@@ -21,7 +21,10 @@ class RadarCacheTest {
                 put("growth_fetched_at","2023-11-14T22:13:20Z")
             }
             file.writeText(cache.toString())
-            val result=RadarRepository(HongguoApi(),file,clock={1700000120000},bases=emptyList()).snapshot()
+            val repository=RadarRepository(HongguoApi(),file,clock={1700000120000},bases=emptyList())
+            val cached=repository.cached()
+            val result=repository.snapshot()
+            assertEquals(result, cached)
             assertEquals(4,result.ranks.size);assertEquals("2",result.growth!!.items.single().seriesId)
             assertTrue(result.ranksStale);assertTrue(result.growthStale);assertEquals(1700000000000L,result.ranksFetchedAtMs)
         } finally { dir.deleteRecursively() }

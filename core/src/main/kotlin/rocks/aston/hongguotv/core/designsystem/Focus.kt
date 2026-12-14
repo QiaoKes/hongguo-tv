@@ -33,6 +33,7 @@ class TvFocusRegistry internal constructor(initial: Map<String, String> = emptyM
         private set
 
     fun lastKey(zone: String): String? = lastFocused[zone]
+    fun pendingItem(zone: String): String? = pendingKey?.takeIf { it.startsWith("$zone:") }?.substringAfter(':')
 
     /** A request is deferred if its lazy item has not entered composition yet. */
     fun request(key: String) {

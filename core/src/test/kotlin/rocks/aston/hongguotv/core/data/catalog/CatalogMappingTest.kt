@@ -10,6 +10,13 @@ import kotlinx.coroutines.test.runTest
 import rocks.aston.hongguotv.core.model.*
 
 class CatalogMappingTest {
+    @Test fun radarCoverRequiresMatchingSeriesAndKnownImageOrigin() {
+        val html = """<meta property="og:url" content="https://hongguoduanju.com/detail?series_id=123"/>
+            <meta property="og:image" content="https://p3-reading-sign.fqnovelpic.com/novel-pic/abc~large.image"/>"""
+        assertEquals("https://p3-novel.byteimg.com/novel-pic/abc~tplv-shrink:120:0.image", radarThumbnail(html, "123"))
+        assertNull(radarThumbnail(html, "12"))
+        assertNull(radarThumbnail(html.replace("fqnovelpic.com", "example.org"), "123"))
+    }
     private fun json(text:String)=catalogJson.parseToJsonElement(text) as JsonObject
     @Test fun availabilityPreservesExplicitFalseAndUnknownAcrossCatalogAndDisk() {
         listOf("false" to false, "true" to true, "null" to null, "\"unknown\"" to null).forEach { (wire, expected) ->

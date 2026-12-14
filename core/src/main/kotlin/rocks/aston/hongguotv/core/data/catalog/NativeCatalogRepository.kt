@@ -175,6 +175,11 @@ class NativeCatalogRepository(
         return@withContext CatalogPage(Page(data.a("subscribe_items").mapNotNull(::reservationDrama),next),calendar=schema.takeIf { it.isNotEmpty() }?.let { CalendarSchema(strings(it["date_list"]),it.s("default_date").ifEmpty { null },it.s("current_date").ifEmpty { null }) },onlineTotal=data.l("online_total_count")?.takeIf { it>=0 },offlineTotal=data.l("offline_total_count")?.takeIf { it>=0 })
     }
     override suspend fun radar(context:RequestContext,forceRefresh:Boolean):RadarSnapshot=remote.guarded(context) { radarRepository.snapshot(forceRefresh) }
+    override suspend fun cachedRadar(context: RequestContext) = remote.guarded(context) { radarRepository.cached() }
+    override suspend fun radarCover(context: RequestContext, seriesId: String): String? = withContext(Dispatchers.IO) {
+        requireId(seriesId)
+        radarThumbnail(remote.html(context, "/detail", mapOf("series_id" to seriesId)), seriesId)
+    }
 }
 
 private fun selectionJson(values:Map<String,String>):String {

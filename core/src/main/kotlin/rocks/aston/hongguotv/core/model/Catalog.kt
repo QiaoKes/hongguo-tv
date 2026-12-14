@@ -189,6 +189,8 @@ interface CatalogRepository {
     suspend fun newSeries(context: RequestContext, query: NewSeriesQuery, cursor: PageCursor? = null): CatalogPage
     suspend fun calendar(context: RequestContext, query: CalendarQuery, cursor: PageCursor? = null): CatalogPage
     suspend fun radar(context: RequestContext, forceRefresh: Boolean = false): RadarSnapshot
+    suspend fun radarCover(context: RequestContext, seriesId: String): String? = null
+    suspend fun cachedRadar(context: RequestContext): RadarSnapshot? = null
 }
 
 enum class SeasonContinuationSource { PRIMARY_SELECTOR, RELATED_RELATION, NO_RELATION }

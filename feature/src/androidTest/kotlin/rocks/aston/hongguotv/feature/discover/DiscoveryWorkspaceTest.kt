@@ -93,6 +93,14 @@ class DiscoveryWorkspaceTest {
         }
     }
 
+    @Test fun growthOnlyComposesVisibleRowsAndCanReachLastRank() = checkWorkspace(Destination.Radar) {
+        confirm("飙升榜", "radar-view:growth")
+        compose.onNodeWithText("Growth 833").assertExists()
+        compose.onNodeWithText("Growth 1").assertDoesNotExist()
+        compose.onNodeWithTag("discover-workspace").performScrollToIndex(834)
+        compose.onNodeWithText("Growth 1").assertIsDisplayed()
+    }
+
     private fun confirm(text: String, key: String) {
         compose.runOnIdle { registry.request(key) }
         compose.onNode(hasText(text, substring = false) and isFocusable()).assertIsDisplayed().assertIsFocused()
@@ -117,7 +125,10 @@ class DiscoveryWorkspaceTest {
             override suspend fun search(context: RequestContext, query: String, cursor: PageCursor?): CatalogPage = error("Unused")
             override suspend fun suggestions(context: RequestContext, query: String): List<SearchSuggestion> = error("Unused")
             override suspend fun searchDiscovery(context: RequestContext): SearchDiscovery = error("Unused")
-            override suspend fun radar(context: RequestContext, forceRefresh: Boolean): RadarSnapshot = error("Unused")
+            override suspend fun radar(context: RequestContext, forceRefresh: Boolean) =
+                RadarSnapshot(growth = RadarGrowth("2026-12-14", null, 1, (1..833).map {
+                    RadarGrowthItem("$it", "Growth $it", ContentKind.REAL, 1, 1, 1, it.toLong(), 0, 0, 0.0, 1)
+                }))
         }
         val account = MutableStateFlow(AccountState(RequestContext("workspace-test", 1)))
         val model = DiscoveryViewModel(catalog,
@@ -127,7 +138,7 @@ class DiscoveryWorkspaceTest {
         ).also { store.put("discovery", it) }
         try {
             compose.setContent { Workspace(model, destination) }
-            compose.waitUntil { model.state.value.results.items.size == 40 && !model.state.value.results.loading }
+            compose.waitUntil { (model.state.value.radar != null || model.state.value.results.items.size == 40) && !model.state.value.results.loading }
             compose.onNodeWithTag("discover-heading").assertIsDisplayed()
             compose.onAllNodes(hasScrollToIndexAction()).assertCountEquals(1)
             assertions(model)

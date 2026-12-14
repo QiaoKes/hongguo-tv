@@ -5,12 +5,22 @@ import java.time.LocalDate
 import java.time.Instant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.*
 import rocks.aston.hongguotv.core.model.*
 import rocks.aston.hongguotv.core.network.HongguoApi
+
+private val radarImage = Regex("""property="og:image"\s+content="https://[\w.-]+\.(?:fqnovelpic|byteimg)\.com/novel-pic/([\w-]+)~""")
+
+internal fun radarThumbnail(html: String, id: String): String? {
+    if (!html.contains("""property="og:url" content="https://hongguoduanju.com/detail?series_id=$id""" + '"')) return null
+    val image = radarImage.find(html)?.groupValues?.get(1) ?: return null
+    return "https://p3-novel.byteimg.com/novel-pic/$image~tplv-shrink:120:0.image"
+}
 
 /** Independent sources retain their last validated values when one refresh fails. */
 class RadarRepository(
@@ -27,7 +37,21 @@ class RadarRepository(
     private var growthAt:Long?=null
     private var ranksJson:JsonObject?=null
     private var growthJson:JsonObject?=null
-    suspend fun snapshot(forceRefresh:Boolean=false):RadarSnapshot=mutex.withLock {
+    suspend fun cached(): RadarSnapshot? = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            load()
+            if (ranks.isEmpty() && growth == null) return@withLock null
+            val now = clock()
+            RadarSnapshot(ranks, growth, ranksAt?.let { now - it >= 60_000 } ?: true,
+                growthAt?.let { now - it >= 60_000 } ?: true, ranksAt, growthAt)
+        }
+    }
+
+    suspend fun snapshot(forceRefresh:Boolean=false):RadarSnapshot = withContext(Dispatchers.IO) {
+        refresh(forceRefresh)
+    }
+
+    private suspend fun refresh(forceRefresh:Boolean):RadarSnapshot=mutex.withLock {
         load()
         val now=clock()
         if(!forceRefresh&&ranksAt!=null&&growthAt!=null&&now-ranksAt!!<60000&&now-growthAt!!<60000) return@withLock RadarSnapshot(ranks,growth,false,false,ranksAt,growthAt)

@@ -48,6 +48,7 @@ import androidx.tv.material3.ButtonDefaults
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import rocks.aston.hongguotv.core.designsystem.*
 import rocks.aston.hongguotv.core.model.*
 import java.util.Locale
@@ -600,25 +601,85 @@ private fun PageTail(state: CatalogUiState, onMore: () -> Unit) {
 
 @Composable
 private fun RadarWorkspace(state: DiscoveryUiState, viewModel: DiscoveryViewModel, modifier: Modifier, modeFocus: DiscoveryModeFocusRequest?) {
-    val scroll = rememberScrollState()
-    val readyFocus = readyModeFocus(modeFocus) { scroll.scrollTo(0) }
-    Column(modifier.verticalScroll(scroll).testTag("discover-workspace").padding(top = tvDp(12), bottom = tvDp(50))) {
-        DiscoveryPageHeading(state, viewModel, readyFocus)
-        RadarContent(state, viewModel, Modifier.fillMaxWidth())
+    val list = rememberLazyListState()
+    val readyFocus = readyModeFocus(modeFocus) { list.scrollToItem(0) }
+    val snapshot = state.radar
+    val official = snapshot?.ranks?.get(state.radarKind)
+    val growth = remember(snapshot, state.radarContent, state.radarMetric) {
+        radarGrowth(snapshot, state.radarContent, state.radarMetric)
+    }
+    val metricsById = remember(snapshot) { snapshot?.growth?.items.orEmpty().associateBy { it.seriesId } }
+    val pending = LocalTvFocusRegistry.current?.pendingItem("radar-result")
+    LaunchedEffect(pending, growth, official, state.radarGrowth) {
+        if (pending == null) return@LaunchedEffect
+        val index = if (state.radarGrowth) growth.indexOfFirst { it.seriesId == pending }
+            else official?.items.orEmpty().indexOfFirst { it.seriesId == pending }
+        // Controls and column headings precede the lazy rows.
+        if (index >= 0) list.scrollToItem(index + 2)
+    }
+    val horizontal = rememberScrollState()
+    val scope = rememberCoroutineScope()
+    val step = with(LocalDensity.current) { tvDp(220).roundToPx() }
+    BoxWithConstraints(modifier) {
+        val tableWidth = maxOf(maxWidth, tvDp(if (state.radarGrowth) 931 else 1002))
+        val track = Modifier.fillMaxWidth().horizontalScroll(horizontal).onPreviewKeyEvent { event ->
+            if (event.type != KeyEventType.KeyDown) false
+            else if (event.key == Key.DirectionRight && horizontal.value < horizontal.maxValue) {
+                scope.launch { horizontal.animateScrollTo((horizontal.value + step).coerceAtMost(horizontal.maxValue), TvMotion.scroll) }; true
+            } else if (event.key == Key.DirectionLeft && horizontal.value > 0) {
+                scope.launch { horizontal.animateScrollTo((horizontal.value - step).coerceAtLeast(0), TvMotion.scroll) }; true
+            } else false
+        }
+        LazyColumn(Modifier.fillMaxSize().testTag("discover-workspace"), state = list,
+            contentPadding = PaddingValues(top = tvDp(12), bottom = tvDp(50))) {
+            item("radar:controls") {
+                Column {
+                    DiscoveryPageHeading(state, viewModel, readyFocus)
+                    RadarControls(state, viewModel, growth.size)
+                }
+            }
+            if (snapshot == null && (state.results.loading || state.results.failure != null)) return@LazyColumn
+            item("radar:header") {
+                Box(track) { Box(Modifier.width(tableWidth)) { RadarHeader(state.radarGrowth) } }
+            }
+            if (state.radarGrowth) {
+                items(growth.size) { index ->
+                    val item = growth[index]
+                    Box(track) {
+                        Box(Modifier.width(tableWidth)) {
+                            RadarRow(viewModel, list, index, item.seriesId, item.title, "${index + 1}", listOf(kindLabel(item.kind), number(item.heat), signed(item.deltaHeat), String.format(Locale.ROOT, "%.2f%%", item.heatRate * 100).replace(".00%", "%"), signed(item.deltaFavorites), item.sevenDayHeat?.let { signed(it) } ?: "—")) { viewModel.play(Drama(item.seriesId, item.title)) }
+                        }
+                    }
+                }
+                if (growth.isEmpty()) item { Text(tvText("ui.radarGrowthEmpty"), Modifier.padding(tvDp(24))) }
+            } else {
+                items(official?.items.orEmpty().size) { index ->
+                    val item = checkNotNull(official).items[index]
+                    val metrics = metricsById[item.seriesId]
+                    val type = when (state.radarKind) { RadarRankKind.HOT -> metrics?.kind ?: ContentKind.UNKNOWN; RadarRankKind.REAL -> ContentKind.REAL; RadarRankKind.AI -> ContentKind.AI; RadarRankKind.COMIC -> ContentKind.COMIC }
+                    val delta = item.delta?.let { if (it > 0) "↑ $it" else if (it < 0) "↓ ${-it}" else "— ${tvText("ui.flat")}" } ?: tvText("ui.newRank")
+                    Box(track) {
+                        Box(Modifier.width(tableWidth)) {
+                            RadarRow(viewModel, list, index, item.seriesId, item.title, item.rank.toString(), listOf(kindLabel(type), metrics?.heat?.let { number(it) } ?: "—", metrics?.deltaHeat?.let { signed(it) } ?: "—", metrics?.deltaFavorites?.let { signed(it) } ?: "—", metrics?.score?.toString() ?: "—", item.streak?.let { tvText("ui.daysOnRank", "days" to it) } ?: "—"), delta) { viewModel.play(Drama(item.seriesId, item.title)) }
+                        }
+                    }
+                }
+                if (official?.items.isNullOrEmpty()) item { Text(tvText("ui.radarOfficialEmpty"), Modifier.padding(tvDp(24))) }
+            }
+        }
     }
 }
 
 @Composable
-private fun RadarContent(state: DiscoveryUiState, viewModel: DiscoveryViewModel, modifier: Modifier) {
+private fun RadarControls(state: DiscoveryUiState, viewModel: DiscoveryViewModel, growthCount: Int) {
     val snapshot = state.radar
     val official = snapshot?.ranks?.get(state.radarKind)
-    val growth = radarGrowth(snapshot, state.radarContent, state.radarMetric)
     val metric = tvText(when (state.radarMetric) { RadarMetric.HEAT -> "rank.hotDaily"; RadarMetric.FAVORITES -> "rank.favoriteDaily"; RadarMetric.RATE -> "rank.hotRate" })
-    Column(modifier) {
+    Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().padding(bottom = tvDp(22)), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(tvDp(18))) {
             Column(Modifier.weight(1f)) {
                 Text(tvText("rank.radar"), fontSize = tvSp(23), fontWeight = FontWeight.Bold)
-                Text(tvText("ui.radarStatus", "official" to (official?.date?.let { DateFormats.date(LocalDate.parse(it)) } ?: tvText("ui.noDate")), "growth" to (snapshot?.growth?.date?.let { DateFormats.date(LocalDate.parse(it)) } ?: tvText("ui.noDate")), "metric" to metric, "type" to kindLabel(state.radarContent), "stale" to if (snapshot?.ranksStale == true || snapshot?.growthStale == true) " · ${tvText("ui.recentData")}" else "", "officialCount" to official?.items.orEmpty().size, "growthCount" to growth.size), Modifier.padding(top = tvDp(6)), color = Color(0xFF858693), fontSize = tvSp(13))
+                Text(tvText("ui.radarStatus", "official" to (official?.date?.let { DateFormats.date(LocalDate.parse(it)) } ?: tvText("ui.noDate")), "growth" to (snapshot?.growth?.date?.let { DateFormats.date(LocalDate.parse(it)) } ?: tvText("ui.noDate")), "metric" to metric, "type" to kindLabel(state.radarContent), "stale" to if (snapshot?.ranksStale == true || snapshot?.growthStale == true) " · ${tvText("ui.recentData")}" else "", "officialCount" to official?.items.orEmpty().size, "growthCount" to growthCount), Modifier.padding(top = tvDp(6)), color = Color(0xFF858693), fontSize = tvSp(13))
             }
             TvButton(tvText("common.refresh"), viewModel::refresh, focusKey = "radar:refresh")
         }
@@ -628,7 +689,7 @@ private fun RadarContent(state: DiscoveryUiState, viewModel: DiscoveryViewModel,
         }
         Row(Modifier.padding(bottom = tvDp(11)), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(tvDp(13))) {
             Text(tvText(if (state.radarGrowth) "rank.growth" else "rank.official"), fontSize = tvSp(20), fontWeight = FontWeight.Bold)
-            Text(tvText("ui.rankLoaded", "count" to if (state.radarGrowth) growth.size else official?.items.orEmpty().size, "unit" to tvText("ui.dramaUnit")), color = HongguoColors.Muted, fontSize = tvSp(13))
+            Text(tvText("ui.rankLoaded", "count" to if (state.radarGrowth) growthCount else official?.items.orEmpty().size, "unit" to tvText("ui.dramaUnit")), color = HongguoColors.Muted, fontSize = tvSp(13))
         }
         if (state.radarGrowth) {
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(bottom = tvDp(11)), horizontalArrangement = Arrangement.spacedBy(tvDp(8))) {
@@ -643,39 +704,6 @@ private fun RadarContent(state: DiscoveryUiState, viewModel: DiscoveryViewModel,
         if (state.results.loading && snapshot == null) { TvLoading(); return }
         if (state.results.failure != null && snapshot == null) { TvError(state.results.failure, viewModel::refresh); return }
         if (state.results.failure != null) TvButton(tvText("common.retry"), viewModel::refresh)
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val tableWidth = maxOf(maxWidth, tvDp(if (state.radarGrowth) 931 else 1002))
-            val horizontal = rememberScrollState()
-            val scope = rememberCoroutineScope()
-            val step = with(LocalDensity.current) { tvDp(220).roundToPx() }
-            Box(Modifier.fillMaxWidth().horizontalScroll(horizontal).onPreviewKeyEvent { event ->
-                if (event.type != KeyEventType.KeyDown) false
-                else if (event.key == Key.DirectionRight && horizontal.value < horizontal.maxValue) {
-                    scope.launch { horizontal.animateScrollTo((horizontal.value + step).coerceAtMost(horizontal.maxValue), TvMotion.scroll) }; true
-                } else if (event.key == Key.DirectionLeft && horizontal.value > 0) {
-                    scope.launch { horizontal.animateScrollTo((horizontal.value - step).coerceAtLeast(0), TvMotion.scroll) }; true
-                } else false
-            }) {
-            Column(Modifier.width(tableWidth).border(1.dp, Color.White.copy(alpha = .08f), RoundedCornerShape(tvDp(10)))) {
-            if (state.radarGrowth) {
-                RadarHeader(true)
-                growth.forEach { item ->
-                    RadarRow(item.seriesId, item.title, "${growth.indexOf(item) + 1}", listOf(kindLabel(item.kind), number(item.heat), signed(item.deltaHeat), String.format(Locale.ROOT, "%.2f%%", item.heatRate * 100).replace(".00%", "%"), signed(item.deltaFavorites), item.sevenDayHeat?.let { signed(it) } ?: "—")) { viewModel.play(Drama(item.seriesId, item.title)) }
-                }
-                if (growth.isEmpty()) Text(tvText("ui.radarGrowthEmpty"), Modifier.padding(tvDp(24)))
-            } else {
-                RadarHeader(false)
-                official?.items.orEmpty().forEach { item ->
-                    val metrics = snapshot?.growth?.items?.firstOrNull { it.seriesId == item.seriesId }
-                    val type = when (state.radarKind) { RadarRankKind.HOT -> metrics?.kind ?: ContentKind.UNKNOWN; RadarRankKind.REAL -> ContentKind.REAL; RadarRankKind.AI -> ContentKind.AI; RadarRankKind.COMIC -> ContentKind.COMIC }
-                    val delta = item.delta?.let { if (it > 0) "↑ $it" else if (it < 0) "↓ ${-it}" else "— ${tvText("ui.flat")}" } ?: tvText("ui.newRank")
-                    RadarRow(item.seriesId, item.title, item.rank.toString(), listOf(kindLabel(type), metrics?.heat?.let { number(it) } ?: "—", metrics?.deltaHeat?.let { signed(it) } ?: "—", metrics?.deltaFavorites?.let { signed(it) } ?: "—", metrics?.score?.toString() ?: "—", item.streak?.let { tvText("ui.daysOnRank", "days" to it) } ?: "—"), delta) { viewModel.play(Drama(item.seriesId, item.title)) }
-                }
-                if (official?.items.isNullOrEmpty()) Text(tvText("ui.radarOfficialEmpty"), Modifier.padding(tvDp(24)))
-            }
-        }
-            }
-        }
     }
 }
 
@@ -707,9 +735,29 @@ private fun RadarHeader(growth: Boolean) {
     }
 }
 
+@Composable
+private fun RadarCover(model: DiscoveryViewModel, list: androidx.compose.foundation.lazy.LazyListState, index: Int, id: String) {
+    val visible by remember(list, index) { derivedStateOf {
+        list.layoutInfo.visibleItemsInfo.any { it.index == index + 2 }
+    } }
+    var url by remember(id) { mutableStateOf<String?>(null) }
+    LaunchedEffect(id, visible) {
+        if (visible && url == null) {
+            if (list.isScrollInProgress) {
+                kotlinx.coroutines.delay(75)
+                snapshotFlow { list.isScrollInProgress }.first { !it }
+            }
+            url = model.radarCover(id)
+        }
+    }
+    Box(Modifier.width(tvDp(32)).height(tvDp(45)).clip(RoundedCornerShape(tvDp(4)))) {
+        url?.let { AsyncImage(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+    }
+}
+
 /** The whole table row is one remote target; fixed metric tracks stay readable while scrolling. */
 @Composable
-private fun RadarRow(id: String, title: String, rank: String, values: List<String>, delta: String? = null, onClick: () -> Unit) {
+private fun RadarRow(viewModel: DiscoveryViewModel, list: androidx.compose.foundation.lazy.LazyListState, index: Int, id: String, title: String, rank: String, values: List<String>, delta: String? = null, onClick: () -> Unit) {
     val shape = RoundedCornerShape(0.dp)
     Button(onClick, Modifier.fillMaxWidth().heightIn(min = tvDp(58)).tvFocus("radar-result:$id").drawBehind { drawLine(Color.White.copy(alpha = .06f), Offset.Zero, Offset(size.width, 0f), 1.dp.toPx()) }.width(IntrinsicSize.Max).height(IntrinsicSize.Min),
         contentPadding = PaddingValues(horizontal = tvDp(14)), shape = ButtonDefaults.shape(shape), scale = ButtonDefaults.scale(focusedScale = 1f),
@@ -717,16 +765,17 @@ private fun RadarRow(id: String, title: String, rank: String, values: List<Strin
         border = ButtonDefaults.border(focusedBorder = Border(BorderStroke(2.dp, Color.White), shape = shape)),
     ) {
         Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(tvDp(13))) {
-            RadarCells(delta == null, rank, tvContent(title), values, delta, heading = false)
+            RadarCells(delta == null, rank, tvContent(title), values, delta, heading = false) { RadarCover(viewModel, list, index, id) }
         }
     }
 }
 
 @Composable
-private fun RowScope.RadarCells(growth: Boolean, rank: String, title: String, values: List<String>, delta: String?, heading: Boolean) {
+private fun RowScope.RadarCells(growth: Boolean, rank: String, title: String, values: List<String>, delta: String?, heading: Boolean, cover: (@Composable () -> Unit)? = null) {
     val muted = Color(0xFF898A96)
     Text(rank, Modifier.width(tvDp(46)), color = if (heading) muted else Color(0xFFF58CA2), fontSize = tvSp(if (heading) 13 else 16), fontWeight = if (heading) FontWeight.Normal else FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
     if (!growth) Text(delta ?: "—", Modifier.width(tvDp(76)), color = if (heading) muted else if (delta?.startsWith("↑") == true) Color(0xFFFF6E6E) else if (delta?.startsWith("↓") == true) Color(0xFF75C995) else Color(0xFFA9AAB5), fontSize = tvSp(13), maxLines = 1, overflow = TextOverflow.Ellipsis)
+    if (heading) Spacer(Modifier.width(tvDp(32))) else cover?.invoke()
     Text(title, Modifier.weight(1f), color = if (heading) muted else Color.White, fontSize = tvSp(if (heading) 13 else 15), fontWeight = if (heading) FontWeight.Normal else FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
     val widths = if (growth) listOf(58, 92, 100, 88, 100, 118) else listOf(58, 92, 100, 100, 54, 54)
     values.forEachIndexed { index, value ->
