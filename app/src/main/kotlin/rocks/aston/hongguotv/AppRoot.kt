@@ -39,7 +39,7 @@ import rocks.aston.hongguotv.feature.home.HomeRoute
 import rocks.aston.hongguotv.feature.library.*
 import rocks.aston.hongguotv.feature.player.SharedPlayerStage
 import rocks.aston.hongguotv.feature.player.playerMenuKeys
-import kotlinx.coroutines.flow.distinctUntilChanged
+import rocks.aston.hongguotv.feature.player.PlayerUiState
 import rocks.aston.hongguotv.feature.player.PlayerPanel
 import rocks.aston.hongguotv.feature.player.playerDiscussionPanelWidth
 import rocks.aston.hongguotv.feature.settings.SettingsRoute
@@ -86,16 +86,20 @@ fun AppRoot(container: AppContainer, navigation: AppNavigation, screenModels: ()
 private fun NativeScreens(container: AppContainer, models: ScreenModels, navigation: AppNavigation, onExit: () -> Unit, onExportDiagnostics: (String) -> Unit, blockingModal: Boolean) {
     val nav by navigation.state.collectAsStateWithLifecycle()
     val preferences by container.settings.preferences.collectAsStateWithLifecycle()
-    val player by remember(models.player) {
-        models.player.state.distinctUntilChanged { a, b ->
-            a.context == b.context && a.recommendation == b.recommendation &&
+    val playbackState = models.player.state.collectAsStateWithLifecycle()
+    val player by remember(playbackState) {
+        // Progress ticks alone should not recompose the navigation shell.
+        val policy = object : SnapshotMutationPolicy<PlayerUiState> {
+            override fun equivalent(a: PlayerUiState, b: PlayerUiState) =
+                a.context == b.context && a.recommendation == b.recommendation &&
                 a.selectionRevision == b.selectionRevision && a.drama?.seriesId == b.drama?.seriesId &&
                 a.episode?.videoId == b.episode?.videoId && a.panel == b.panel &&
                 a.fullscreen == b.fullscreen && a.controlsVisible == b.controlsVisible &&
                 a.presentationSource == b.presentationSource &&
                 a.playback.phase == b.playback.phase && a.playback.source == b.playback.source
         }
-    }.collectAsStateWithLifecycle(initialValue = models.player.state.value)
+        derivedStateOf(policy) { playbackState.value }
+    }
     val home by models.home.state.collectAsStateWithLifecycle()
     val accounts by container.accounts.state.collectAsStateWithLifecycle()
     val focus = checkNotNull(LocalTvFocusRegistry.current)
