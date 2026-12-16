@@ -123,6 +123,47 @@ class CatalogProtocolTest {
             assertEquals("install_id=456",request.getHeader("Cookie"));assertNull(request.getHeader("X-Tt-Token"))
         }
     }
+    @Test fun mobileDirectoryPreservesEpisodeIdentityAndLocks() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setResponseCode(404))
+            val repo = NativeSeriesRepository(api(server), Credentials(context), { context }) { body ->
+                assertEquals(preloadBody("1"), body)
+                kotlinx.serialization.json.Json.parseToJsonElement(
+                    """{"code":0,"data":{"1":{"video_data":{"series_id":"1","episode_cnt":1,"video_list":[{"vid":"7691184456421362713","vid_index":1,"disable_play":true}]}}}}"""
+                ) as kotlinx.serialization.json.JsonObject
+            }
+            val episode = repo.detail(context, "1").episodes.single()
+            assertEquals("7691184456421362713", episode.videoId)
+            assertTrue(episode.locked)
+            assertEquals(1, server.requestCount)
+        }
+    }
+
+    @Test fun emptyMobileDirectoryFallsBackToPublicRequest() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setResponseCode(404))
+            server.json("""{"code":0,"data":{"1":{"video_data":{"series_id":"1","episode_cnt":1,"video_list":[{"vid":"11","vid_index":1}]}}}}""")
+            val repo = NativeSeriesRepository(api(server), Credentials(context), { context }) {
+                throw AppException(AppFailure(FailureKind.INVALID_DATA, "empty", code = "DIRECTORY_EMPTY"))
+            }
+            assertEquals("11", repo.detail(context, "1").episodes.single().videoId)
+            server.takeRequest()
+            assertNull(server.takeRequest().getHeader("Cookie"))
+        }
+    }
+
+    @Test fun emptyPublicDirectoryRetriesOnceAndPreservesLocks() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setResponseCode(404))
+            server.enqueue(MockResponse().setBody(""))
+            server.json("""{"code":0,"data":{"1":{"video_data":{"series_id":"1","episode_cnt":2,"video_list":[{"vid":"11","vid_index":1},{"vid":"12","vid_index":2,"disable_play":true}]}}}}""")
+            val result = NativeSeriesRepository(api(server), Credentials(context), { context }).detail(context,"1")
+            assertEquals(listOf("11","12"),result.episodes.map { it.videoId })
+            assertTrue(result.episodes.last().locked)
+            assertEquals(3,server.requestCount)
+        }
+    }
+
     @Test fun directoryUsesOneShotIdentityAndRetainsAppActorsWhenWebsiteHasNone()=runBlocking {
         MockWebServer().use { server->
             server.enqueue(MockResponse().setBody("""_ROUTER_DATA={"seriesDetail":{"series_id":"1","title":"官网标题","episode_cnt":1,"vid_list":["v1_preview"]}}"""))

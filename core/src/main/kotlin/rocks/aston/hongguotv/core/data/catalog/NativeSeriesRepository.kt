@@ -13,8 +13,19 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.*
 import rocks.aston.hongguotv.core.model.*
 import rocks.aston.hongguotv.core.network.HongguoApi
+import rocks.aston.hongguotv.core.rules.AnonymousRuleTransport
+import rocks.aston.hongguotv.core.rules.NativePlaybackProviders
 
-class NativeSeriesRepository(api:HongguoApi,credentials:CredentialProvider,currentContext:()->RequestContext):SeriesRepository {
+class NativeSeriesRepository internal constructor(
+    api: HongguoApi,
+    credentials: CredentialProvider,
+    currentContext: () -> RequestContext,
+    private val mobileDirectory: (suspend (JsonObject) -> JsonObject)?,
+) : SeriesRepository {
+    constructor(api: HongguoApi, credentials: CredentialProvider, currentContext: () -> RequestContext) :
+        this(api, credentials, currentContext, if (api.apiBase == CatalogRequests.PASSPORT_API)
+            NativePlaybackProviders(AnonymousRuleTransport())::mobileDirectory else null)
+
     private val remote=CatalogRequests(api,credentials,currentContext)
     private val relationshipSession=api.oneShotSession()
     override suspend fun detail(context:RequestContext,seriesId:String,contentType:String):SeriesDetail = withContext(Dispatchers.Default) {
@@ -37,7 +48,29 @@ class NativeSeriesRepository(api:HongguoApi,credentials:CredentialProvider,curre
         }
     }
 
-    private suspend fun directory(context:RequestContext,id:String):SeriesDetail=remote.oneShot(context) { api,session->
+    private suspend fun directory(context: RequestContext, id: String): SeriesDetail {
+        // A successful HTTP status on the legacy route can carry an empty body on every host.
+        val payload = mobileDirectory?.let { fetch ->
+            try {
+                remote.guarded(context) { withTimeoutOrNull(8_000) { fetch(preloadBody(id)) } }
+            } catch (e: AppException) {
+                remote.fence(context)
+                if (e.failure.kind !in setOf(FailureKind.NETWORK, FailureKind.TIMEOUT, FailureKind.HTTP) &&
+                    e.failure.code != "DIRECTORY_EMPTY") throw e
+                null
+            }
+        }
+        return if (payload != null) parseDirectory(payload, id) else legacyDirectory(context, id)
+    }
+
+    private suspend fun legacyDirectory(context: RequestContext, id: String): SeriesDetail = try {
+        publicDirectory(context, id)
+    } catch (e: AppException) {
+        if (e.failure.code != "EMPTY_RESPONSE" || e.failure.httpStatus != 200 || e.failure.responseBytes != 0L) throw e
+        parseDirectory(remote.post(context, "/novel/player/multi_video_detail/preload/v1", preloadBody(id)), id)
+    }
+
+    private suspend fun publicDirectory(context:RequestContext,id:String):SeriesDetail=remote.oneShot(context) { api,session->
         // Fixtures remain on their injected origin; public installations retain the bounded hedge.
         suspend fun fetch(host: String): SeriesDetail {
             val response = api.withApiBase(host).postJson(session, "/novel/player/multi_video_detail/preload/v1", preloadBody(id))

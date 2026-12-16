@@ -184,6 +184,21 @@ internal class NativePlaybackProviders(
             return options(tabEnvelope(root,request.vid,true),request,"video_tab")
         } catch(e:CancellationException) { throw e } catch(_:AppException) { throw first!! }
     }
+    suspend fun mobileDirectory(payload: JsonObject): JsonObject {
+        val device = mobileIdentity.get()
+        val body = NetworkCrypto.gzip(payload.toString().toByteArray())
+        val signed = signer.signMobileV5(mobileQuery(device).mapValues { listOf(it.value) }, body, now())
+        val response = execute(
+            "POST", "$PROVIDER_TAB_HOST/novel/player/multi_video_detail/preload/v1?${signed.query}",
+            signed.headers + mapOf(
+                "User-Agent" to MOBILE_UA, "Content-Type" to "application/json; charset=utf-8",
+                "Content-Encoding" to "gzip", "Accept" to "application/json",
+            ),
+            body, "series_directory", prefix = "DIRECTORY", timeoutMs = 6_000,
+        )
+        return parse(response.body, "series_directory", "DIRECTORY_JSON")
+    }
+
     private suspend fun mobileRequest(request:RuleRequest,device:ProviderDevice,host:String):List<RuleOption> {
         val body=NetworkCrypto.gzip(modelBody(request,1,relate=true,scene=true))
         val signed=signer.signMobileV5(mobileQuery(device).mapValues { listOf(it.value) },body,now())

@@ -31,8 +31,8 @@ android {
         applicationId = "rocks.aston.hongguotv.mpv"
         minSdk = 34
         targetSdk = 35
-        versionCode = 188
-        versionName = "0.2.238"
+        versionCode = 190
+        versionName = "0.2.240"
         buildConfigField("String", "SOURCE_REVISION", "\"$sourceRevision\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
