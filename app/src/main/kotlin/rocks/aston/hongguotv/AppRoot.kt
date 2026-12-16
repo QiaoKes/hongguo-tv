@@ -1,6 +1,9 @@
 package rocks.aston.hongguotv
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.ui.graphics.Brush
+import androidx.tv.material3.Button
+import androidx.tv.material3.ButtonDefaults
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
@@ -338,15 +341,70 @@ private fun NativeScreens(container: AppContainer, models: ScreenModels, navigat
         }
     }
     if (nav.exitRequested) {
-        Dialog(onDismissRequest = navigation::dismissExit) {
-            Column(Modifier.background(HongguoColors.Raised, RoundedCornerShape(tvDp(18))).padding(tvDp(28)), verticalArrangement = Arrangement.spacedBy(tvDp(22))) {
-                Text(tvText("app.exitTitle"), fontSize = tvSp(25), fontWeight = FontWeight.Bold)
-                Row(horizontalArrangement = Arrangement.spacedBy(tvDp(16))) {
-                    TvButton(tvText("common.cancel"), navigation::dismissExit, focusKey = "exit:cancel")
-                    TvButton(tvText("app.exitConfirm"), onExit, focusKey = "exit:confirm")
+        ExitDialog(navigation::dismissExit, onExit)
+    }
+}
+
+@Composable
+private fun ExitDialog(onCancel: () -> Unit, onConfirm: () -> Unit) {
+    val focus = checkNotNull(LocalTvFocusRegistry.current)
+    var confirming by remember { mutableStateOf(false) }
+    val cancel = { if (!confirming) onCancel() }
+    Dialog(onDismissRequest = cancel, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        val window = (LocalView.current.parent as? DialogWindowProvider)?.window
+        SideEffect { window?.setDimAmount(0f) }
+        val scrim = Brush.verticalGradient(
+            0f to Color(0xB3090A0F),
+            .36f to Color(0xFF0E0F15),
+            .63f to Color(0xFF0E0F15),
+            1f to Color(0xCB090A0F),
+        )
+        Column(
+            Modifier.fillMaxSize().background(scrim),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            // Balance the spare space after the full-width question mark.
+            Text(
+                tvText("app.exitTitle"),
+                modifier = Modifier.padding(start = tvDp(16)),
+                color = Color.White,
+                fontSize = tvSp(33),
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(Modifier.height(tvDp(30)))
+            Row(horizontalArrangement = Arrangement.spacedBy(tvDp(16))) {
+                ExitChoice(tvText("common.cancel"), "exit:cancel", !confirming, cancel)
+                ExitChoice(tvText(if (confirming) "app.exiting" else "app.exitConfirm"), "exit:confirm", !confirming) {
+                    if (!confirming) {
+                        confirming = true
+                        onConfirm()
+                    }
                 }
-                LaunchedEffect(Unit) { focus.request("exit:cancel") }
             }
+        }
+        LaunchedEffect(Unit) { focus.request("exit:cancel") }
+    }
+}
+
+@Composable
+private fun ExitChoice(label: String, key: String, enabled: Boolean, onClick: () -> Unit) {
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier.width(tvDp(176)).height(tvDp(54)).tvFocus(key),
+        contentPadding = PaddingValues(tvDp(0)),
+        shape = ButtonDefaults.shape(RoundedCornerShape(50)),
+        colors = ButtonDefaults.colors(
+            containerColor = Color.White.copy(alpha = .12f),
+            contentColor = HongguoColors.Text,
+            focusedContainerColor = Color.White,
+            focusedContentColor = HongguoColors.Background,
+        ),
+        scale = ButtonDefaults.scale(focusedScale = 1f),
+    ) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text(label, modifier = Modifier.offset(y = -tvDp(1)), fontSize = tvSp(19), fontWeight = FontWeight.SemiBold)
         }
     }
 }

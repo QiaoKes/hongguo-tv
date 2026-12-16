@@ -6,7 +6,16 @@ import kotlinx.serialization.json.*
 import rocks.aston.hongguotv.core.model.*
 import rocks.aston.hongguotv.core.network.HongguoApi
 
-class NativeEngagementRepository(api:HongguoApi,credentials:CredentialProvider,currentContext:()->RequestContext):EngagementRepository {
+class NativeEngagementRepository internal constructor(
+    api: HongguoApi,
+    credentials: CredentialProvider,
+    currentContext: () -> RequestContext,
+    private val mobileDirectory: (suspend (JsonObject) -> JsonObject)?,
+) : EngagementRepository {
+    constructor(api: HongguoApi, credentials: CredentialProvider, currentContext: () -> RequestContext) :
+        this(api, credentials, currentContext, mobilePreloadClient(api))
+
+
     private val remote=CatalogRequests(api,credentials,currentContext)
     override suspend fun engagement(context:RequestContext,seriesId:String,videoId:String):Engagement {
         requireId(seriesId,"短剧 ID");requireId(videoId,"视频 ID")
@@ -24,7 +33,11 @@ class NativeEngagementRepository(api:HongguoApi,credentials:CredentialProvider,c
         return try { val discussion=discussions(context,DiscussionQuery(if(video.s("content_type")=="1003") videoId else seriesId,videoId,DiscussionKind.COMMENT));out.copy(comments=discussion.total) }
         catch(e:CancellationException) { throw e } catch(_:Exception) { remote.fence(context);out }
     }
-    private suspend fun engagementVideo(context:RequestContext,id:String):JsonObject=remote.post(context,"/novel/player/multi_video_detail/preload/v1",preloadBody(id)).data().o(id).o("video_data")
+    private suspend fun engagementVideo(context: RequestContext, id: String): JsonObject {
+        val payload = remote.mobilePreload(context, id, mobileDirectory)
+            ?: remote.post(context, "/novel/player/multi_video_detail/preload/v1", preloadBody(id))
+        return payload.data().o(id).o("video_data")
+    }
 
     override suspend fun discussions(context:RequestContext,query:DiscussionQuery,cursor:PageCursor?):DiscussionPage {
         requireId(query.seriesId,"短剧 ID");requireId(query.videoId,"视频 ID")

@@ -258,8 +258,9 @@ fun SharedPlayerStage(
             val actionDensity = LocalDensity.current
             val actionCountStyle = TextStyle(fontSize = tvSp(19),lineHeight = tvSp(22),fontWeight = FontWeight.SemiBold)
             val engagement = state.engagement
-            val actionTextWidth = remember(actionTextMeasurer, actionCountStyle, engagement) {
-                listOf(engagement?.likes, engagement?.favorites, engagement?.comments)
+            val commentCount = state.commentsTotal ?: engagement?.comments
+            val actionTextWidth = remember(actionTextMeasurer, actionCountStyle, engagement, commentCount) {
+                listOf(engagement?.likes, engagement?.favorites, commentCount)
                     .maxOf { actionTextMeasurer.measure(it?.let(::compactCount) ?: "—",actionCountStyle,maxLines = 1).size.width }
             }
             // The original action column has a 66px minimum, then grows to its widest count.
@@ -288,7 +289,7 @@ fun SharedPlayerStage(
             },verticalArrangement = Arrangement.spacedBy(tvDp(12))) {
                 PlayerAction(R.drawable.player_ic_like,tvText("nav.likes"),state.engagement?.likes,state.liked,"player-actions:like",actionWidth) { viewModel.toggleLike() }
                 PlayerAction(if (state.favorite) R.drawable.player_ic_favorite_filled else R.drawable.player_ic_favorite,tvText("nav.favorites"),state.engagement?.favorites,state.favorite,"player-actions:favorite",actionWidth) { viewModel.toggleFavorite() }
-                PlayerAction(R.drawable.player_ic_comment,tvText("modal.reviews"),state.engagement?.comments,false,"player-actions:comments",actionWidth) { viewModel.showPanel(PlayerPanel.COMMENTS) }
+                PlayerAction(R.drawable.player_ic_comment,tvText("modal.reviews"),commentCount,false,"player-actions:comments",actionWidth) { viewModel.showPanel(PlayerPanel.COMMENTS) }
             }
             val controlSide = tvDp(if (compact) 16 else 28)
             val toolbarWidth = maxWidth - controlSide * 2

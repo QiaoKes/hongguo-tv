@@ -1380,6 +1380,7 @@
   "discussion.scanCopy": "スマートフォンでコメントを入力または貼り付け、テレビに反映してください",
   "discussion.scanStatus": "コードを読み取ってコメントを入力し、テレビに反映してから送信を確定してください",
   "app.exitTitle": "紅果短劇を終了しますか？",
-  "app.exitConfirm": "終了",
+  "app.exiting": "終了中…",
+  "app.exitConfirm": "終了する",
   "app.migrationPending": "一部の旧データはまだ移行されていません。元のデータは保持されています。"
 }

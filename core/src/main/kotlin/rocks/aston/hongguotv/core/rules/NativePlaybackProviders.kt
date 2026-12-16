@@ -172,7 +172,7 @@ internal class NativePlaybackProviders(
                     throw AppException(e.failure.copy(kind=FailureKind.INVALID_DATA,message="VIDEO_MODEL_EMPTY",code="VIDEO_MODEL_EMPTY"))
                 }
                 if(first==null) first=e
-                if(e.failure.code!="VIDEO_MODEL_EMPTY") throw first!!
+                if (!e.isEmptyModel()) throw first!!
             }
         }
         try {
@@ -182,8 +182,22 @@ internal class NativePlaybackProviders(
             val response=execute("GET",PROVIDER_TAB_HOST+PROVIDER_TAB_PATH+"?"+signed.query,(signed.headers-"X-SS-STUB")+mapOf("User-Agent" to RECOVERY_UA,"Accept" to "application/json; charset=utf-8","Accept-Language" to "zh-CN,zh;q=0.9"),stage="video_tab")
             val root=parse(response.body,"video_tab","VIDEO_TAB_JSON");checkBusiness(root,"video_tab")
             return options(tabEnvelope(root,request.vid,true),request,"video_tab")
-        } catch(e:CancellationException) { throw e } catch(_:AppException) { throw first!! }
+        } catch (e: AppException) {
+            // Only recover when all three reads returned empty HTTP 200 bodies.
+            // Do not turn a throttle, malformed model, or transport error into a refresh.
+            if (!e.isEmptyModel()) throw first!!
+            val fresh = try {
+                mobileIdentity.refreshAfterEmpty(device)
+            } catch (_: AppException) {
+                throw first!!
+            }
+            return mobileRequest(request, fresh, PROVIDER_TAB_HOST)
+        }
     }
+
+    private fun AppException.isEmptyModel() = failure.code == "VIDEO_MODEL_EMPTY" &&
+        failure.httpStatus == 200 && failure.responseBytes == 0L
+
     suspend fun mobileDirectory(payload: JsonObject): JsonObject {
         val device = mobileIdentity.get()
         val body = NetworkCrypto.gzip(payload.toString().toByteArray())

@@ -31,6 +31,36 @@ class NativeEngagementRepositoryTest {
         return NativeEngagementRepository(api,credentials,{context})
     }
 
+    @Test fun mobileCountsUseRequestedEpisodeAndSeriesFavorites() = runBlocking {
+        val repo = NativeEngagementRepository(HongguoApi(), credentials, { context }) { body ->
+            assertEquals(preloadBody("1"), body)
+            kotlinx.serialization.json.Json.parseToJsonElement(
+                """{"code":0,"data":{"1":{"video_data":{"series_id":"1","followed_cnt":39,"video_list":[
+                    {"vid":"11","digged_count":18,"comment_count":23},
+                    {"vid":"12","digged_count":7,"comment_count":0}
+                ]}}}}"""
+            ) as kotlinx.serialization.json.JsonObject
+        }
+        val counts = repo.engagement(context, "1", "12")
+        assertEquals(7L, counts.likes)
+        assertEquals(39L, counts.favorites)
+        assertEquals(0L, counts.comments)
+    }
+
+    @Test fun emptyMobileCountsFallBackToLegacyRead() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody(
+                """{"code":0,"data":{"1":{"video_data":{"series_id":"1","video_list":[{"vid":"12","digged_count":3,"comment_count":4}]}}}}"""
+            ))
+            val api = HongguoApi(SignedApiClient(apiBase = server.url("/").toString().trimEnd('/')))
+            val repo = NativeEngagementRepository(api, credentials, { context }) {
+                throw AppException(AppFailure(FailureKind.INVALID_DATA, "empty", code = "DIRECTORY_EMPTY"))
+            }
+            assertEquals(3L, repo.engagement(context, "1", "12").likes)
+            assertEquals(1, server.requestCount)
+        }
+    }
+
     @Test fun mutationsRejectMissingNullAndMalformedSuccessCodes()=runBlocking {
         listOf("""{"message":"success","data":{}}""","""{"code":null}""","""{"code":""}""","""{"code":{}}""","""{"code":[]}""").forEach {
             assertRejected(it,FailureKind.INVALID_DATA)

@@ -1380,6 +1380,7 @@
   "discussion.scanCopy": "手机输入或粘贴评论，完成后回填到电视",
   "discussion.scanStatus": "扫码后输入评论，回填电视后确认发送",
   "app.exitTitle": "退出红果短剧？",
-  "app.exitConfirm": "退出",
+  "app.exiting": "正在退出…",
+  "app.exitConfirm": "确认退出",
   "app.migrationPending": "部分旧数据尚未完成迁移，原数据已保留。"
 }

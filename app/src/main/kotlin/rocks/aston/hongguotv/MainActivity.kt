@@ -23,6 +23,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import java.io.File
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.first
 import rocks.aston.hongguotv.core.designsystem.TvViewport
 import rocks.aston.hongguotv.core.model.*
@@ -101,12 +102,7 @@ class MainActivity : ComponentActivity() {
                         container.tvHome.ensureDefaultChannel(requestBrowsable = true)
                     }
                 }
-            }, onExit = {
-                container.scope.launch {
-                    screens?.player?.closeAndFlush()
-                    finish()
-                }
-            }, onExportDiagnostics = ::exportDiagnostics, platformReady = displayReady)
+            }, onExit = ::confirmExit, onExportDiagnostics = ::exportDiagnostics, platformReady = displayReady)
           }
         }
     }
@@ -129,6 +125,24 @@ class MainActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean("external_launch_consumed", externalLaunchConsumed)
         super.onSaveInstanceState(outState)
+    }
+
+    private var exiting = false
+
+    private fun confirmExit() {
+        if (exiting) return
+        exiting = true
+        container.scope.launch {
+            try {
+                withTimeoutOrNull(3_000) { screens?.player?.closeAndFlush() }
+            } finally {
+                try {
+                    finishAndRemoveTask()
+                } finally {
+                    android.os.Process.killProcess(android.os.Process.myPid())
+                }
+            }
+        }
     }
 
     override fun onStart() {

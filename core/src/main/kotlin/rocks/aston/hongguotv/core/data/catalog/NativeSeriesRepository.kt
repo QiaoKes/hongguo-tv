@@ -16,6 +16,26 @@ import rocks.aston.hongguotv.core.network.HongguoApi
 import rocks.aston.hongguotv.core.rules.AnonymousRuleTransport
 import rocks.aston.hongguotv.core.rules.NativePlaybackProviders
 
+internal fun mobilePreloadClient(api: HongguoApi): (suspend (JsonObject) -> JsonObject)? =
+    if (api.apiBase == CatalogRequests.PASSPORT_API)
+        NativePlaybackProviders(AnonymousRuleTransport())::mobileDirectory else null
+
+internal suspend fun CatalogRequests.mobilePreload(
+    context: RequestContext,
+    id: String,
+    fetch: (suspend (JsonObject) -> JsonObject)?,
+): JsonObject? {
+    if (fetch == null) return null
+    return try {
+        guarded(context) { withTimeoutOrNull(8_000) { fetch(preloadBody(id)) } }
+    } catch (e: AppException) {
+        fence(context)
+        if (e.failure.kind !in setOf(FailureKind.NETWORK, FailureKind.TIMEOUT, FailureKind.HTTP) &&
+            e.failure.code != "DIRECTORY_EMPTY") throw e
+        null
+    }
+}
+
 class NativeSeriesRepository internal constructor(
     api: HongguoApi,
     credentials: CredentialProvider,
@@ -23,8 +43,7 @@ class NativeSeriesRepository internal constructor(
     private val mobileDirectory: (suspend (JsonObject) -> JsonObject)?,
 ) : SeriesRepository {
     constructor(api: HongguoApi, credentials: CredentialProvider, currentContext: () -> RequestContext) :
-        this(api, credentials, currentContext, if (api.apiBase == CatalogRequests.PASSPORT_API)
-            NativePlaybackProviders(AnonymousRuleTransport())::mobileDirectory else null)
+        this(api, credentials, currentContext, mobilePreloadClient(api))
 
     private val remote=CatalogRequests(api,credentials,currentContext)
     private val relationshipSession=api.oneShotSession()
@@ -49,17 +68,7 @@ class NativeSeriesRepository internal constructor(
     }
 
     private suspend fun directory(context: RequestContext, id: String): SeriesDetail {
-        // A successful HTTP status on the legacy route can carry an empty body on every host.
-        val payload = mobileDirectory?.let { fetch ->
-            try {
-                remote.guarded(context) { withTimeoutOrNull(8_000) { fetch(preloadBody(id)) } }
-            } catch (e: AppException) {
-                remote.fence(context)
-                if (e.failure.kind !in setOf(FailureKind.NETWORK, FailureKind.TIMEOUT, FailureKind.HTTP) &&
-                    e.failure.code != "DIRECTORY_EMPTY") throw e
-                null
-            }
-        }
+        val payload = remote.mobilePreload(context, id, mobileDirectory)
         return if (payload != null) parseDirectory(payload, id) else legacyDirectory(context, id)
     }
 

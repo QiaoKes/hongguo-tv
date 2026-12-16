@@ -64,6 +64,54 @@ class ProviderModelTest {
         }
     }
 
+    @Test fun `empty mobile responses recover once and reuse the recovered client`() = runBlocking {
+        var registrations = 0
+        var reads = 0
+        val transport = RuleHttpTransport { request ->
+            if (request.url.contains("device_register")) {
+                registrations++
+                RuleHttpResponse(200, """{"device_id_str":"10$registrations","install_id_str":"222"}""".toByteArray())
+            } else {
+                reads++
+                if (request.url.contains("device_id=101")) RuleHttpResponse(200, byteArrayOf())
+                else RuleHttpResponse(200, envelope().toByteArray())
+            }
+        }
+        NativePlaybackProviders(transport).use { providers ->
+            repeat(2) { assertEquals(1, providers.mobile(RuleRequest("123", "default", "1004")).size) }
+        }
+        assertEquals(2, registrations)
+        assertEquals(5, reads)
+    }
+
+    @Test fun `mobile recovery respects retry after and does not loop on persistent empties`() = runBlocking {
+        for (throttled in listOf(true, false)) {
+            var registrations = 0
+            var reads = 0
+            val transport = RuleHttpTransport { request ->
+                if (request.url.contains("device_register")) {
+                    registrations++
+                    RuleHttpResponse(200, """{"device_id_str":"111","install_id_str":"222"}""".toByteArray())
+                } else {
+                    reads++
+                    RuleHttpResponse(200, byteArrayOf(), retryAfter = throttled)
+                }
+            }
+            NativePlaybackProviders(transport).use { providers ->
+                repeat(2) {
+                    try {
+                        providers.mobile(RuleRequest("123", "default", "1004"))
+                        fail("Empty response accepted")
+                    } catch (e: rocks.aston.hongguotv.core.model.AppException) {
+                        assertEquals("VIDEO_MODEL_EMPTY", e.failure.code)
+                    }
+                }
+            }
+            assertEquals(if (throttled) 1 else 2, registrations)
+            assertEquals(if (throttled) 2 else 7, reads)
+        }
+    }
+
     @Test fun `mobile empty retries same device alternate then exact signed tab`()=runBlocking {
         val requests=mutableListOf<RuleHttpRequest>()
         val transport=RuleHttpTransport { request->
