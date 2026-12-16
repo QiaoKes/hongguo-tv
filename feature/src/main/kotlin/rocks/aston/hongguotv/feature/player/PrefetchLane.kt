@@ -1,5 +1,6 @@
 package rocks.aston.hongguotv.feature.player
 
+import rocks.aston.hongguotv.core.playback.SwitchTiming
 import kotlinx.coroutines.*
 import rocks.aston.hongguotv.core.model.*
 
@@ -105,8 +106,10 @@ internal class PrefetchLane(
             var produced: MediaLease? = null
             try {
                 ensureActive()
+                SwitchTiming.mark("prefetch ${entry.priority} started")
                 produced = withTimeout(if (entry.priority == Priority.RECOMMENDATION) 8_000 else 30_000) { media.prefetch(entry.request) }
                 if (entry.canceled) produced.close() else {
+                    SwitchTiming.mark("prefetch ${entry.priority} ready")
                     entry.lease = produced; entry.readyAt = now()
                     // MPV has one demux candidate. A completed lower-priority episode must not
                     // replace the already prepared recommendation while both leases are retained.
@@ -114,11 +117,13 @@ internal class PrefetchLane(
                     entry.result.complete(produced)
                 }
             } catch (error: CancellationException) {
+                SwitchTiming.mark("prefetch ${entry.priority} ${if (error is TimeoutCancellationException) "timeout" else "cancel"}")
                 if (entry.claimed || entry.canceled || error is TimeoutCancellationException) {
                     entry.result.complete(null)
                     if (error is TimeoutCancellationException) entry.canceled = true
                 } // A recommendation may preempt an episode and restart it only after this finally.
-            } catch (_: Throwable) {
+            } catch (error: Throwable) {
+                SwitchTiming.mark("prefetch ${entry.priority} failed ${(error as? AppException)?.failure?.kind}")
                 // Android MPV has no speculative retry budget. A new eligible context may
                 // prepare again; repeated ticks for this failed candidate must stay quiet.
                 entry.result.complete(null)

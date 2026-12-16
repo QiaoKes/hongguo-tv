@@ -2,6 +2,7 @@
 // Protocol behavior ported from the retained v2 minireel source providers.
 package rocks.aston.hongguotv.core.rules
 
+import rocks.aston.hongguotv.core.playback.SwitchTiming
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -91,6 +92,7 @@ internal class NativePlaybackProviders(
     override fun close() { scope.cancel() }
 
     suspend fun execute(method: String, url: String, headers: Map<String, String>, body: ByteArray = byteArrayOf(), stage: String, prefix: String = "VIDEO_MODEL", limit: Int = RuleLimits.HTTP_BODY, timeoutMs: Long = 35_000): RuleHttpResponse {
+        val started = System.nanoTime()
         val owner = currentCoroutineContext()
         owner.ensureActive()
         val response = try { withContext(Dispatchers.IO) { transport.execute(RuleHttpRequest(method, url, headers, body, timeoutMs) { !owner.isActive }) } }
@@ -101,6 +103,7 @@ internal class NativePlaybackProviders(
             throw providerFailure("${prefix}_TRANSPORT", stage, providerTransportKind(e), networkReason = transportFailureReason(e))
         }
         owner.ensureActive()
+        SwitchTiming.mark("http $stage $prefix status=${response.status} bytes=${response.body.size} retryAfter=${response.retryAfter} ms=${(System.nanoTime() - started) / 1_000_000}")
         if (response.status !in 200..299) throw providerFailure("${prefix}_HTTP", stage, FailureKind.HTTP, response.status, responseBytes = response.body.size.toLong())
         if (response.body.size > limit) throw providerFailure("${prefix}_READ", stage)
         if (response.body.all { it.toInt().toChar().isWhitespace() }) throw providerFailure(if (response.retryAfter) "${prefix}_THROTTLED" else "${prefix}_EMPTY", stage, if (response.retryAfter) FailureKind.RATE_LIMITED else FailureKind.INVALID_DATA, response.status, responseBytes = response.body.size.toLong())
@@ -186,11 +189,13 @@ internal class NativePlaybackProviders(
             // Only recover when all three reads returned empty HTTP 200 bodies.
             // Do not turn a throttle, malformed model, or transport error into a refresh.
             if (!e.isEmptyModel()) throw first!!
+            SwitchTiming.mark("mobile recovery requested")
             val fresh = try {
                 mobileIdentity.refreshAfterEmpty(device)
             } catch (_: AppException) {
                 throw first!!
             }
+            SwitchTiming.mark("mobile recovery started")
             return mobileRequest(request, fresh, PROVIDER_TAB_HOST)
         }
     }
@@ -214,9 +219,9 @@ internal class NativePlaybackProviders(
     }
 
     private suspend fun mobileRequest(request:RuleRequest,device:ProviderDevice,host:String):List<RuleOption> {
-        val body=NetworkCrypto.gzip(modelBody(request,1,relate=true,scene=true))
+        val body=NetworkCrypto.gzip(modelBody(request,1,relate=true))
         val signed=signer.signMobileV5(mobileQuery(device).mapValues { listOf(it.value) },body,now())
-        val response=execute("POST",host+"/novel/player/multi_video_model/player/v1?"+signed.query,signed.headers+mapOf("User-Agent" to MOBILE_UA,"Content-Type" to "application/json; charset=utf-8","Content-Encoding" to "gzip","Accept" to "application/json"),body,"multi_video_model",limit=2*1024*1024,timeoutMs=8_000)
+        val response=execute("POST",host+"/novel/player/multi_video_model/${request.scene}/v1/?"+signed.query,signed.headers+mapOf("User-Agent" to MOBILE_UA,"Content-Type" to "application/json; charset=utf-8","Content-Encoding" to "gzip","Accept" to "application/json"),body,"multi_video_model",limit=2*1024*1024,timeoutMs=8_000)
         val root=parse(response.body,"multi_video_model","VIDEO_MODEL_JSON");checkBusiness(root,"multi_video_model")
         val data=root["data"] as? JsonObject;val rows=data?.get(request.contentType) as? JsonObject ?: data
         val entry=rows?.get(request.vid) as? JsonObject
@@ -404,9 +409,9 @@ private fun tabEnvelope(root:JsonObject,vid:String,exact:Boolean):JsonObject {
     if(exact && decodeModel(value)==null) throw providerFailure("VIDEO_MODEL_MISSING","video_tab")
     return buildJsonObject { put("data",buildJsonObject { put(vid,buildJsonObject { put("video_model",value) }) }) }
 }
-private fun modelBody(request:RuleRequest,level:Int,relate:Boolean=false,scene:Boolean=false):ByteArray=providerJson(buildJsonObject {
+private fun modelBody(request:RuleRequest,level:Int,relate:Boolean=false):ByteArray=providerJson(buildJsonObject {
     put("biz_param",buildJsonObject { put("detail_page_version",0);put("device_level",level);put("disable_digg_stat",false);if(relate)put("disable_video_relate_book",false);put("need_all_video_definition",true);put("need_mp4_align",false);put("use_os_player",false);put("use_server_dns",false);put("video_platform",1024) })
-    put("mixed_video_id_map",buildJsonObject { put(request.contentType,buildJsonArray { add(request.vid) }) });if(scene)put("dr_scene","player")
+    put("mixed_video_id_map",buildJsonObject { put(request.contentType,buildJsonArray { add(request.vid) }) });put("dr_scene",request.scene)
 })
 private fun tabQuery(vid:String)=linkedMapOf("video_id" to vid,"video_id_type" to "0","device_level" to "1","need_all_video_definition" to "1","need_mp4_align" to "0","use_os_player" to "0","video_platform" to "1024","source" to "0","from_video_id" to "")
 private fun legacyQuery(device:ProviderDevice)=linkedMapOf("ac" to "wifi","aid" to "8662","app_name" to "novelread","channel" to "update_64","cdid" to device.passport.cdid,"device_brand" to "Redmi","device_id" to device.passport.deviceId,"device_platform" to "android","device_type" to "25053RT47C","dpi" to "520","dragon_device_type" to "phone","host_abi" to "arm64-v8a","iid" to device.passport.installId,"is_android_pad_screen" to "0","language" to "zh","manifest_version_code" to "71332","need_personal_recommend" to "1","os" to "android","os_api" to "36","os_version" to "16","resolution" to "1280*2772","player_so_load" to "1","pv_player" to "71332","ssmix" to "a","update_version_code" to "71332","version_code" to "71332","version_name" to "7.1.3.32","compliance_status" to "0")

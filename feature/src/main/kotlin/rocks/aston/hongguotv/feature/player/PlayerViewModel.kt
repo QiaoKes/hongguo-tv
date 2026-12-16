@@ -523,6 +523,7 @@ class PlayerViewModel(
                         ?: episodes.firstOrNull { it.index == (intent.episodeIndex ?: history?.episode ?: 1) } ?: episodes.firstOrNull()
                         ?: throw AppException(AppFailure(FailureKind.INVALID_DATA,"剧集没有可播放内容"))
                     if (episode.locked && !episode.lockedInferred) throw AppException(AppFailure(FailureKind.LOCKED,"当前剧集暂不可播放"))
+                    SwitchTiming.mark("episode ${episode.index}")
                     val start = intent.startPositionMs ?: if (intent.kind == PlayIntentKind.FROM_START || history?.completed == true) 0 else history?.positionMs ?: 0
                     mutableState.update { it.copy(drama = detail.drama, episode = episode, episodes = episodes, engagement = cachedCounts?.takeIf { data -> data.videoId == episode.videoId }) }
                     updateLibraryFlags(library.state.value)

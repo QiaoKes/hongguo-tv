@@ -1,5 +1,6 @@
 package rocks.aston.hongguotv.core.media
 
+import rocks.aston.hongguotv.core.playback.SwitchTiming
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -241,11 +242,17 @@ class NativeMediaRepository(
         val started = nowMs()
         val request = record.request
         val resolve = ResolveRequest(request.context, request.videoId, request.codecMode, request.contentType,
-            request.seriesId, request.quality, request.allowQualityFallback)
+            request.seriesId, request.quality, request.allowQualityFallback,
+            providerScene = if (request.purpose == MediaPurpose.PREFETCH) "preload" else "player")
         resolver.openSequence(resolve).use { sequence ->
             var previous: AppFailure? = null
             while (true) {
-                val options = sequence.next(previous)
+                val options = try {
+                    sequence.next(previous)
+                } catch (e: AppException) {
+                    SwitchTiming.mark("resolve ${request.purpose} failed kind=${e.failure.kind} http=${e.failure.httpStatus} bytes=${e.failure.responseBytes}")
+                    throw e
+                }
                 if (options.isEmpty()) throw AppException(AppFailure(FailureKind.INVALID_DATA,
                     "本集没有兼容的视频来源", "VIDEO_MODEL_NO_QUALITY", "source_select"))
                 val selected = try { selectRendition(options, request.quality, request.allowQualityFallback) }
@@ -265,6 +272,7 @@ class NativeMediaRepository(
                         return Entry(bytes, selected.quality, qualities, selected.codec, selected.width, selected.height,
                             selected.durationMs, record.mode, maxOf(0, nowMs() - started))
                     } catch (error: MediaFailure) {
+                        SwitchTiming.mark("media-reject ${request.purpose} stage=${error.publicFailure().failure.stage}")
                         last = error
                         if (!error.sourceFallbackAllowed) break
                     }
