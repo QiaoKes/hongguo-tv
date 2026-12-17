@@ -32,13 +32,26 @@ object MobileV5Signatures {
         require(nonces.size == 3 && queryHash.size == 32 && bodyHash.size == 16)
         fun value(key: String) = values[key]?.firstOrNull().orEmpty()
         val f13 = ProfilePrimitives.f13(queryHash, bodyHash, ts)
+        val brand = value("device_brand").ifEmpty { "HONOR" }
+        val type = value("device_type")
+        val launch = 100 + (processStartedMs % 21).toInt()
+        val pid = 10001 + (processStartedMs % 2000).toInt()
         val device = Proto().apply {
-            sint(1, 1); sint(2, 2); text(3, "8662"); text(4, value("device_id")); text(5, processNonce); text(6, "!noperm!"); text(12, "Asia/Shanghai,8"); text(13, "zh_CN"); text(22, value("os_version")); sint(25, processStartedMs); text(30, value("device_type")); text(31, "HONOR"); text(32, value("device_type")); text(34, "HONOR")
+            sint(1, 1); sint(2, 2); text(3, "8662"); text(4, value("device_id")); text(5, processNonce); text(6, "!noperm!")
+            sint(7, -888888); sint(8, -888888); sint(9, 3); sint(10, -888888); text(11, "!notset!")
+            text(12, "Asia/Shanghai,8"); text(13, "zh_CN"); sint(14, 4)
+            for (field in 16..21) float(field, 0f)
+            text(22, value("os_version")); sint(23, 41); sint(24, 36)
+            sint(25, processStartedMs); sint(26, processStartedMs); sint(27, processStartedMs); sint(28, processStartedMs + 1)
+            sint(29, -1); text(30, type); text(31, brand); text(32, type); text(33, type); text(34, brand); text(35, brand); text(36, brand); sint(38, 31)
         }
-        val env = Proto().apply { text(6, "v04.10.03.04-bugfix"); text(8, value("channel")); blob(12, device.bytes()); text(14, value("version_name")) }
-        val count = Proto().apply { for (field in intArrayOf(1, 2, 3, 5)) sint(field, 1) }
+        val env = Proto().apply {
+            sint(1, launch.toLong()); sint(2, 247235599L); sint(3, 247235596L); sint(5, 7L); text(6, "v04.10.03.04-bugfix"); sint(7, pid.toLong())
+            text(8, value("channel")); blob(12, device.bytes()); blob(13, Proto().apply { sint(1, ts.toLong()); sint(2, -2L); sint(4, 200L) }.bytes()); text(14, value("version_name"))
+        }
+        val count = Proto().apply { sint(1, 305); sint(2, 4); sint(3, 694367); sint(5, 1621072674) }
         val message = Proto().apply {
-            blob(1, PlaybackV5Constants.magic); sint(2, 5); sint(3, nonces[0].toLong() and 0xffffffffL); text(4, "8662"); text(5, value("device_id")); text(6, LICENSE_ID); text(7, value("version_name")); text(8, "v04.10.03-ml-android"); sint(9, 0x040a0300); blob(10, ByteArray(8)); sint(12, ts.toLong() and 0xffffffffL); blob(13, f13); blob(14, queryHash.copyOf(6)); blob(15, count.bytes()); sint(17, ts.toLong() and 0xffffffffL); text(20, "none"); sint(21, 369); blob(23, env.bytes()); text(24, """{"cmr":16777216,"cmr2":16777216,"un_h":11,"vpn":0,"kd":0,"dyn":"","do":1,"tk":true}""")
+            blob(1, PlaybackV5Constants.magic); sint(2, 5); sint(3, nonces[0].toLong() and 0xffffffffL); text(4, "8662"); text(5, value("device_id")); text(6, LICENSE_ID); text(7, value("version_name")); text(8, "v04.10.03-ml-android"); sint(9, 0x040a0300); blob(10, ByteArray(8)); sint(12, ts.toLong() and 0xffffffffL); blob(13, f13); blob(14, queryHash.copyOf(6)); blob(15, count.bytes()); text(16, processNonce); sint(17, ts.toLong() and 0xffffffffL); text(20, "none"); sint(21, 369); blob(23, env.bytes()); text(24, """{"cmr":16777216,"cmr2":16777216,"un_h":11,"vpn":0,"kd":0,"dyn":"","do":1,"tk":true}""")
         }.bytes()
         val signKey = PlaybackV5Constants.key
         val key = NetworkCrypto.hash("sm3", signKey + PassportPrimitives.le(nonces[1]) + signKey)
@@ -67,6 +80,7 @@ object MobileV5Signatures {
         private val out = ByteArrayOutputStream()
         private fun varint(input: Long) { var n = input; while (n and -128L != 0L) { out.write((n.toInt() and 127) or 128); n = n ushr 7 }; out.write(n.toInt()) }
         fun sint(field: Int, n: Long) { varint((field shl 3).toLong()); varint((n shl 1) xor (n shr 63)) }
+        fun float(field: Int, n: Float) { varint(((field shl 3) or 5).toLong()); out.write(ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putFloat(n).array()) }
         fun blob(field: Int, bytes: ByteArray) { if (bytes.isEmpty()) return; varint(((field shl 3) or 2).toLong()); varint(bytes.size.toLong()); out.write(bytes) }
         fun text(field: Int, text: String) = blob(field, text.toByteArray())
         fun bytes() = out.toByteArray()

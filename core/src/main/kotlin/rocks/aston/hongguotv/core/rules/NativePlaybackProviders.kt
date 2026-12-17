@@ -23,6 +23,12 @@ internal const val PROVIDER_SINGLE_PATH = "/novel/player/video_model/v1/"
 internal const val PROVIDER_TAB_PATH = "/reading/bookapi/video_tab/multi_video_model/v1/"
 internal const val PROVIDER_TAB_HOST = "https://api5-normal-sinfonlineb.fqnovel.com"
 internal const val PROVIDER_LEGACY_SINGLE_HOST = "https://api5-normal-sinfonlinea.fqnovel.com"
+/** Ordered playback model routes used by the current mobile client. */
+private val MOBILE_MODEL_HOSTS = listOf(
+    "https://api5-normal-sinfonlineb.fqnovel.com",
+    "https://api5-normal-hl.fqnovel.com",
+    "https://api5-normal-lf.fqnovel.com",
+)
 private const val PLAYBACK_UA = "com.phoenix.read/71532 (Linux; U; Android 9; SM-N9860; Build/PQ3A.190705.10241111;tt-ok/3.12.13.20)"
 private const val SINGLE_UA = "com.phoenix.read/73932 (Linux; U; Android 14; zh_CN; 23127PN0CC; Build/UKQ1.230804.001; Cronet/TTNetVersion:8d40f833 2026-03-03 QuicVersion:21ac1950 2025-11-18)"
 private const val REGISTERED_UA = "com.phoenix.read/73532 (Linux; U; Android 16; zh_CN; 25053RT47C; Build/BP2A.250605.031.A3; Cronet/TTNetVersion:04657795 2026-01-23 QuicVersion:c67e9834 2025-09-08)"
@@ -85,9 +91,14 @@ internal class NativePlaybackProviders(
 ) : AutoCloseable {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val signer = PlaybackSigner()
-    private val tabIdentity = ProviderIdentity(scope, { register() }, now)
-    private val mobileIdentity = ProviderIdentity(scope, { register() }, now)
-    private val singleIdentity = ProviderIdentity(scope, { register(registeredSingle = true) }, now)
+    // All playback providers share one anonymous device session. Creating a new
+    // registered identity for each fallback makes the upstream return silent
+    // HTTP 200 responses after only a few episode switches.
+    private val providerIdentity = ProviderIdentity(scope, { register() }, now)
+    private val tabIdentity get() = providerIdentity
+    private val mobileIdentity get() = providerIdentity
+    private val legacyIdentity get() = providerIdentity
+    private val singleIdentity get() = providerIdentity
 
     override fun close() { scope.cancel() }
 
@@ -166,7 +177,7 @@ internal class NativePlaybackProviders(
     suspend fun mobile(request: RuleRequest): List<RuleOption> {
         val device = mobileIdentity.get()
         var first: AppException? = null
-        for(host in listOf("https://api5-normal-sinfonlineb.fqnovel.com","https://api5-normal-sinfonlinea.fqnovel.com")) {
+        for(host in MOBILE_MODEL_HOSTS) {
             try { return mobileRequest(request,device,host) }
             catch(e:AppException) {
                 if(e.failure.code=="VIDEO_MODEL_THROTTLED") {
@@ -182,21 +193,18 @@ internal class NativePlaybackProviders(
             val query=mobileQuery(device)+tabQuery(request.vid)
             val keys=query.keys.toList()+"_rticket"
             val signed=signer.signMobileV5(query.mapValues { listOf(it.value) },null,now(),keys)
-            val response=execute("GET",PROVIDER_TAB_HOST+PROVIDER_TAB_PATH+"?"+signed.query,(signed.headers-"X-SS-STUB")+mapOf("User-Agent" to RECOVERY_UA,"Accept" to "application/json; charset=utf-8","Accept-Language" to "zh-CN,zh;q=0.9"),stage="video_tab")
+            val response=execute("GET",MOBILE_MODEL_HOSTS.last()+PROVIDER_TAB_PATH+"?"+signed.query,(signed.headers-"X-SS-STUB")+mapOf("User-Agent" to RECOVERY_UA,"Accept" to "application/json; charset=utf-8","Accept-Language" to "zh-CN,zh;q=0.9"),stage="video_tab")
             val root=parse(response.body,"video_tab","VIDEO_TAB_JSON");checkBusiness(root,"video_tab")
             return options(tabEnvelope(root,request.vid,true),request,"video_tab")
         } catch (e: AppException) {
             // Only recover when all three reads returned empty HTTP 200 bodies.
             // Do not turn a throttle, malformed model, or transport error into a refresh.
             if (!e.isEmptyModel()) throw first!!
-            SwitchTiming.mark("mobile recovery requested")
-            val fresh = try {
-                mobileIdentity.refreshAfterEmpty(device)
-            } catch (_: AppException) {
-                throw first!!
-            }
-            SwitchTiming.mark("mobile recovery started")
-            return mobileRequest(request, fresh, PROVIDER_TAB_HOST)
+            // Keep the registered identity stable. Empty HTTP 200 responses are
+            // provider misses, not evidence that the device must be re-registered.
+            // Re-registering here caused every failed episode to create another
+            // identity and made the upstream silently return more empty bodies.
+            throw first!!
         }
     }
 
@@ -231,19 +239,17 @@ internal class NativePlaybackProviders(
 
     suspend fun registeredLegacy(request:RuleRequest):List<RuleOption> {
         var last:AppException?=null
-        repeat(2) {
-            val device=try { register() } catch(e:CancellationException) { throw e } catch(e:AppException) { last=e;return@repeat }
-            for((index,host) in listOf(PROVIDER_TAB_HOST,"https://api5-normal-hl.fqnovel.com").withIndex()) {
-                try { return legacyRequest(request,device,host+PROVIDER_MULTI_PATH,true,true,index>0) }
-                catch(e:AppException) { last=e;if(!providerFreshRetryable(e.failure)) throw e }
-            }
+        val device = legacyIdentity.get()
+        for((index,host) in listOf(PROVIDER_TAB_HOST,"https://api5-normal-hl.fqnovel.com").withIndex()) {
+            try { return legacyRequest(request,device,host+PROVIDER_MULTI_PATH,true,true,index>0) }
+            catch(e:AppException) { last=e;if(!providerFreshRetryable(e.failure)) throw e }
         }
         throw last ?: providerFailure("VIDEO_MODEL_EMPTY","multi_video_model")
     }
 
     private suspend fun legacyRequest(request:RuleRequest,device:ProviderDevice,endpoint:String,signed:Boolean,plain:Boolean,fresh:Boolean):List<RuleOption> {
         val stamp=now();val query=legacyQuery(device)+("_rticket" to stamp.toString())
-        val raw=modelBody(request,if(plain) 3 else 1);val body=if(plain) raw else NetworkCrypto.gzip(raw)
+        val raw=modelBody(request,if(plain) 3 else 1, includeScene = false);val body=if(plain) raw else NetworkCrypto.gzip(raw)
         val signature=if(signed) signer.signLegacy(query.mapValues { listOf(it.value) },body,stamp,device.passport.deviceId) else PassportSigner.SignedRequest(WireEncoding.query(query.mapValues { listOf(it.value) }),emptyMap())
         val headers=signature.headers+mapOf("User-Agent" to PLAYBACK_UA,"Accept" to "application/json; charset=utf-8,application/x-protobuf","Content-Type" to if(plain) "application/json; charset=UTF-8" else "application/json; charset=utf-8")+
             (if(plain) mapOf("Passport-Sdk-Version" to "50561","X-Tt-Request-Tag" to "t=0;n=0","X-Vc-Bdturing-Sdk-Version" to "3.7.2.cn") else mapOf("Content-Encoding" to "gzip"))+(if(fresh) mapOf("Connection" to "close") else emptyMap())
@@ -252,9 +258,8 @@ internal class NativePlaybackProviders(
     }
 
     suspend fun registeredSingle(request:RuleRequest):List<RuleOption> {
-        var device=singleIdentity.get()
-        repeat(2) { attempt ->
-            try {
+        val device=singleIdentity.get()
+        try {
                 val body=providerJson(buildJsonObject { put("video_id",request.vid);put("content_type",1);put("biz_param",buildJsonObject { put("need_all_video_definition",true);put("video_platform",3) }) })
                 val signed=signer.signSingleRegistered(registeredQuery(device).mapValues { listOf(it.value) },body,now())
                 val response=execute("POST",PROVIDER_TAB_HOST+PROVIDER_SINGLE_PATH+"?"+signed.query,signed.headers+mapOf("User-Agent" to REGISTERED_UA,"Content-Type" to "application/json; charset=utf-8","Accept" to "application/json","X-XS-From-Web" to "0","Sdk-Version" to "2"),body,"video_model",timeoutMs=4_000)
@@ -267,19 +272,14 @@ internal class NativePlaybackProviders(
                 }
                 val normalized=if(changed!=null && data!=null) JsonObject(root+("data" to JsonObject(data+("video_model" to changed)))) else root
                 return options(normalized,request,"video_model").also { if(it.isEmpty()) throw providerFailure("VIDEO_MODEL_NO_QUALITY","video_model") }
-            } catch(e:AppException) {
-                if(attempt>0 || e.failure.code!="VIDEO_MODEL_EMPTY") throw e
-                device=try { singleIdentity.refreshAfterEmpty(device) } catch(c:CancellationException) { throw c } catch(_:Exception) { throw e }
-            }
-        }
-        error("unreachable")
+        } catch(e:AppException) { throw e }
     }
 
     suspend fun legacySingle(request:RuleRequest):List<RuleOption> {
         var last:AppException?=null
+        val device=singleIdentity.get()
         repeat(2) {
             try {
-                val device=register(single=true)
                 val body=providerJson(buildJsonObject { put("video_id",request.vid);put("biz_param",buildJsonObject { put("video_id_type",0);put("need_all_video_definition",true);put("video_platform",3) }) })
                 val stamp=now();val signed=signer.signLegacy(singleQuery(device).mapValues { listOf(it.value) },body,stamp,device.passport.deviceId)
                 val headers=signed.headers+mapOf("User-Agent" to SINGLE_UA,"Content-Type" to "application/json; charset=UTF-8","Accept" to "application/json; charset=utf-8,application/x-protobuf","Passport-Sdk-Version" to "50561","X-Vc-Bdturing-Sdk-Version" to "3.7.2.cn","X-Tt-Request-Tag" to "t=0;n=0","X-SS-DP" to "8662","Lc" to "101","Cookie" to device.cookie,"X-Reading-Request" to "$stamp-${randomWords()[0] and Int.MAX_VALUE}")
@@ -409,9 +409,9 @@ private fun tabEnvelope(root:JsonObject,vid:String,exact:Boolean):JsonObject {
     if(exact && decodeModel(value)==null) throw providerFailure("VIDEO_MODEL_MISSING","video_tab")
     return buildJsonObject { put("data",buildJsonObject { put(vid,buildJsonObject { put("video_model",value) }) }) }
 }
-private fun modelBody(request:RuleRequest,level:Int,relate:Boolean=false):ByteArray=providerJson(buildJsonObject {
+private fun modelBody(request:RuleRequest,level:Int,relate:Boolean=false,includeScene:Boolean=true):ByteArray=providerJson(buildJsonObject {
     put("biz_param",buildJsonObject { put("detail_page_version",0);put("device_level",level);put("disable_digg_stat",false);if(relate)put("disable_video_relate_book",false);put("need_all_video_definition",true);put("need_mp4_align",false);put("use_os_player",false);put("use_server_dns",false);put("video_platform",1024) })
-    put("mixed_video_id_map",buildJsonObject { put(request.contentType,buildJsonArray { add(request.vid) }) });put("dr_scene",request.scene)
+    put("mixed_video_id_map",buildJsonObject { put(request.contentType,buildJsonArray { add(request.vid) }) });if(includeScene)put("dr_scene",request.scene)
 })
 private fun tabQuery(vid:String)=linkedMapOf("video_id" to vid,"video_id_type" to "0","device_level" to "1","need_all_video_definition" to "1","need_mp4_align" to "0","use_os_player" to "0","video_platform" to "1024","source" to "0","from_video_id" to "")
 private fun legacyQuery(device:ProviderDevice)=linkedMapOf("ac" to "wifi","aid" to "8662","app_name" to "novelread","channel" to "update_64","cdid" to device.passport.cdid,"device_brand" to "Redmi","device_id" to device.passport.deviceId,"device_platform" to "android","device_type" to "25053RT47C","dpi" to "520","dragon_device_type" to "phone","host_abi" to "arm64-v8a","iid" to device.passport.installId,"is_android_pad_screen" to "0","language" to "zh","manifest_version_code" to "71332","need_personal_recommend" to "1","os" to "android","os_api" to "36","os_version" to "16","resolution" to "1280*2772","player_so_load" to "1","pv_player" to "71332","ssmix" to "a","update_version_code" to "71332","version_code" to "71332","version_name" to "7.1.3.32","compliance_status" to "0")

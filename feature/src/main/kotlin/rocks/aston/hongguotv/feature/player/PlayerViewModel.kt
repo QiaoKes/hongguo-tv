@@ -585,7 +585,17 @@ class PlayerViewModel(
                     loadSeasons(revision,context,detail.drama.seriesId)
                 }
             } catch (cancel: CancellationException) { throw cancel }
-            catch (error: Throwable) { if (owns(revision,context)) { controller.pause(); mutableState.update { it.copy(preparing = false, failure = safeFailure(error), controlsVisible = true) } } }
+            catch (error: Throwable) {
+                if (owns(revision,context)) {
+                    controller.pause()
+                    val failure = safeFailure(error)
+                    // A failed automatic episode must stop the sequence at the failed
+                    // source. Continuing through consecutive source/model failures can
+                    // trigger an upstream risk-control loop and hides the first useful
+                    // diagnostic from the user.
+                    mutableState.update { it.copy(preparing = false, failure = failure, controlsVisible = true) }
+                }
+            }
             finally {
                 lease?.close()
             }

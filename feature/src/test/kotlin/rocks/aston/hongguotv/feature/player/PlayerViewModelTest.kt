@@ -120,12 +120,39 @@ class PlayerViewModelTest {
         val leases = mutableListOf<Lease>()
         val prefetchRequests = mutableListOf<MediaRequest>()
         var prepareGate: CompletableDeferred<Unit>? = null
-        override suspend fun prepare(request:MediaRequest):MediaLease { prepareGate?.await(); return Lease(request.videoId).also { leases += it } }
+        var prepareFailure: Throwable? = null
+        override suspend fun prepare(request:MediaRequest):MediaLease { prepareGate?.await(); prepareFailure?.let { throw it }; return Lease(request.videoId).also { leases += it } }
         override suspend fun prefetch(request:MediaRequest):MediaLease { prefetchRequests += request; return Lease(request.videoId) }
         override suspend fun clearCache() {}
         override suspend fun close() {}
     }
     private fun detail(id:String) = SeriesDetail(Drama(id,"Title $id",episodeCount = 2),listOf(Episode(1,id+"1"),Episode(2,id+"2")))
+
+    @Test fun automaticEpisodeFailureStopsAtCurrentEpisodeWithoutAdvancingAgain() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val engine = Engine()
+        val media = Media()
+        val library = Library(guest)
+        val series = object: SeriesRepository {
+            override suspend fun detail(context:RequestContext, seriesId:String, contentType:String) = detail(seriesId)
+            override suspend fun seasons(context:RequestContext, seriesId:String) = emptyList<SeriesSeason>()
+            override suspend fun nextSeason(context:RequestContext, seriesId:String):SeriesSeason? = null
+            override suspend fun continuation(context:RequestContext, seriesId:String) = SeasonContinuation(1,null,SeasonContinuationSource.PRIMARY_SELECTOR,true,true)
+        }
+        val vm = PlayerViewModel(engine,media,series,unused(),library,unused(),Settings(),Accounts(),Input(),unused(),{ testScheduler.currentTime },{ 1_000_000+testScheduler.currentTime })
+        val store = ViewModelStore().apply { put("player",vm) }
+        try {
+            vm.open(PlayIntent("10")); runCurrent(); engine.ready(); runCurrent()
+            assertEquals(1, engine.plays)
+            media.prepareFailure = AppException(AppFailure(FailureKind.INVALID_DATA,"VIDEO_MODEL_EMPTY",code = "VIDEO_MODEL_EMPTY",stage = "video_model",httpStatus = 200,responseBytes = 0))
+            vm.playEpisode(Episode(2,"102"), automatic = true); runCurrent()
+            assertEquals(2, vm.state.value.episode?.index)
+            assertEquals(1, engine.plays)
+            assertEquals(PlaybackPhase.PAUSED, engine.state.value.phase)
+            assertEquals("VIDEO_MODEL_EMPTY", vm.state.value.failure?.code)
+            assertTrue(vm.state.value.controlsVisible)
+        } finally { store.clear(); runCurrent(); Dispatchers.resetMain() }
+    }
 
     @Test fun cardCinemaRequiresFocusAndOnlyEntersOnceOnFirstFrame() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))

@@ -61,7 +61,9 @@ internal class ProviderSourceMemory(private val now:()->Long=System::currentTime
     private val entries=mutableMapOf<String,Entry>()
     private var ticket=0L
     @Synchronized fun plan(key:String):ProviderSourcePlan {
-        val original=listOf(SourceProvider.TAB,SourceProvider.MULTI,SourceProvider.SINGLE)
+        // The official client starts with the scene-aware V2 multi-model request.
+        // TAB and the legacy model remain compatibility fallbacks after it.
+        val original=listOf(SourceProvider.MULTI,SourceProvider.TAB,SourceProvider.SINGLE)
         if(key.isEmpty()) return ProviderSourcePlan(null,"",0,original)
         val stamp=now();entries.entries.removeAll { it.value.expires<=stamp };ticket++
         val preferred=entries[key]?.provider

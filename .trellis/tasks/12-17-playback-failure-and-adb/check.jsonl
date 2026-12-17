@@ -1,0 +1,2 @@
+{"file":"feature/src/test/kotlin/rocks/aston/hongguotv/feature/player/PlayerViewModelTest.kt","reason":"Existing player behavior tests to extend and run."}
+{"file":"feature/src/main/kotlin/rocks/aston/hongguotv/feature/player/PlayerViewModel.kt","reason":"Failure and EOF transition implementation under review."}

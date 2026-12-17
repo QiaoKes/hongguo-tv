@@ -34,6 +34,7 @@ Qualified lines describe existing methods. Sources: [player VM](../../../feature
 - Related presentation additionally waits for the actual feed focus and an uncovered playback window. Readiness requires the first cover's success/error or 2500ms fallback, the parallel 220ms entrance delay, then two frames, and first-card focus. Pass the accepted source to ready/focus/cancel callbacks. Only the VM's monotonic 30s deadline starts autoplay, once per offer. Key/pointer input, first-card focus loss or window loss permanently cancels that offer's countdown; returning focus cannot rearm it. Manual choice remains restricted to an offered identity/content type. A stale ready/cancel cannot start or cancel another source's offer.
 - `MediaRepository.diagnostics(mediaId)` is a bounded read for that exact active endpoint; unknown/released IDs return null. [NativeMediaRepository](../../../core/src/main/kotlin/rocks/aston/hongguotv/core/media/NativeMediaRepository.kt) obtains loopback status by that ID, and [MpvPlaybackController](../../../core/src/main/kotlin/rocks/aston/hongguotv/core/playback/MpvPlaybackController.kt) calls `mediaDiagnostics(target.media.id)`. Never expose a global last-HTTP failure. The loopback status ledger holds at most 24 sources for 30min; diagnostic reads issue no new network/media preparation and reveal no endpoint tokens, signed URLs or keys.
 - Guidance is a pure interpretation of typed current request facts, with at most two suggestions. Keep absent HTTP/body/telemetry unknown rather than inventing zero. Typed network causes precede HTTP/storage/decrypt advice. `upstreamEmpty` requires `VIDEO_MODEL_EMPTY`/`VIDEO_TAB_EMPTY`, an actual source-request stage other than `source_select`, HTTP 200 and `responseBytes == 0L`; missing byte size is unconfirmed. Retained failures during preparation/recovered playback cannot reclassify the new source. Local HTTP failure applies only to the matching current MPV failure; direct/hardware-only C3 output never offers software fallback. Raw error text is not classification input.
+- A failure while opening an automatically selected next episode is terminal for that automatic transition. Store the typed failure on the current player state, pause the controller and keep controls available. Do not recursively select later episodes from the failure branch. Healthy EOF continuation remains the only automatic path to the next episode.
 
 ## 4. Validation & Error Matrix
 
@@ -50,6 +51,7 @@ Qualified lines describe existing methods. Sources: [player VM](../../../feature
 | User cancels the countdown then returns focus | Keep manual choices, never restart autoplay |
 | Unknown media ID or another source's recent HTTP 500 | Return null/its own status; do not taint the active source |
 | HTTP 200 with unknown response size | Do not claim a verified zero-byte upstream response |
+| Automatic next-episode open fails | Pause, expose the current failure and stop automatic progression at that episode |
 
 ## 5. Good / Base / Bad Cases
 

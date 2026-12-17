@@ -1,0 +1,2 @@
+{"file":".trellis/spec/android/playback-and-media.md","reason":"Required contract for playback, prefetch, and media leases."}
+{"file":".trellis/spec/android/player-completion-and-diagnostics.md","reason":"Required contract for EOF continuation and current-source failure diagnostics."}

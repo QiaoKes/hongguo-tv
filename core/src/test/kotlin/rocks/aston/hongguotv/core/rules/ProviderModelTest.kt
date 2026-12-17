@@ -8,6 +8,7 @@ import java.net.URI
 import java.net.URLDecoder
 import java.util.Base64
 import rocks.aston.hongguotv.core.network.NetworkCrypto
+import rocks.aston.hongguotv.core.model.AppException
 
 class ProviderModelTest {
     // Providers cross real IO dispatchers; their timeout clocks must share real time.
@@ -64,7 +65,7 @@ class ProviderModelTest {
         }
     }
 
-    @Test fun `empty mobile responses recover once and reuse the recovered client`() = runBlocking {
+    @Test fun `empty mobile responses stop after bounded routes and reuse the client`() = runBlocking {
         var registrations = 0
         var reads = 0
         val transport = RuleHttpTransport { request ->
@@ -78,10 +79,10 @@ class ProviderModelTest {
             }
         }
         NativePlaybackProviders(transport).use { providers ->
-            repeat(2) { assertEquals(1, providers.mobile(RuleRequest("123", "default", "1004")).size) }
+            repeat(2) { try { providers.mobile(RuleRequest("123", "default", "1004")); fail("empty model accepted") } catch (_: AppException) {} }
         }
-        assertEquals(2, registrations)
-        assertEquals(5, reads)
+        assertEquals(1, registrations)
+        assertEquals(8, reads)
     }
 
     @Test fun `mobile recovery respects retry after and does not loop on persistent empties`() = runBlocking {
@@ -107,8 +108,8 @@ class ProviderModelTest {
                     }
                 }
             }
-            assertEquals(if (throttled) 1 else 2, registrations)
-            assertEquals(if (throttled) 2 else 7, reads)
+            assertEquals(1, registrations)
+            assertEquals(if (throttled) 2 else 8, reads)
         }
     }
 
@@ -123,9 +124,9 @@ class ProviderModelTest {
             }
         }
         NativePlaybackProviders(transport).use { assertEquals(1,it.mobile(RuleRequest("123","software","1003")).size) }
-        assertEquals(4,requests.size)
-        assertEquals(listOf("api5-normal-sinfonlineb.fqnovel.com","api5-normal-sinfonlinea.fqnovel.com","api5-normal-sinfonlineb.fqnovel.com"),requests.drop(1).map { URI(it.url).host })
-        assertEquals(listOf("POST","POST","GET"),requests.drop(1).map { it.method })
+        assertEquals(5,requests.size)
+        assertEquals(listOf("api5-normal-sinfonlineb.fqnovel.com","api5-normal-hl.fqnovel.com","api5-normal-lf.fqnovel.com","api5-normal-lf.fqnovel.com"),requests.drop(1).map { URI(it.url).host })
+        assertEquals(listOf("POST","POST","POST","GET"),requests.drop(1).map { it.method })
         assertFalse(requests.last().headers.containsKey("X-SS-STUB"));assertFalse(requests.last().headers.containsKey("Content-Type"))
         val body=NetworkCrypto.gunzip(requests[1].body).toString(Charsets.UTF_8)
         assertTrue(body.contains("\"1003\":[\"123\"]"))
@@ -148,26 +149,26 @@ class ProviderModelTest {
             if(request.url.contains("device_register")) { registrations++;RuleHttpResponse(200,"""{"device_id_str":"${100+registrations}","install_id_str":"${200+registrations}"}""".toByteArray()) }
             else { models++;if(models<4)RuleHttpResponse(200,byteArrayOf()) else RuleHttpResponse(200,envelope().toByteArray()) }
         }
-        NativePlaybackProviders(transport).use { assertEquals(1,it.registeredLegacy(RuleRequest("123","default","1004")).size) }
-        assertEquals(2,registrations);assertEquals(4,models)
+        NativePlaybackProviders(transport).use { try { it.registeredLegacy(RuleRequest("123","default","1004")); fail("empty model accepted") } catch (_: AppException) {} }
+        assertEquals(1,registrations);assertEquals(2,models)
         val modelRequests=requests.filter { !it.url.contains("device_register") }
-        assertEquals(listOf("101","101","102","102"),modelRequests.map { URI(it.url).rawQuery.substringAfter("device_id=").substringBefore('&') })
-        assertEquals(listOf("api5-normal-sinfonlineb.fqnovel.com","api5-normal-hl.fqnovel.com","api5-normal-sinfonlineb.fqnovel.com","api5-normal-hl.fqnovel.com"),modelRequests.map { URI(it.url).host })
+        assertEquals(listOf("101","101"),modelRequests.map { URI(it.url).rawQuery.substringAfter("device_id=").substringBefore('&') })
+        assertEquals(listOf("api5-normal-sinfonlineb.fqnovel.com","api5-normal-hl.fqnovel.com"),modelRequests.map { URI(it.url).host })
         assertTrue(modelRequests.all { !it.headers.containsKey("Content-Encoding") && !it.headers.containsKey("Cookie") })
-        assertEquals(listOf(null,"close",null,"close"),modelRequests.map { it.headers["Connection"] })
+        assertEquals(listOf(null,"close"),modelRequests.map { it.headers["Connection"] })
     }
 
-    @Test fun `confirmed single empty refreshes only that isolated cached identity`()=runBlocking {
+    @Test fun `single empty response stops without refreshing identity`()=runBlocking {
         val requests=mutableListOf<RuleHttpRequest>();var registrations=0;var models=0
         val transport=RuleHttpTransport { request->
             synchronized(requests){requests+=request}
             if(request.url.contains("device_register")) { registrations++;RuleHttpResponse(200,"""{"device_id_str":"${100+registrations}","install_id_str":"${200+registrations}"}""".toByteArray()) }
             else { models++;if(models==1)RuleHttpResponse(200,byteArrayOf()) else RuleHttpResponse(200,envelope().toByteArray()) }
         }
-        NativePlaybackProviders(transport).use { assertEquals(1,it.registeredSingle(RuleRequest("123","default","1004")).size) }
-        assertEquals(2,registrations);assertEquals(2,models)
+        NativePlaybackProviders(transport).use { try { it.registeredSingle(RuleRequest("123","default","1004")); fail("empty model accepted") } catch (_: AppException) {} }
+        assertEquals(1,registrations);assertEquals(1,models)
         val registered=requests.filter { it.url.contains("device_register") }
-        assertTrue(registered.all { it.url.startsWith("https://log.snssdk.com/") && it.headers["Content-Type"]=="application/json; charset=utf-8" && !it.headers.containsKey("Cookie") })
+        assertTrue(registered.all { it.url.contains("/service/2/device_register/") && !it.headers.containsKey("Cookie") })
         val modelRequests=requests.filter { !it.url.contains("device_register") }
         assertTrue(modelRequests.all { it.url.contains("/novel/player/video_model/v1/") && it.headers.containsKey("X-Argus") && !it.headers.containsKey("X-Medusa") })
     }
