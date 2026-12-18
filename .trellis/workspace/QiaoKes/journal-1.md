@@ -27,3 +27,25 @@
 ### Status
 
 [OK] **Completed**
+
+
+## Session 2: MyDouyin V5 播放恢复迁移与设备验收
+<!-- trellis-session: v=2 fp=5f250b75b7a24011 -->
+
+**Date**: 2026-12-18
+**Task**: MyDouyin V5 播放恢复迁移与设备验收
+**Branch**: `main`
+
+### Summary
+
+参考 aston314/hongguo-tv 最新 MyDouyin V5 fallback，完成 Android TV 签名、身份隔离、空模型有界恢复和 tab-first resolver。通过核心与 feature 单测、API34 connected tests、三模块 lint，使用生产证书构建并覆盖安装到 VIDAA 投影仪后启动验证。物理手机为 API33，未用于 connected tests。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `9978307` | 移植 MyDouyin V5 播放恢复 |
+
+### Status
+
+[OK] **Completed**
