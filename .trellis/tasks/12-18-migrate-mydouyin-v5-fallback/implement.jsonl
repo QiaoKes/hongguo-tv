@@ -1,0 +1,4 @@
+{"file":".trellis/spec/android/playback-and-media.md","reason":"Playback identity, source order, media lease and device validation contracts."}
+{"file":".trellis/spec/android/player-completion-and-diagnostics.md","reason":"Automatic failure stop, EOF continuation and typed empty-model diagnostics."}
+{"file":"core/src/main/kotlin/rocks/aston/hongguotv/core/rules/PlaybackProfile.kt","reason":"Signed dynamic V5 profile parser and wire encoder boundary."}
+{"file":".trellis/tasks/archive/2026-12/12-17-playback-failure-and-adb/research.md","reason":"Previous protocol comparison, projector evidence and failure-stop implementation context."}

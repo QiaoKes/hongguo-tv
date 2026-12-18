@@ -124,6 +124,9 @@ object PlaybackSignatures {
 class PlaybackSigner(private val random: (Int) -> ByteArray = NetworkCrypto::random) {
     fun signMobileV5(values: Map<String, List<String>>, body: ByteArray?, stampMs: Long, keys: List<String>? = null): PassportSigner.SignedRequest = MobileV5Signatures.sign(values, body, stampMs, keys ?: MobileV5Signatures.DEFAULT_KEYS, random)
 
+    fun signMyDouyinV5(values: Map<String, List<String>>, body: ByteArray?, stampMs: Long, keys: List<String>? = null): PassportSigner.SignedRequest =
+        MobileV5Signatures.signMyDouyinV5(values, body, stampMs, keys ?: MobileV5Signatures.MYDOUYIN_KEYS, random)
+
     fun signLegacy(query: Map<String, List<String>>, body: ByteArray, stampMs: Long, deviceId: String): PassportSigner.SignedRequest {
         val q = query.toMutableMap().also { it["ts"] = listOf((stampMs / 1000).toString()) }
         val signed = PassportSigner(random).sign(q, body, stampMs, deviceId, q["version_name"]?.firstOrNull().orEmpty())

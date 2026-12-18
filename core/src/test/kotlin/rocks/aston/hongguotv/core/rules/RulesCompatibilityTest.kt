@@ -26,6 +26,42 @@ class RulesCompatibilityTest {
         assertTrue(profile.body("7704857946630409240", "1003").toString(Charsets.UTF_8).contains("\"1003\":[\"7704857946630409240\"]"))
     }
 
+    @Test fun upstreamMyDouyinProfileRemainsParserCompatible() {
+        val profile = PlaybackProfile.parse(fixture("profile-mydouyin-v5-upstream.json"))
+        assertEquals(2L, profile.revision)
+        assertEquals("api5-normal-sinfonlineb.fqnovel.com", profile.modelGate.host)
+        assertEquals("/novel/player/multi_video_model/player/v1", profile.modelGate.path)
+        assertEquals("/reading/bookapi/video_tab/multi_video_model/v1/", profile.tabGate.path)
+        val query = profile.query(
+            mapOf("cdid" to "synthetic-cdid", "iid" to "123456", "device_id" to "789012"),
+            "7704857946630409240",
+            false,
+        )
+        assertEquals("xiaomi_8662_64", query.first { it.first == "channel" }.second)
+        assertEquals("1200*2670", query.first { it.first == "resolution" }.second)
+        assertEquals("23127PN0CC", query.first { it.first == "device_type" }.second)
+        assertEquals("789012", query.first { it.first == "device_id" }.second)
+        assertFalse(query.any { it.first == "rom_version" })
+        assertTrue(query.none { it.first == "video_id" })
+        val tabQuery = profile.query(
+            mapOf("cdid" to "synthetic-cdid", "iid" to "123456", "device_id" to "789012"),
+            "7704857946630409240",
+            true,
+        )
+        assertEquals("7704857946630409240", tabQuery.first { it.first == "video_id" }.second)
+        assertEquals("789012", tabQuery.first { it.first == "device_id" }.second)
+        val signed = profile.sign(
+            query,
+            byteArrayOf(),
+            1800000000000L,
+            intArrayOf(1, 2, 3, 4),
+            ProfileProcess("A" + "B".repeat(24), 1800000000000L, 1800000000000L, 110, 11001),
+        )
+        assertTrue(signed.query.contains("channel=xiaomi_8662_64"))
+        assertTrue(signed.headers.getValue("X-Medusa").isNotEmpty())
+        assertEquals("1800000000", signed.headers.getValue("X-Khronos"))
+    }
+
     @Test fun signedProfileCanSelectOnlyBoundedVersionsOfTheSameRoutes() {
         val original = asset("profile.json").toString(Charsets.UTF_8)
         val model = "/novel/player/multi_video_model/player/v1"

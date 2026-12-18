@@ -18,7 +18,7 @@ class ProviderSequenceTest {
         val sources=ProviderSources(source("profile"),source("tab"),source("v5"),source("legacy"),source("registered"),source("single"))
         val sequence=NativePlaybackResolver(sources).openSequence(request)
         repeat(6) { index->val found=sequence.next(if(index==0)null else mediaFailure());assertTrue(found.single().mainUrl.contains(calls.last())) }
-        assertEquals(listOf("profile","v5","legacy","tab","registered","single"),calls)
+        assertEquals(listOf("profile","tab","v5","legacy","registered","single"),calls)
         assertFailure { sequence.next(mediaFailure()) }
         assertEquals(6,calls.size)
     }
@@ -31,7 +31,7 @@ class ProviderSequenceTest {
         val quality=AppFailure(FailureKind.INVALID_DATA,"unavailable",code="VIDEO_MODEL_NO_QUALITY",stage="source_select")
         assertTrue(sequence.next(quality).single().mainUrl.contains("tab"))
         assertFailure { sequence.next(quality) }
-        assertEquals(listOf("profile","v5","tab"),calls)
+        assertEquals(listOf("profile","tab"),calls)
     }
 
     @Test fun `business cache TLS and canceled work never advance provider`()=runTest {
@@ -41,9 +41,9 @@ class ProviderSequenceTest {
             val sequence=resolver.openSequence(request);sequence.next();assertFailure { sequence.next(failure) };assertTrue(later <= 1)
         }
         val calls=mutableListOf<String>()
-        val resolver=NativePlaybackResolver(ProviderSources(tab={calls+="tab";option("tab")},mobile={calls+="mobile";throw CancellationException("canceled")},legacy={noModel()},registeredSingle={noModel()},legacySingle={noModel()}))
+        val resolver=NativePlaybackResolver(ProviderSources(tab={calls+="tab";throw CancellationException("canceled")},mobile={calls+="mobile";throw CancellationException("canceled")},legacy={noModel()},registeredSingle={noModel()},legacySingle={noModel()}))
         try { resolver.openSequence(request).next();fail() }catch(_:CancellationException) { }
-        assertEquals(listOf("mobile"),calls)
+        assertEquals(listOf("tab"),calls)
     }
 
     @Test fun `models do not train memory before bytes are prepared`()=runTest {
@@ -71,11 +71,11 @@ class ProviderSequenceTest {
         newer.observe(SourceProvider.SINGLE,true);old.observe(SourceProvider.MULTI,true);old.observe(SourceProvider.SINGLE,false)
         assertEquals(SourceProvider.SINGLE,memory.plan("series").order[0])
         val newest=memory.plan("series");newest.observe(SourceProvider.SINGLE,false);newer.observe(SourceProvider.SINGLE,true)
-        assertEquals(SourceProvider.MULTI,memory.plan("series").order[0])
+        assertEquals(SourceProvider.TAB,memory.plan("series").order[0])
         memory.plan("series").observe(SourceProvider.MULTI,true);now=1_800_000
-        assertEquals(SourceProvider.MULTI,memory.plan("series").order[0])
+        assertEquals(SourceProvider.TAB,memory.plan("series").order[0])
         repeat(140){memory.plan("key$it").observe(SourceProvider.SINGLE,true)}
-        assertEquals(SourceProvider.MULTI,memory.plan("key0").order[0]);assertEquals(SourceProvider.SINGLE,memory.plan("key139").order[0])
+        assertEquals(SourceProvider.TAB,memory.plan("key0").order[0]);assertEquals(SourceProvider.SINGLE,memory.plan("key139").order[0])
     }
 
     private suspend fun assertFailure(block:suspend()->Unit) { try { block();fail("expected typed failure") }catch(_:AppException) { } }

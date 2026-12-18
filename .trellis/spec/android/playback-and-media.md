@@ -24,6 +24,55 @@ PlayerUiState.canShowDanmaku(active: Boolean): Boolean
 
 Sources: [model](../../../core/src/main/kotlin/rocks/aston/hongguotv/core/model/Playback.kt), [controller](../../../core/src/main/kotlin/rocks/aston/hongguotv/core/playback/PlaybackController.kt), [implementation](../../../core/src/main/kotlin/rocks/aston/hongguotv/core/playback/MpvPlaybackController.kt), [lane](../../../feature/src/main/kotlin/rocks/aston/hongguotv/feature/player/PrefetchLane.kt).
 
+## Anonymous provider recovery contract
+
+### 1. Scope / Trigger
+
+Apply when changing `NativePlaybackProviders`, `NativePlaybackResolver`, or mobile V5 signing. The contract covers anonymous playback model requests after an upstream HTTP 200 response has no usable model.
+
+### 2. Signatures
+
+```kotlin
+PlaybackSigner.signMobileV5(values: Map<String, List<String>>, body: ByteArray?, stampMs: Long, keys: List<String>? = null)
+PlaybackSigner.signMyDouyinV5(values: Map<String, List<String>>, body: ByteArray?, stampMs: Long, keys: List<String>? = null)
+NativePlaybackProviders.mobile(request: RuleRequest): List<RuleOption>
+```
+
+### 3. Contracts
+
+- Resolve providers in `video_tab → mobile V5 → legacy → registered single → old single` order. Ordinary V5 and MyDouyin V5 share one V5 identity. Tab has its own identity.
+- Ordinary and MyDouyin V5 model requests use `b → a` hosts and the fixed `/novel/player/multi_video_model/player/v1/` path. The MyDouyin query has 29 ordered keys, preserves a literal `*` in `resolution`, gzip-compresses the canonical player body, and sends the compressed-body MD5 as `X-SS-STUB`.
+- MyDouyin device statistics and process counters are derived at runtime from the current anonymous identity. Fixed upstream fixture values belong in test resources only.
+- Exact episode extraction requires the requested video ID and a non-null `video_model`. A valid response for another episode is a provider miss.
+
+### 4. Validation & Error Matrix
+
+| Condition | Required behavior |
+| --- | --- |
+| HTTP 200, zero response bytes, no Retry-After | Try the bounded ordinary V5 and MyDouyin recovery chain |
+| Retry-After or typed throttling | Stop the recovery chain and preserve the typed rate-limit failure |
+| Business rejection, malformed response, permission or TLS failure | Stop the current provider group without converting it to empty |
+| Missing requested episode or `video_model` | Return a typed model failure and use only the normal provider fallback policy |
+| All bounded recovery routes empty | Return the first typed empty failure, without unbounded registration |
+
+### 5. Good / Base / Bad Cases
+
+- Good: one V5 registration serves ordinary V5 and MyDouyin requests, with a second host attempted once for each profile.
+- Base: a bodyless tab recovery is attempted once after the defined V5 misses and still validates the exact episode.
+- Bad: reuse a fixed Xiaomi device envelope in production, change the MyDouyin path to the caller's arbitrary scene, or turn a Retry-After into an empty response so later providers continue.
+
+### 6. Tests Required
+
+- Signature tests assert all 29 query keys and order, literal `*`, compressed-body MD5, deterministic MyDouyin Medusa bytes for fixed process input, and required headers.
+- Provider tests assert ordinary-to-MyDouyin host order, shared V5 identity, separate tab identity, exact episode extraction, bounded registration, and Retry-After termination.
+- Resolver tests assert tab-first ordering, provider memory expiry, cancellation propagation, and no automatic next-episode recursion after a source failure.
+
+### 7. Wrong vs Correct
+
+Wrong: treat every non-empty HTTP 200 body as the requested episode or retry indefinitely with fresh registrations.
+
+Correct: validate business status and the requested ID, then stop after the bounded identity-preserving route sequence and return a typed failure.
+
 ## 3. Contracts
 
 - One retained `PlayerViewModel` owns one controller; each controller owns one MPV client/decoder, with mutators reduced on main. `AppRoot` keeps one `SharedPlayerStage` at a fixed composition position and one `MpvSurfaceHost`/`SurfaceView`. MPV has no global singleton guard: preserve this ownership in the composition root rather than assuming native code enforces it.

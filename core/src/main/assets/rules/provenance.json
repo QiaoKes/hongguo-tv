@@ -7,7 +7,7 @@
     "schemaOrigin": "miaoxiaohu/hongguoTV@312e7f2 PlaybackProfile.kt",
     "baselineSource": "v2@dbe3517:core/internal/playbackprofile/builtin.json",
     "interpreter": "core/src/main/kotlin/rocks/aston/hongguotv/core/rules/PlaybackProfile.kt",
-    "note": "Editable data-only profile asset; schema validation and fixed protocol interpretation are native Kotlin."
+    "note": "Editable data-only profile asset; schema validation and fixed protocol interpretation are native Kotlin. MyDouyin fixture compatibility is tested separately because its device statistics require runtime derivation."
   },
   "sha256": {
     "signing-v5-wire.json": "3443ca343bcf233cec52f2debc693436c8d79c0b6e6286159daf3fc9a7297792",

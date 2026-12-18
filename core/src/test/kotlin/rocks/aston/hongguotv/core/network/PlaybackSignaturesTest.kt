@@ -85,4 +85,31 @@ class PlaybackSignaturesTest {
         val mobile = signer.signMobileV5(values, "fixture".toByteArray(), 1800000000123)
         assertEquals(setOf("X-Khronos", "X-Helios", "X-Medusa", "X-SS-STUB"), mobile.headers.keys)
     }
+
+    @Test fun myDouyinV5PreservesAndroidQueryAndProducesDeterministicProfileWire() {
+        val values = linkedMapOf(
+            "device_platform" to "android", "os" to "android", "ssmix" to "a", "cdid" to "synthetic",
+            "channel" to "xiaomi_8662_64", "aid" to "8662", "app_name" to "novelread", "version_code" to "74332",
+            "version_name" to "7.4.3.32", "manifest_version_code" to "74332", "update_code" to "74332",
+            "update_version_code" to "74332", "resolution" to "1200*2670", "dpi" to "460", "device_type" to "23127PN0CC",
+            "device_brand" to "Xiaomi", "language" to "zh", "os_api" to "34", "os_version" to "14", "ac" to "wifi",
+            "host_abi" to "arm64-v8a", "dragon_device_type" to "phone", "pv_player" to "74332", "compliance_status" to "0",
+            "need_personal_recommend" to "1", "player_so_load" to "1", "is_android_pad_screen" to "0", "iid" to "456",
+            "device_id" to "123"
+        ).mapValues { listOf(it.value) }
+        val process = MobileV5Signatures.MyDouyinProcess("test-process", 1_800_000_000_000, 109, 3001, 501, 20)
+        val random = { count: Int -> ByteArray(count) { (it + 1).toByte() } }
+        val body = "fixture-body".toByteArray()
+        val first = MobileV5Signatures.signMyDouyinV5(values, body, 1_800_000_000_123, MobileV5Signatures.MYDOUYIN_KEYS, random, process)
+        val secondProcess = process.copy(counter = 20)
+        val second = MobileV5Signatures.signMyDouyinV5(values, body, 1_800_000_000_123, MobileV5Signatures.MYDOUYIN_KEYS, random, secondProcess)
+        assertEquals(first.query, second.query)
+        assertEquals(first.headers, second.headers)
+        assertEquals(MobileV5Signatures.MYDOUYIN_KEYS, first.query.split('&').map { it.substringBefore('=') })
+        assertTrue(first.query.contains("resolution=1200*2670"))
+        assertEquals(NetworkCrypto.hex(NetworkCrypto.hash("md5", body)).uppercase(), first.headers.getValue("X-SS-STUB"))
+        assertEquals(setOf("X-Khronos", "X-Helios", "X-Medusa", "X-SS-STUB"), first.headers.keys)
+        assertTrue(first.headers.getValue("X-Medusa").length > 1000)
+        assertEquals(21, process.counter)
+    }
 }

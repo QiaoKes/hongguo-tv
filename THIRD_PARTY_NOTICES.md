@@ -48,6 +48,15 @@ They are GPL-3.0-only; original copyright remains with the upstream authors.
 The local baseline adds explicit content-type substitution rather than a fixed
 1004 request body; validation rejects invalid types and dependencies before use.
 
+The parser compatibility fixture
+`core/src/test/resources/rules/profile-mydouyin-v5-upstream.json` records the
+data-only profile shape from margbug01/MyDouyin commit
+`fe6d00e4c8d74cb9c3afd9e1d2a5671d719e8d56` (Apache-2.0). It is test input only
+and is not shipped as the native profile. The corresponding license text is
+`licenses/Apache-2.0-MyDouyin.txt`. Device statistics in that upstream fixture
+are illustrative constants. Production use must derive device fields at
+runtime, so the fixture is intentionally excluded from `profile.json`.
+
 ## Native playback libraries and other assets
 
 libmpv and its LGPL build dependencies are dynamically linked. Exact pinned

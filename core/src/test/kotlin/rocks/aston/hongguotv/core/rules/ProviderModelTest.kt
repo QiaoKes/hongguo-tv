@@ -82,7 +82,7 @@ class ProviderModelTest {
             repeat(2) { try { providers.mobile(RuleRequest("123", "default", "1004")); fail("empty model accepted") } catch (_: AppException) {} }
         }
         assertEquals(1, registrations)
-        assertEquals(8, reads)
+        assertEquals(10, reads)
     }
 
     @Test fun `mobile recovery respects retry after and does not loop on persistent empties`() = runBlocking {
@@ -104,33 +104,50 @@ class ProviderModelTest {
                         providers.mobile(RuleRequest("123", "default", "1004"))
                         fail("Empty response accepted")
                     } catch (e: rocks.aston.hongguotv.core.model.AppException) {
-                        assertEquals("VIDEO_MODEL_EMPTY", e.failure.code)
+                        assertEquals(if (throttled) "VIDEO_MODEL_THROTTLED" else "VIDEO_MODEL_EMPTY", e.failure.code)
                     }
                 }
             }
             assertEquals(1, registrations)
-            assertEquals(if (throttled) 2 else 8, reads)
+            assertEquals(if (throttled) 2 else 10, reads)
         }
     }
 
-    @Test fun `mobile empty retries same device alternate then exact signed tab`()=runBlocking {
+    @Test fun `mobile empty retries ordinary then MyDouyin profile on same identity`()=runBlocking {
         val requests=mutableListOf<RuleHttpRequest>()
         val transport=RuleHttpTransport { request->
             synchronized(requests){requests+=request}
             when {
                 request.url.contains("device_register")->RuleHttpResponse(200,"""{"device_id_str":"111","install_id_str":"222"}""".toByteArray())
-                request.method=="POST"->RuleHttpResponse(200,byteArrayOf())
-                else->RuleHttpResponse(200,"""{"data":{"video_model_data":{"123":{"video_model":{"video_list":[{"codec_type":"h264","main_url":"https://media.example.test/a","vheight":720}]}}}}}""".toByteArray())
+                request.method=="POST" && URLDecoder.decode(URI(request.url).rawQuery,"UTF-8").contains("channel=vivo_8662_64")->RuleHttpResponse(200,byteArrayOf())
+                request.method=="POST" && URLDecoder.decode(URI(request.url).rawQuery,"UTF-8").contains("channel=xiaomi_8662_64")->RuleHttpResponse(200,envelope().toByteArray())
+                else->RuleHttpResponse(200,byteArrayOf())
             }
         }
         NativePlaybackProviders(transport).use { assertEquals(1,it.mobile(RuleRequest("123","software","1003")).size) }
-        assertEquals(5,requests.size)
-        assertEquals(listOf("api5-normal-sinfonlineb.fqnovel.com","api5-normal-hl.fqnovel.com","api5-normal-lf.fqnovel.com","api5-normal-lf.fqnovel.com"),requests.drop(1).map { URI(it.url).host })
-        assertEquals(listOf("POST","POST","POST","GET"),requests.drop(1).map { it.method })
-        assertFalse(requests.last().headers.containsKey("X-SS-STUB"));assertFalse(requests.last().headers.containsKey("Content-Type"))
+        assertEquals(4,requests.size)
+        assertEquals(listOf("api5-normal-sinfonlineb.fqnovel.com","api5-normal-sinfonlinea.fqnovel.com","api5-normal-sinfonlineb.fqnovel.com"),requests.drop(1).map { URI(it.url).host })
+        assertEquals(listOf("POST","POST","POST"),requests.drop(1).map { it.method })
+        assertEquals("xiaomi_8662_64", URI(requests.last().url).rawQuery.substringAfter("channel=").substringBefore('&'))
+        assertEquals("player", NetworkCrypto.gunzip(requests.last().body).toString(Charsets.UTF_8).substringAfter("dr_scene\":\"").substringBefore('"'))
         val body=NetworkCrypto.gunzip(requests[1].body).toString(Charsets.UTF_8)
         assertTrue(body.contains("\"1003\":[\"123\"]"))
         assertTrue(requests.drop(1).all { URLDecoder.decode(URI(it.url).rawQuery,"UTF-8").contains("device_id=111") })
+    }
+
+    @Test fun `tab and V5 profiles register independently`() = runBlocking {
+        var registrations = 0
+        val transport = RuleHttpTransport { request ->
+            if (request.url.contains("device_register")) {
+                registrations++
+                RuleHttpResponse(200, """{"device_id_str":"${100 + registrations}","install_id_str":"222"}""".toByteArray())
+            } else RuleHttpResponse(200, envelope().toByteArray())
+        }
+        NativePlaybackProviders(transport).use { providers ->
+            providers.tab(RuleRequest("123", "default", "1004"))
+            providers.mobile(RuleRequest("123", "default", "1004"))
+        }
+        assertEquals(2, registrations)
     }
 
     @Test fun `canceled identity waiter leaves registration available for a second caller`()=runBlocking {

@@ -1,0 +1,4 @@
+{"file":"core/src/test/kotlin/rocks/aston/hongguotv/core/rules/ProviderModelTest.kt","reason":"Existing provider response, empty-model and identity reuse tests."}
+{"file":"core/src/test/kotlin/rocks/aston/hongguotv/core/rules/ProviderSequenceTest.kt","reason":"Existing provider ordering, memory and bounded fallback tests."}
+{"file":"core/src/test/kotlin/rocks/aston/hongguotv/core/network/PlaybackSignaturesTest.kt","reason":"Existing V5 wire/signature vectors and deterministic signing assertions."}
+{"file":"feature/src/test/kotlin/rocks/aston/hongguotv/feature/player/PlayerViewModelTest.kt","reason":"Existing automatic failure stop and EOF continuation regression coverage."}
