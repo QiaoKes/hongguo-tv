@@ -6,8 +6,23 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 import rocks.aston.hongguotv.core.model.*
+import rocks.aston.hongguotv.core.playback.SwitchTiming
+import java.io.PrintWriter
+import java.io.StringWriter
 
 class ProviderDiagnosticTest {
+    @Test fun requestTraceKeepsRouteStageButRedactsTransportDetails() = runBlocking {
+        NativePlaybackProviders(RuleHttpTransport { RuleHttpResponse(200, "{}".toByteArray()) }).use { provider ->
+            try { provider.execute("GET", "https://fixture.invalid/model?device_id=secret", mapOf("Cookie" to "secret"), stage = "video_tab", prefix = "VIDEO_TAB") }
+            catch (_: AppException) { }
+        }
+        val output = StringWriter().also { writer -> SwitchTiming.dump(PrintWriter(writer)) }.toString()
+        assertTrue(output.contains("provider_request stage=video_tab prefix=VIDEO_TAB method=GET"))
+        assertFalse(output.contains("fixture.invalid"))
+        assertFalse(output.contains("device_id=secret"))
+        assertFalse(output.contains("Cookie"))
+    }
+
     @Test fun emptyWhitespaceAndHttpBodySizesAreActualProducerFacts() = runBlocking {
         for ((status, bytes) in listOf(200 to byteArrayOf(), 200 to " \n".toByteArray(), 503 to "private".toByteArray())) {
             NativePlaybackProviders(RuleHttpTransport { RuleHttpResponse(status, bytes) }).use { provider ->

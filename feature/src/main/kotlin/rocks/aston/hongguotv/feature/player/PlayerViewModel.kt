@@ -1304,6 +1304,8 @@ class PlayerViewModel(
             d.media?.let { appendLine("cacheHit=${it.cacheHit}; cachedBytes=${it.cachedBytes}; sourceBytes=${it.sourceBytes}; readingMode=${it.readingMode}; rangeFallback=${it.rangeFallback}; preparationMs=${it.preparationMs}") }
             // Only classifier-provided, URL-free messages can enter an exported diagnostic.
             (d.safeEvents + d.media?.safeEvents.orEmpty()).takeLast(30).filterNot { it.contains("://") || Regex("[0-9]{12,}").containsMatchIn(it) }.forEach { appendLine(it.take(240)) }
+            val trace = java.io.StringWriter().also { writer -> rocks.aston.hongguotv.core.playback.SwitchTiming.dump(java.io.PrintWriter(writer)) }.toString()
+                .lineSequence().filter { it.startsWith("TVSW ") }.toList().takeLast(40).forEach { appendLine(it.take(240)) }
             s.failure?.let { appendLine("failure=${it.kind}; stage=${it.stage}; code=${it.code}") }
         }.take(12_000)
     }

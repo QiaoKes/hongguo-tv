@@ -150,6 +150,34 @@ class ProviderModelTest {
         assertEquals(2, registrations)
     }
 
+    @Test fun `mobile reuses existing tab identity for official MyDouyin recovery`() = runBlocking {
+        val requests = mutableListOf<RuleHttpRequest>()
+        var registrations = 0
+        val transport = RuleHttpTransport { request ->
+            requests += request
+            if (request.url.contains("device_register")) {
+                registrations++
+                RuleHttpResponse(200, """{"device_id_str":"${100 + registrations}","install_id_str":"222"}""".toByteArray())
+            } else {
+                if (request.method == "GET") return@RuleHttpTransport RuleHttpResponse(200, """{"data":{"video_model_data":{"123":{"video_model":{"video_list":[{"codec_type":"h264","main_url":"https://media.example.test/a","vheight":720}]}}}}}""".toByteArray())
+                val query = URLDecoder.decode(URI(request.url).rawQuery.orEmpty(), "UTF-8")
+                val device = query.substringAfter("device_id=", "").substringBefore('&')
+                val xiaomi = query.contains("channel=xiaomi_8662_64")
+                if (device == "101" && xiaomi) RuleHttpResponse(200, envelope().toByteArray())
+                else RuleHttpResponse(200, byteArrayOf())
+            }
+        }
+        NativePlaybackProviders(transport).use { providers ->
+            providers.tab(RuleRequest("123", "default", "1004"))
+            assertEquals(1, registrations)
+            assertEquals(1, providers.mobile(RuleRequest("123", "default", "1004")).size)
+        }
+        assertEquals(2, registrations)
+        val modelRequests = requests.filterNot { it.url.contains("device_register") }
+        assertEquals(6, modelRequests.size)
+        assertTrue(modelRequests.any { val query = URLDecoder.decode(URI(it.url).rawQuery.orEmpty(), "UTF-8"); query.contains("device_id=101") && query.contains("channel=xiaomi_8662_64") })
+    }
+
     @Test fun `canceled identity waiter leaves registration available for a second caller`()=runBlocking {
         val scope=CoroutineScope(SupervisorJob()+Dispatchers.Default);val started=CompletableDeferred<Unit>();val proceed=CompletableDeferred<Unit>();var count=0
         val identity=ProviderIdentity(scope,{count++;started.complete(Unit);proceed.await();ProviderDevice(rocks.aston.hongguotv.core.model.PassportDevice("111","222","c","u","o",0),"")},{0})

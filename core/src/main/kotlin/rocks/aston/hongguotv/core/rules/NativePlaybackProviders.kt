@@ -70,6 +70,7 @@ internal class ProviderIdentity(private val scope: CoroutineScope, private val r
         val work = mutex.withLock { pending?.takeIf { !it.isCompleted } ?: device?.let { return it } ?: begin() }
         return try { work.await() } finally { mutex.withLock { if (pending === work && work.isCompleted) pending = null } }
     }
+    suspend fun existing(): ProviderDevice? = mutex.withLock { device }
     suspend fun refreshAfterEmpty(failed: ProviderDevice): ProviderDevice {
         currentCoroutineContext().ensureActive()
         val work = mutex.withLock {
@@ -105,6 +106,9 @@ internal class NativePlaybackProviders(
         val started = System.nanoTime()
         val owner = currentCoroutineContext()
         owner.ensureActive()
+        // Keep route evidence available to the projector diagnostic dump while
+        // excluding URLs, query strings, cookies and signed headers.
+        SwitchTiming.mark("provider_request stage=$stage prefix=$prefix method=$method")
         val response = try { withContext(Dispatchers.IO) { transport.execute(RuleHttpRequest(method, url, headers, body, timeoutMs) { !owner.isActive }) } }
         catch (e: CancellationException) { throw e }
         catch (e: AppException) { throw e }
@@ -122,6 +126,7 @@ internal class NativePlaybackProviders(
 
     private suspend fun register(single: Boolean = false, registeredSingle: Boolean = false): ProviderDevice {
         val stamp = now(); val passport = PassportDeviceCrypto.newDevice(stamp)
+        SwitchTiming.mark("provider_register single=$single registeredSingle=$registeredSingle")
         var payload = RuleJson.parse(PassportDeviceCrypto.payload(passport, stamp), RuleLimits.HTTP_BODY).jsonObject
         var query: Map<String,String> = if (single) singleQuery(ProviderDevice(passport, "")) else registeredQuery(ProviderDevice(passport, ""))
         val headers = linkedMapOf<String, String>()
@@ -167,6 +172,7 @@ internal class NativePlaybackProviders(
 
     suspend fun tab(request: RuleRequest): List<RuleOption> = tabWithDevice(request,tabIdentity.get())
     private suspend fun tabWithDevice(request: RuleRequest, device: ProviderDevice): List<RuleOption> {
+        SwitchTiming.mark("provider_route tab")
         val query = legacyQuery(device) + tabQuery(request.vid) + ("_rticket" to now().toString())
         val response = execute("GET",PROVIDER_TAB_HOST+PROVIDER_TAB_PATH+"?"+WireEncoding.query(query.mapValues { listOf(it.value) }),mapOf("User-Agent" to PLAYBACK_UA,"Accept" to "application/json; charset=utf-8","Cookie" to device.cookie),stage="video_tab",prefix="VIDEO_TAB")
         val root = parse(response.body,"video_tab","VIDEO_TAB_JSON"); checkBusiness(root,"video_tab")
@@ -176,7 +182,8 @@ internal class NativePlaybackProviders(
     suspend fun mobile(request: RuleRequest): List<RuleOption> {
         val device = mobileIdentity.get()
         var first: AppException? = null
-        for(host in MOBILE_MODEL_HOSTS) {
+        for((index,host) in MOBILE_MODEL_HOSTS.withIndex()) {
+            SwitchTiming.mark("provider_route mobile_v5 ordinal=${index + 1}")
             try { return mobileRequest(request,device,host) }
             catch(e:AppException) {
                 if(first==null) first=e
@@ -184,7 +191,8 @@ internal class NativePlaybackProviders(
                 if (!e.isEmptyModel()) throw e
             }
         }
-        for(host in MOBILE_MODEL_HOSTS) {
+        for((index,host) in MOBILE_MODEL_HOSTS.withIndex()) {
+            SwitchTiming.mark("provider_route mydouyin_v5 ordinal=${index + 1}")
             try { return myDouyinRequest(request,device,host) }
             catch(e:AppException) {
                 if(e.failure.code=="VIDEO_MODEL_THROTTLED") throw e
@@ -192,7 +200,20 @@ internal class NativePlaybackProviders(
                 if (first == null) first = e
             }
         }
+        val official = tabIdentity.existing()
+        if (official != null && official !== device) {
+            for((index,host) in MOBILE_MODEL_HOSTS.withIndex()) {
+                SwitchTiming.mark("provider_route mydouyin_official ordinal=${index + 1}")
+                try { return myDouyinRequest(request,official,host) }
+                catch(e:AppException) {
+                    if(e.failure.code=="VIDEO_MODEL_THROTTLED") throw e
+                    if(!e.isEmptyModel()) throw e
+                    if(first == null) first = e
+                }
+            }
+        }
         try {
+            SwitchTiming.mark("provider_route video_tab_recovery")
             val query=mobileQuery(device)+tabQuery(request.vid)
             val keys=query.keys.toList()+"_rticket"
             val signed=signer.signMobileV5(query.mapValues { listOf(it.value) },null,now(),keys)
