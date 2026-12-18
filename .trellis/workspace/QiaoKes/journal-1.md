@@ -49,3 +49,25 @@
 ### Status
 
 [OK] **Completed**
+
+
+## Session 3: 投影仪播放现场验收
+<!-- trellis-session: v=2 fp=e2173b34575da6ae -->
+
+**Date**: 2026-12-19
+**Task**: 投影仪播放现场验收
+**Branch**: `main`
+
+### Summary
+
+补充官方 tab 身份的 MyDouyin 回退和脱敏路由诊断，核心与功能单测及三模块 Lint 通过，正式签名包覆盖安装到 VIDAA 投影仪。实际重试当前集和另一集仍为 HTTP 200 空响应，确认上游风控仍未解除，未将安装成功误报为播放成功。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `5bfa8d1` | 修复投影仪官方身份播放回退 |
+
+### Status
+
+[OK] **Completed**
