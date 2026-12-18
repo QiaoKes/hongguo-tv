@@ -56,7 +56,10 @@ object NetworkCrypto {
         val deflater = Deflater(if (level == -2) 1 else level, true)
         if (level == -2) deflater.setStrategy(Deflater.HUFFMAN_ONLY)
         val out = ByteArrayOutputStream()
-        out.write(byteArrayOf(31, -117, 8, 0, 0, 0, 0, 0, when (level) { 9 -> 2; 1 -> 4; else -> 0 }.toByte(), -1))
+        // Node's zlib.gzipSync, used by the reference client, emits OS=19.
+        // The marker is part of the signed body and must remain stable across
+        // the Android and JavaScript implementations.
+        out.write(byteArrayOf(31, -117, 8, 0, 0, 0, 0, 0, when (level) { 9 -> 2; 1 -> 4; else -> 0 }.toByte(), 19))
         try {
             deflater.setInput(data)
             deflater.finish()

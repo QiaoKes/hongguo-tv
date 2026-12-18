@@ -231,14 +231,25 @@ internal class NativePlaybackProviders(
         failure.httpStatus == 200 && failure.responseBytes == 0L
 
     suspend fun mobileDirectory(payload: JsonObject): JsonObject {
-        val device = mobileIdentity.get()
-        val body = NetworkCrypto.gzip(payload.toString().toByteArray())
-        val signed = signer.signMobileV5(mobileQuery(device).mapValues { listOf(it.value) }, body, now())
+        val seed = PassportDeviceCrypto.newDevice(now()).copy(
+            deviceId = PassportDeviceCrypto.randomId(), installId = PassportDeviceCrypto.randomId(),
+        )
+        val device = ProviderDevice(seed, "")
+        // The reference client's public preload call is a plain JSON POST.
+        // Its sorted Passport V5 signature covers those exact uncompressed
+        // bytes. The compressed MyDouyin profile is only for video_model.
+        val body = payload.toString().toByteArray()
+        val values = directoryQuery(device)
+        val stamp = now()
+        val signed = signer.signMobileV5(values.mapValues { listOf(it.value) }, body, stamp,
+            values.keys.toList().sorted() + "_rticket")
         val response = execute(
             "POST", "$PROVIDER_TAB_HOST/novel/player/multi_video_detail/preload/v1?${signed.query}",
             signed.headers + mapOf(
-                "User-Agent" to MOBILE_UA, "Content-Type" to "application/json; charset=utf-8",
-                "Content-Encoding" to "gzip", "Accept" to "application/json",
+                "User-Agent" to REGISTERED_UA, "Content-Type" to "application/json; charset=utf-8",
+                "Accept" to "application/json", "Accept-Encoding" to "identity",
+                "X-XS-From-Web" to "0", "Sdk-Version" to "2", "X-SS-DP" to "8662",
+                "X-Tt-Store-Region" to "cn", "X-Tt-Store-Region-Src" to "did",
             ),
             body, "series_directory", prefix = "DIRECTORY", timeoutMs = 6_000,
         )
@@ -248,7 +259,7 @@ internal class NativePlaybackProviders(
     private suspend fun mobileRequest(request:RuleRequest,device:ProviderDevice,host:String):List<RuleOption> {
         val body=NetworkCrypto.gzip(modelBody(request,1,relate=true))
         val signed=signer.signMobileV5(mobileQuery(device).mapValues { listOf(it.value) },body,now())
-        val response=execute("POST",host+"/novel/player/multi_video_model/${request.scene}/v1/?"+signed.query,signed.headers+mapOf("User-Agent" to MOBILE_UA,"Content-Type" to "application/json; charset=utf-8","Content-Encoding" to "gzip","Accept" to "application/json"),body,"multi_video_model",limit=2*1024*1024,timeoutMs=8_000)
+        val response=execute("POST",host+"/novel/player/multi_video_model/${request.scene}/v1?"+signed.query,signed.headers+mapOf("User-Agent" to MOBILE_UA,"Content-Type" to "application/json; charset=utf-8","Content-Encoding" to "gzip","Accept" to "application/json"),body,"multi_video_model",limit=2*1024*1024,timeoutMs=8_000)
         val root=parse(response.body,"multi_video_model","VIDEO_MODEL_JSON");checkBusiness(root,"multi_video_model")
         val data=root["data"] as? JsonObject;val rows=data?.get(request.contentType) as? JsonObject ?: data
         val entry=rows?.get(request.vid) as? JsonObject
@@ -265,14 +276,14 @@ internal class NativePlaybackProviders(
             "User-Agent" to MYDOUYIN_UA,
             "Content-Type" to "application/json; charset=utf-8",
             "Content-Encoding" to "gzip",
-            "Accept" to "application/json",
+            "Accept" to "application/json; charset=utf-8,application/x-protobuf",
             "X-SS-DP" to "8662",
             "Lc" to "101",
             "X-XS-From-Web" to "0",
             "X-Reading-Request" to "$stamp-${randomWords()[0] and Int.MAX_VALUE}",
         )
         val response = execute(
-            method = "POST", url = "$host/novel/player/multi_video_model/player/v1/?${signed.query}",
+            method = "POST", url = "$host/novel/player/multi_video_model/player/v1?${signed.query}",
             headers = headers, body = body, stage = "multi_video_model", limit = 2 * 1024 * 1024, timeoutMs = 8_000,
         )
         val root = parse(response.body, "multi_video_model", "VIDEO_MODEL_JSON")
@@ -456,13 +467,21 @@ private fun tabEnvelope(root:JsonObject,vid:String,exact:Boolean):JsonObject {
     if(exact && decodeModel(value)==null) throw providerFailure("VIDEO_MODEL_MISSING","video_tab")
     return buildJsonObject { put("data",buildJsonObject { put(vid,buildJsonObject { put("video_model",value) }) }) }
 }
-private fun modelBody(request:RuleRequest,level:Int,relate:Boolean=false,includeScene:Boolean=true,sceneOverride:String?=null):ByteArray=providerJson(buildJsonObject {
+private fun modelBody(request:RuleRequest,level:Int,relate:Boolean=false,includeScene:Boolean=true,sceneOverride:String?=null):ByteArray=buildJsonObject {
     put("biz_param",buildJsonObject { put("detail_page_version",0);put("device_level",level);put("disable_digg_stat",false);if(relate)put("disable_video_relate_book",false);put("need_all_video_definition",true);put("need_mp4_align",false);put("use_os_player",false);put("use_server_dns",false);put("video_platform",1024) })
     put("mixed_video_id_map",buildJsonObject { put(request.contentType,buildJsonArray { add(request.vid) }) });if(includeScene)put("dr_scene",sceneOverride ?: request.scene)
-})
+}.toString().toByteArray()
 private fun tabQuery(vid:String)=linkedMapOf("video_id" to vid,"video_id_type" to "0","device_level" to "1","need_all_video_definition" to "1","need_mp4_align" to "0","use_os_player" to "0","video_platform" to "1024","source" to "0","from_video_id" to "")
 private fun legacyQuery(device:ProviderDevice)=linkedMapOf("ac" to "wifi","aid" to "8662","app_name" to "novelread","channel" to "update_64","cdid" to device.passport.cdid,"device_brand" to "Redmi","device_id" to device.passport.deviceId,"device_platform" to "android","device_type" to "25053RT47C","dpi" to "520","dragon_device_type" to "phone","host_abi" to "arm64-v8a","iid" to device.passport.installId,"is_android_pad_screen" to "0","language" to "zh","manifest_version_code" to "71332","need_personal_recommend" to "1","os" to "android","os_api" to "36","os_version" to "16","resolution" to "1280*2772","player_so_load" to "1","pv_player" to "71332","ssmix" to "a","update_version_code" to "71332","version_code" to "71332","version_name" to "7.1.3.32","compliance_status" to "0")
 private fun registeredQuery(device:ProviderDevice)=linkedMapOf("aid" to "8662","app_name" to "novelread","version_code" to "73532","version_name" to "7.3.5.32","manifest_version_code" to "73532","update_version_code" to "73532","channel" to "update_64","device_platform" to "android","os" to "android","ssmix" to "a","device_type" to "25053RT47C","device_brand" to "Redmi","language" to "zh","os_api" to "36","os_version" to "16","resolution" to "1280*2772","dpi" to "520","ac" to "wifi","device_id" to device.passport.deviceId,"iid" to device.passport.installId)
+private fun directoryQuery(device:ProviderDevice)=linkedMapOf(
+    "ac" to "wifi", "aid" to "8662", "app_name" to "novelread", "channel" to "update_64",
+    "device_brand" to "Redmi", "device_id" to device.passport.deviceId, "device_platform" to "android",
+    "device_type" to "25053RT47C", "dpi" to "520", "iid" to device.passport.installId,
+    "language" to "zh", "manifest_version_code" to "73532", "os" to "android", "os_api" to "36",
+    "os_version" to "16", "resolution" to "1280*2772", "ssmix" to "a", "update_version_code" to "73532",
+    "version_code" to "73532", "version_name" to "7.3.5.32",
+)
 private fun mobileQuery(device:ProviderDevice)=linkedMapOf("aid" to "8662","app_name" to "novelread","version_code" to "74332","version_name" to "7.4.3.32","manifest_version_code" to "74332","channel" to "vivo_8662_64","device_platform" to "android","device_type" to "PGT-AN10","os_version" to "12","update_version_code" to "74332","iid" to device.passport.installId,"cdid" to device.passport.cdid,"device_id" to device.passport.deviceId)
 private fun myDouyinQuery(device:ProviderDevice)=linkedMapOf(
     "device_platform" to "android", "os" to "android", "ssmix" to "a", "cdid" to device.passport.cdid,
