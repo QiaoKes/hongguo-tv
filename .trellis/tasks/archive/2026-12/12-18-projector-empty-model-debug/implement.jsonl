@@ -1,0 +1,5 @@
+{"file":".trellis/spec/android/playback-and-media.md","reason":"Provider recovery, anonymous identity, typed empty response and media preparation contracts."}
+{"file":".trellis/spec/android/player-completion-and-diagnostics.md","reason":"Automatic failure stop and diagnostic evidence contract."}
+{"file":"core/src/main/kotlin/rocks/aston/hongguotv/core/rules/NativePlaybackProviders.kt","reason":"Current request stages and fallback implementation under investigation."}
+{"file":"core/src/main/kotlin/rocks/aston/hongguotv/core/rules/NativePlaybackResolver.kt","reason":"Provider ordering, budgets and typed fallback policy."}
+{"file":"feature/src/main/kotlin/rocks/aston/hongguotv/feature/player/PlayerViewModel.kt","reason":"Playback preparation failure handling and no-auto-advance behavior."}

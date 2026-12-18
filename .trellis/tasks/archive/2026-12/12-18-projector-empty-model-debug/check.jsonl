@@ -1,0 +1,3 @@
+{"file":"core/src/test/kotlin/rocks/aston/hongguotv/core/rules/ProviderModelTest.kt","reason":"Regression coverage for provider response classification and fallback."}
+{"file":"core/src/test/kotlin/rocks/aston/hongguotv/core/rules/ProviderSequenceTest.kt","reason":"Resolver ordering and bounded source progression assertions."}
+{"file":"feature/src/test/kotlin/rocks/aston/hongguotv/feature/player/PlayerViewModelTest.kt","reason":"Automatic failed episode stop and healthy continuation coverage."}
