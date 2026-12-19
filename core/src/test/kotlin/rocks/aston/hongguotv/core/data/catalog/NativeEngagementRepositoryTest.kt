@@ -61,6 +61,39 @@ class NativeEngagementRepositoryTest {
         }
     }
 
+    @Test fun malformedMobileDirectoryFallsBackToLegacyRead() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody(
+                """{"code":0,"data":{"1":{"video_data":{"series_id":"1","video_list":[{"vid":"12","digged_count":5,"comment_count":6}]}}}}"""
+            ))
+            val api = HongguoApi(SignedApiClient(apiBase = server.url("/").toString().trimEnd('/')))
+            val repo = NativeEngagementRepository(api, credentials, { context }) {
+                throw AppException(AppFailure(FailureKind.INVALID_DATA, "malformed", code = "DIRECTORY_JSON", httpStatus = 200, responseBytes = 17))
+            }
+            val counts = repo.engagement(context, "1", "12")
+            assertEquals(5L, counts.likes)
+            assertEquals(6L, counts.comments)
+            assertEquals(1, server.requestCount)
+        }
+    }
+
+    @Test fun mobileBusinessFailureDoesNotFallBackToLegacyRead() = runBlocking {
+        MockWebServer().use { server ->
+            val api = HongguoApi(SignedApiClient(apiBase = server.url("/").toString().trimEnd('/')))
+            val repo = NativeEngagementRepository(api, credentials, { context }) {
+                throw AppException(AppFailure(FailureKind.BUSINESS, "blocked", code = "RISK_CONTROL"))
+            }
+            try {
+                repo.engagement(context, "1", "12")
+                fail("Expected provider business failure")
+            } catch (error: AppException) {
+                assertEquals(FailureKind.BUSINESS, error.failure.kind)
+                assertEquals("RISK_CONTROL", error.failure.code)
+            }
+            assertEquals(0, server.requestCount)
+        }
+    }
+
     @Test fun mutationsRejectMissingNullAndMalformedSuccessCodes()=runBlocking {
         listOf("""{"message":"success","data":{}}""","""{"code":null}""","""{"code":""}""","""{"code":{}}""","""{"code":[]}""").forEach {
             assertRejected(it,FailureKind.INVALID_DATA)

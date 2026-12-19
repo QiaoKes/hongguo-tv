@@ -34,9 +34,26 @@ class NativeEngagementRepository internal constructor(
         catch(e:CancellationException) { throw e } catch(_:Exception) { remote.fence(context);out }
     }
     private suspend fun engagementVideo(context: RequestContext, id: String): JsonObject {
-        val payload = remote.mobilePreload(context, id, mobileDirectory)
-            ?: remote.post(context, "/novel/player/multi_video_detail/preload/v1", preloadBody(id))
+        val payload = try {
+            remote.mobilePreload(context, id, mobileDirectory)
+        } catch (error: AppException) {
+            // Engagement counts are optional metadata. The mobile provider is
+            // preferred, but an empty or malformed directory must not make the
+            // action rail disappear when the signed catalog preload still works.
+            // Keep business, authentication and signature failures visible.
+            if (!error.canFallbackEngagementDirectory()) throw error
+            remote.fence(context)
+            null
+        } ?: remote.post(context, "/novel/player/multi_video_detail/preload/v1", preloadBody(id))
         return payload.data().o(id).o("video_data")
+    }
+
+    private fun AppException.canFallbackEngagementDirectory(): Boolean {
+        val failure = failure
+        if (failure.kind != FailureKind.INVALID_DATA) return false
+        val code = failure.code.orEmpty()
+        return code == "DIRECTORY_EMPTY" || code == "DIRECTORY_JSON" ||
+            (code == "EMPTY_RESPONSE" && failure.httpStatus == 200 && failure.responseBytes == 0L)
     }
 
     override suspend fun discussions(context:RequestContext,query:DiscussionQuery,cursor:PageCursor?):DiscussionPage {
