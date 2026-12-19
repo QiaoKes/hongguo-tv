@@ -22,6 +22,9 @@ internal const val PROVIDER_MULTI_PATH = "/novel/player/multi_video_model/v1/"
 internal const val PROVIDER_SINGLE_PATH = "/novel/player/video_model/v1/"
 internal const val PROVIDER_TAB_PATH = "/reading/bookapi/video_tab/multi_video_model/v1/"
 internal const val PROVIDER_TAB_HOST = "https://api5-normal-sinfonlineb.fqnovel.com"
+// Public series metadata uses the Passport API origin.  The reference client
+// keeps this separate from the sinfonlineb video-model origin.
+internal const val PROVIDER_DIRECTORY_HOST = "https://api5-normal-lq.fqnovel.com"
 internal const val PROVIDER_LEGACY_SINGLE_HOST = "https://api5-normal-sinfonlinea.fqnovel.com"
 /** Ordered playback model routes used by the current mobile client. */
 private val MOBILE_MODEL_HOSTS = listOf(
@@ -240,20 +243,56 @@ internal class NativePlaybackProviders(
         // bytes. The compressed MyDouyin profile is only for video_model.
         val body = payload.toString().toByteArray()
         val values = directoryQuery(device)
+        return try {
+            directoryRequest(PROVIDER_DIRECTORY_HOST, "/novel/player/multi_video_detail/preload/v1", values, body)
+        } catch (preloadError: AppException) {
+            // The reference client falls back when preload is empty, malformed,
+            // or rejected.  video_detail has a different response envelope,
+            // so normalize it to the app-directory shape consumed by parsing.
+            val id = payload["series_id"]?.jsonPrimitive?.contentOrNull
+                ?: throw preloadError
+            val singleBody = buildJsonObject {
+                put("series_id", id)
+                put("biz_param", buildJsonObject {
+                    put("caller_scene", "single_col")
+                    put("detail_page_version", 0)
+                    put("from_video_id", "")
+                    put("need_all_video_definition", false)
+                    put("need_mp4_align", false)
+                    put("source", 4)
+                    put("video_id_type", 1)
+                })
+            }.toString().toByteArray()
+            val single = directoryRequest(PROVIDER_DIRECTORY_HOST, "/novel/player/video_detail/v1/", directoryQuery(device), singleBody)
+            normalizeSingleDirectory(single, id)
+        }
+    }
+
+    private suspend fun directoryRequest(host: String, path: String, values: Map<String, String>, body: ByteArray): JsonObject {
         val stamp = now()
         val signed = signer.signMobileV5(values.mapValues { listOf(it.value) }, body, stamp,
             values.keys.toList().sorted() + "_rticket")
         val response = execute(
-            "POST", "$PROVIDER_TAB_HOST/novel/player/multi_video_detail/preload/v1?${signed.query}",
+            "POST", "$host$path?${signed.query}",
             signed.headers + mapOf(
                 "User-Agent" to REGISTERED_UA, "Content-Type" to "application/json; charset=utf-8",
                 "Accept" to "application/json", "Accept-Encoding" to "identity",
                 "X-XS-From-Web" to "0", "Sdk-Version" to "2", "X-SS-DP" to "8662",
                 "X-Tt-Store-Region" to "cn", "X-Tt-Store-Region-Src" to "did",
-            ),
-            body, "series_directory", prefix = "DIRECTORY", timeoutMs = 6_000,
+            ), body, "series_directory", prefix = "DIRECTORY", timeoutMs = 6_000,
         )
         return parse(response.body, "series_directory", "DIRECTORY_JSON")
+    }
+
+    private fun normalizeSingleDirectory(root: JsonObject, id: String): JsonObject {
+        val entry = root["data"] as? JsonObject
+            ?: throw providerFailure("DIRECTORY_JSON", "series_directory")
+        if (entry["video_data"] !is JsonObject)
+            throw providerFailure("DIRECTORY_JSON", "series_directory")
+        return buildJsonObject {
+            root.forEach { (key, value) -> if (key != "data") put(key, value) }
+            put("data", buildJsonObject { put(id, entry) })
+        }
     }
 
     private suspend fun mobileRequest(request:RuleRequest,device:ProviderDevice,host:String):List<RuleOption> {

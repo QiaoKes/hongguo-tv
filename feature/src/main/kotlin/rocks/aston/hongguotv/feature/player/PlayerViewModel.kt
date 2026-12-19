@@ -513,7 +513,21 @@ class PlayerViewModel(
                             currentCoroutineContext().ensureActive()
                             null
                         }
-                        (joined ?: directory(context, intent, refresh = preservePause)).also { SwitchTiming.mark("directory") }
+                        try {
+                            (joined ?: directory(context, intent, refresh = preservePause)).also { SwitchTiming.mark("directory") }
+                        } catch (error: Exception) {
+                            // Recommendation cards already contain a verified first
+                            // video ID. The reference client starts that video even
+                            // when the optional full-directory metadata request is
+                            // empty. Keep the card usable and stop safely at EOF.
+                            val card = intent.drama
+                            val vid = card?.videoId
+                            if (intent.kind == PlayIntentKind.RECOMMENDATION &&
+                                !vid.isNullOrEmpty() && vid.length <= 32 && vid.all { it in '0'..'9' } && vid.any { it != '0' }) {
+                                val episode = Episode(1, vid)
+                                SeriesDetail(card.copy(videoId = vid, videoIds = card.videoIds.ifEmpty { listOf(vid) }), listOf(episode))
+                            } else throw error
+                        }
                     }
                     ensureCurrent(revision, context)
                     val episodes = detail.episodes.ifEmpty { detail.drama.videoIds.mapIndexed { index, id -> Episode(index+1,id) } }
