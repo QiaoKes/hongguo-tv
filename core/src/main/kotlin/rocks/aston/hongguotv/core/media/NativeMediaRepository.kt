@@ -242,8 +242,7 @@ class NativeMediaRepository(
         val started = nowMs()
         val request = record.request
         val resolve = ResolveRequest(request.context, request.videoId, request.codecMode, request.contentType,
-            request.seriesId, request.quality, request.allowQualityFallback,
-            providerScene = if (request.purpose == MediaPurpose.PREFETCH) "preload" else "player")
+            request.seriesId, request.quality, request.allowQualityFallback)
         resolver.openSequence(resolve).use { sequence ->
             var previous: AppFailure? = null
             while (true) {

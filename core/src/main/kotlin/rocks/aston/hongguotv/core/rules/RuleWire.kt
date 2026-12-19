@@ -31,7 +31,7 @@ fun interface RuleHttpTransport { fun execute(request: RuleHttpRequest): RuleHtt
 
 internal enum class RuleFaultKind { INPUT, BUSINESS, UPSTREAM, EXECUTION, ABI, VALIDATION, STORAGE }
 internal class RuleFault(val kind: RuleFaultKind, val code: String, val stage: String = "resolver_profile") : Exception(code)
-internal data class RuleRequest(val vid: String, val codecMode: String, val contentType: String, val scene: String = "player") {
+internal data class RuleRequest(val vid: String, val codecMode: String, val contentType: String) {
     fun json(): String {
         if (!Regex("[0-9]{1,32}").matches(vid) || !Regex("[0-9]{1,16}").matches(contentType)) throw RuleFault(RuleFaultKind.INPUT, "INVALID_REQUEST")
         return RuleJson.canonical(buildJsonObject { put("vid", vid); put("codec_mode", codecMode); put("content_type", contentType) }).also { require(it.toByteArray().size <= RuleLimits.REQUEST) }

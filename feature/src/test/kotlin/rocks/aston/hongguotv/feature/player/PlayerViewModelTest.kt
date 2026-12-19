@@ -128,6 +128,54 @@ class PlayerViewModelTest {
     }
     private fun detail(id:String) = SeriesDetail(Drama(id,"Title $id",episodeCount = 2),listOf(Episode(1,id+"1"),Episode(2,id+"2")))
 
+    @Test fun resumeUsesSavedVideoWhenDirectoryIsEmpty() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val engine = Engine()
+        val media = Media()
+        val library = Library(guest)
+        val series = object : SeriesRepository {
+            override suspend fun detail(context: RequestContext, seriesId: String, contentType: String): SeriesDetail =
+                throw AppException(AppFailure(FailureKind.INVALID_DATA, "empty", code = "DIRECTORY_EMPTY"))
+            override suspend fun seasons(context: RequestContext, seriesId: String) = emptyList<SeriesSeason>()
+            override suspend fun nextSeason(context: RequestContext, seriesId: String): SeriesSeason? = null
+            override suspend fun continuation(context: RequestContext, seriesId: String) =
+                SeasonContinuation(1, null, SeasonContinuationSource.PRIMARY_SELECTOR, true, true)
+        }
+        val vm = PlayerViewModel(engine, media, series, unused(), library, unused(), Settings(), Accounts(), Input(), unused(), { testScheduler.currentTime }, { 1_000_000 + testScheduler.currentTime })
+        val store = ViewModelStore().apply { put("player", vm) }
+        try {
+            vm.open(PlayIntent("10", kind = PlayIntentKind.RESUME, episodeIndex = 4, videoId = "7700000000000000004", startPositionMs = 34_000, drama = Drama("10", "History", episodeCount = 4)))
+            runCurrent()
+            assertEquals("7700000000000000004", media.leases.single().video)
+            assertEquals(4, vm.state.value.episode?.index)
+            assertEquals(34_000, engine.state.value.positionMs)
+        } finally { store.clear(); runCurrent(); Dispatchers.resetMain() }
+    }
+
+    @Test fun resumeDoesNotUseSavedVideoForBusinessDirectoryFailure() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val engine = Engine()
+        val media = Media()
+        val library = Library(guest)
+        val series = object : SeriesRepository {
+            override suspend fun detail(context: RequestContext, seriesId: String, contentType: String): SeriesDetail =
+                throw AppException(AppFailure(FailureKind.BUSINESS, "blocked", code = "VIDEO_BLOCKED"))
+            override suspend fun seasons(context: RequestContext, seriesId: String) = emptyList<SeriesSeason>()
+            override suspend fun nextSeason(context: RequestContext, seriesId: String): SeriesSeason? = null
+            override suspend fun continuation(context: RequestContext, seriesId: String) =
+                SeasonContinuation(1, null, SeasonContinuationSource.PRIMARY_SELECTOR, true, true)
+        }
+        val vm = PlayerViewModel(engine, media, series, unused(), library, unused(), Settings(), Accounts(), Input(), unused(), { testScheduler.currentTime }, { 1_000_000 + testScheduler.currentTime })
+        val store = ViewModelStore().apply { put("player", vm) }
+        try {
+            vm.open(PlayIntent("10", kind = PlayIntentKind.RESUME, episodeIndex = 4, videoId = "7700000000000000004", drama = Drama("10", "History", episodeCount = 4)))
+            runCurrent()
+            assertTrue(media.leases.isEmpty())
+            assertEquals(FailureKind.BUSINESS, vm.state.value.failure?.kind)
+            assertEquals("VIDEO_BLOCKED", vm.state.value.failure?.code)
+        } finally { store.clear(); runCurrent(); Dispatchers.resetMain() }
+    }
+
     @Test fun automaticEpisodeFailureStopsAtCurrentEpisodeWithoutAdvancingAgain() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val engine = Engine()

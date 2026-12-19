@@ -9,6 +9,7 @@ import java.net.URLDecoder
 import java.util.Base64
 import rocks.aston.hongguotv.core.network.NetworkCrypto
 import rocks.aston.hongguotv.core.model.AppException
+import rocks.aston.hongguotv.core.data.catalog.preloadBody
 
 class ProviderModelTest {
     // Providers cross real IO dispatchers; their timeout clocks must share real time.
@@ -46,6 +47,37 @@ class ProviderModelTest {
     @Test fun `codec fallback replaces only codec fields and preserves signed query bytes`() {
         val raw="https://api.fqnovel.com/model?Sig=a%2fb&dup=1&codec%5Ftype=2&dup=2&force_codec=bytevc2&empty="
         assertEquals("https://api.fqnovel.com/model?Sig=a%2fb&dup=1&dup=2&empty=&codec_type=0&force_codec=h264",fallbackCodecUrl(raw,"codec_type=0&force_codec=h264"))
+    }
+
+    @Test fun `directory request keeps passport headers and signs the exact plain body`() = runBlocking {
+        val requests = mutableListOf<RuleHttpRequest>()
+        val transport = RuleHttpTransport { request ->
+            requests += request
+            RuleHttpResponse(200, """{"code":"0","data":{}}""".toByteArray())
+        }
+        val body = preloadBody("1").toString().toByteArray()
+        NativePlaybackProviders(transport, now = { 1_700_000_000_000L }).use { providers ->
+            providers.mobileDirectory(preloadBody("1"))
+        }
+        val request = requests.single()
+        val uri = URI(request.url)
+        assertEquals("POST", request.method)
+        assertEquals("/novel/player/multi_video_detail/preload/v1", uri.path)
+        assertArrayEquals(body, request.body)
+        assertEquals("application/json; charset=utf-8", request.headers["Content-Type"])
+        assertEquals("application/json", request.headers["Accept"])
+        assertEquals("6031190", request.headers["Passport-Sdk-Version"])
+        assertEquals("8662", request.headers["X-SS-DP"])
+        assertEquals("2", request.headers["Sdk-Version"])
+        assertEquals("0", request.headers["X-XS-From-Web"])
+        assertEquals("cn", request.headers["X-Tt-Store-Region"])
+        assertEquals("did", request.headers["X-Tt-Store-Region-Src"])
+        assertEquals(
+            NetworkCrypto.hex(NetworkCrypto.hash("md5", body)).uppercase(java.util.Locale.ROOT),
+            request.headers["X-SS-STUB"],
+        )
+        val query = URLDecoder.decode(uri.rawQuery, "UTF-8")
+        assertTrue("query=$query", query.contains("_rticket="))
     }
 
     @Test fun `tab reuses only its anonymous identity and allowlisted registration cookies`()=runBlocking {
@@ -135,6 +167,40 @@ class ProviderModelTest {
         assertTrue(requests.drop(1).all { URLDecoder.decode(URI(it.url).rawQuery,"UTF-8").contains("device_id=111") })
     }
 
+    @Test fun `mobile V5 keeps player route and scene`() = runBlocking {
+        val requests = mutableListOf<RuleHttpRequest>()
+        val transport = RuleHttpTransport { request ->
+            requests += request
+            if (request.url.contains("device_register")) {
+                RuleHttpResponse(200, """{"device_id_str":"111","install_id_str":"222"}""".toByteArray())
+            } else RuleHttpResponse(200, envelope().toByteArray())
+        }
+        NativePlaybackProviders(transport).use { providers ->
+            providers.mobile(RuleRequest("123", "default", "1004"))
+        }
+        val model = requests.single { it.method == "POST" && !it.url.contains("device_register") }
+        assertEquals("/novel/player/multi_video_model/player/v1", URI(model.url).path)
+        assertEquals("player", NetworkCrypto.gunzip(model.body).toString(Charsets.UTF_8).substringAfter("dr_scene\":\"").substringBefore('"'))
+    }
+
+    @Test fun `whitespace HTTP 200 V5 response still reaches alternate host`() = runBlocking {
+        val requests = mutableListOf<RuleHttpRequest>()
+        val transport = RuleHttpTransport { request ->
+            requests += request
+            if (request.url.contains("device_register")) {
+                RuleHttpResponse(200, """{"device_id_str":"111","install_id_str":"222"}""".toByteArray())
+            } else if (URI(request.url).host == "api5-normal-sinfonlineb.fqnovel.com") {
+                RuleHttpResponse(200, " \n".toByteArray())
+            } else RuleHttpResponse(200, envelope().toByteArray())
+        }
+        NativePlaybackProviders(transport).use { providers ->
+            assertEquals(1, providers.mobile(RuleRequest("123", "default", "1004")).size)
+        }
+        val model = requests.filter { it.method == "POST" && !it.url.contains("device_register") }
+        assertEquals("api5-normal-sinfonlineb.fqnovel.com", URI(model[0].url).host)
+        assertEquals("api5-normal-sinfonlinea.fqnovel.com", URI(model[1].url).host)
+    }
+
     @Test fun `tab and V5 profiles register independently`() = runBlocking {
         var registrations = 0
         val transport = RuleHttpTransport { request ->
@@ -194,13 +260,13 @@ class ProviderModelTest {
             if(request.url.contains("device_register")) { registrations++;RuleHttpResponse(200,"""{"device_id_str":"${100+registrations}","install_id_str":"${200+registrations}"}""".toByteArray()) }
             else { models++;if(models<4)RuleHttpResponse(200,byteArrayOf()) else RuleHttpResponse(200,envelope().toByteArray()) }
         }
-        NativePlaybackProviders(transport).use { try { it.registeredLegacy(RuleRequest("123","default","1004")); fail("empty model accepted") } catch (_: AppException) {} }
-        assertEquals(1,registrations);assertEquals(2,models)
+        NativePlaybackProviders(transport).use { assertEquals(1, it.registeredLegacy(RuleRequest("123","default","1004")).size) }
+        assertEquals(2,registrations);assertEquals(4,models)
         val modelRequests=requests.filter { !it.url.contains("device_register") }
-        assertEquals(listOf("101","101"),modelRequests.map { URI(it.url).rawQuery.substringAfter("device_id=").substringBefore('&') })
-        assertEquals(listOf("api5-normal-sinfonlineb.fqnovel.com","api5-normal-hl.fqnovel.com"),modelRequests.map { URI(it.url).host })
+        assertEquals(listOf("101","101","102","102"),modelRequests.map { URI(it.url).rawQuery.substringAfter("device_id=").substringBefore('&') })
+        assertEquals(listOf("api5-normal-sinfonlineb.fqnovel.com","api5-normal-hl.fqnovel.com","api5-normal-sinfonlineb.fqnovel.com","api5-normal-hl.fqnovel.com"),modelRequests.map { URI(it.url).host })
         assertTrue(modelRequests.all { !it.headers.containsKey("Content-Encoding") && !it.headers.containsKey("Cookie") })
-        assertEquals(listOf(null,"close"),modelRequests.map { it.headers["Connection"] })
+        assertEquals(listOf(null,"close",null,"close"),modelRequests.map { it.headers["Connection"] })
     }
 
     @Test fun `single empty response stops without refreshing identity`()=runBlocking {

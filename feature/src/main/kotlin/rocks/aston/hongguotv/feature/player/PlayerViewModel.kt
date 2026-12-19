@@ -515,17 +515,26 @@ class PlayerViewModel(
                         }
                         try {
                             (joined ?: directory(context, intent, refresh = preservePause)).also { SwitchTiming.mark("directory") }
+                        } catch (cancel: CancellationException) {
+                            throw cancel
                         } catch (error: Exception) {
-                            // Recommendation cards already contain a verified first
-                            // video ID. The reference client starts that video even
-                            // when the optional full-directory metadata request is
-                            // empty. Keep the card usable and stop safely at EOF.
+                            // Recommendation cards and history entries can carry a
+                            // verified video ID. Use that identity only when the
+                            // directory really was an empty HTTP 200 response.
+                            // Business, auth, lock and malformed-data failures must
+                            // remain visible to the caller.
+                            if (!isEmptyDirectoryFailure(error)) throw error
                             val card = intent.drama
-                            val vid = card?.videoId
-                            if (intent.kind == PlayIntentKind.RECOMMENDATION &&
+                            val vid = intent.videoId ?: card?.videoId
+                            val index = intent.episodeIndex?.takeIf { it > 0 } ?: 1
+                            if (intent.kind in setOf(PlayIntentKind.RECOMMENDATION, PlayIntentKind.RESUME) &&
                                 !vid.isNullOrEmpty() && vid.length <= 32 && vid.all { it in '0'..'9' } && vid.any { it != '0' }) {
-                                val episode = Episode(1, vid)
-                                SeriesDetail(card.copy(videoId = vid, videoIds = card.videoIds.ifEmpty { listOf(vid) }), listOf(episode))
+                                val episode = Episode(index, vid)
+                                SeriesDetail(card?.copy(
+                                    videoId = vid,
+                                    videoIds = card.videoIds.ifEmpty { listOf(vid) },
+                                    episodeCount = maxOf(card.episodeCount, index),
+                                ) ?: Drama(intent.seriesId, "未命名短剧", videoId = vid, videoIds = listOf(vid), episodeCount = index), listOf(episode))
                             } else throw error
                         }
                     }
@@ -1149,6 +1158,11 @@ class PlayerViewModel(
     }
     fun clearNotice() { mutableState.update { it.copy(notice = null) } }
     private fun notice(error: Throwable) { mutableState.update { it.copy(notice = safeFailure(error)) } }
+    private fun isEmptyDirectoryFailure(error: Throwable): Boolean {
+        val failure = (error as? AppException)?.failure ?: return false
+        if (failure.code == "DIRECTORY_EMPTY") return true
+        return failure.code == "EMPTY_RESPONSE" && failure.httpStatus == 200 && failure.responseBytes == 0L
+    }
     private fun safeFailure(error: Throwable): AppFailure = (error as? AppException)?.failure ?: AppFailure(FailureKind.BUSINESS,"操作失败，请重试",retryable = true)
     suspend fun beforeAccountChange() {
         renewal?.cancel()

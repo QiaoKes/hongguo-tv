@@ -15,7 +15,6 @@ data class ResolveRequest(
     val seriesId: String? = null,
     val requestedQuality: String? = null,
     val allowQualityFallback: Boolean = true,
-    val providerScene: String = "player",
 )
 
 /** Secret-bearing rule result. Only rules/media consume this; never publish in playback UI state. */

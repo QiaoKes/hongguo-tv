@@ -99,7 +99,6 @@ internal class NativePlaybackProviders(
     // profile is reused throughout one bounded resolver attempt.
     private val tabIdentity = ProviderIdentity(scope, { register() }, now)
     private val v5Identity = ProviderIdentity(scope, { register() }, now)
-    private val mobileIdentity get() = v5Identity
     private val legacyIdentity = ProviderIdentity(scope, { register() }, now)
     private val singleIdentity = ProviderIdentity(scope, { register() }, now)
 
@@ -183,7 +182,7 @@ internal class NativePlaybackProviders(
     }
 
     suspend fun mobile(request: RuleRequest): List<RuleOption> {
-        val device = mobileIdentity.get()
+        val device = v5Identity.get()
         var first: AppException? = null
         for((index,host) in MOBILE_MODEL_HOSTS.withIndex()) {
             SwitchTiming.mark("provider_route mobile_v5 ordinal=${index + 1}")
@@ -230,8 +229,11 @@ internal class NativePlaybackProviders(
         throw first ?: providerFailure("VIDEO_MODEL_EMPTY", "multi_video_model", status = 200, responseBytes = 0)
     }
 
+    // Upstream can return either a zero-byte body or a body containing only
+    // whitespace with HTTP 200. Both mean the same empty model and must keep
+    // the bounded V5 -> MyDouyin -> video_tab recovery chain alive.
     private fun AppException.isEmptyModel() = failure.code in setOf("VIDEO_MODEL_EMPTY", "VIDEO_TAB_EMPTY") &&
-        failure.httpStatus == 200 && failure.responseBytes == 0L
+        failure.httpStatus == 200
 
     suspend fun mobileDirectory(payload: JsonObject): JsonObject {
         val seed = PassportDeviceCrypto.newDevice(now()).copy(
@@ -277,7 +279,7 @@ internal class NativePlaybackProviders(
             signed.headers + mapOf(
                 "User-Agent" to REGISTERED_UA, "Content-Type" to "application/json; charset=utf-8",
                 "Accept" to "application/json", "Accept-Encoding" to "identity",
-                "X-XS-From-Web" to "0", "Sdk-Version" to "2", "X-SS-DP" to "8662",
+                "X-XS-From-Web" to "0", "Sdk-Version" to "2", "Passport-Sdk-Version" to "6031190", "X-SS-DP" to "8662",
                 "X-Tt-Store-Region" to "cn", "X-Tt-Store-Region-Src" to "did",
             ), body, "series_directory", prefix = "DIRECTORY", timeoutMs = 6_000,
         )
@@ -296,9 +298,10 @@ internal class NativePlaybackProviders(
     }
 
     private suspend fun mobileRequest(request:RuleRequest,device:ProviderDevice,host:String):List<RuleOption> {
-        val body=NetworkCrypto.gzip(modelBody(request,1,relate=true))
+        val body=NetworkCrypto.gzip(modelBody(request,1,relate=true,scene="player"))
         val signed=signer.signMobileV5(mobileQuery(device).mapValues { listOf(it.value) },body,now())
-        val response=execute("POST",host+"/novel/player/multi_video_model/${request.scene}/v1?"+signed.query,signed.headers+mapOf("User-Agent" to MOBILE_UA,"Content-Type" to "application/json; charset=utf-8","Content-Encoding" to "gzip","Accept" to "application/json"),body,"multi_video_model",limit=2*1024*1024,timeoutMs=8_000)
+        // Foreground playback and prefetch share the official player route and body scene.
+        val response=execute("POST",host+"/novel/player/multi_video_model/player/v1?"+signed.query,signed.headers+mapOf("User-Agent" to MOBILE_UA,"Content-Type" to "application/json; charset=utf-8","Content-Encoding" to "gzip","Accept" to "application/json"),body,"multi_video_model",limit=2*1024*1024,timeoutMs=8_000)
         val root=parse(response.body,"multi_video_model","VIDEO_MODEL_JSON");checkBusiness(root,"multi_video_model")
         val data=root["data"] as? JsonObject;val rows=data?.get(request.contentType) as? JsonObject ?: data
         val entry=rows?.get(request.vid) as? JsonObject
@@ -307,7 +310,7 @@ internal class NativePlaybackProviders(
     }
 
     private suspend fun myDouyinRequest(request: RuleRequest, device: ProviderDevice, host: String): List<RuleOption> {
-        val body = NetworkCrypto.gzip(modelBody(request, 1, relate = true, sceneOverride = "player"))
+        val body = NetworkCrypto.gzip(modelBody(request, 1, relate = true, scene = "player"))
         val values = myDouyinQuery(device)
         val stamp = now()
         val signed = signer.signMyDouyinV5(values.mapValues { listOf(it.value) }, body, stamp)
@@ -336,17 +339,27 @@ internal class NativePlaybackProviders(
 
     suspend fun registeredLegacy(request:RuleRequest):List<RuleOption> {
         var last:AppException?=null
-        val device = legacyIdentity.get()
-        for((index,host) in listOf(PROVIDER_TAB_HOST,"https://api5-normal-hl.fqnovel.com").withIndex()) {
-            try { return legacyRequest(request,device,host+PROVIDER_MULTI_PATH,true,true,index>0) }
-            catch(e:AppException) { last=e;if(!providerFreshRetryable(e.failure)) throw e }
+        var device = legacyIdentity.get()
+        val hosts = listOf(PROVIDER_TAB_HOST,"https://api5-normal-hl.fqnovel.com")
+        // The reference client gives the legacy POST fallback one fresh
+        // identity after both hosts reject the first identity. Keep the total
+        // bounded to two rounds and two hosts per round.
+        repeat(2) { round ->
+            for((index,host) in hosts.withIndex()) {
+                try { return legacyRequest(request,device,host+PROVIDER_MULTI_PATH,true,true,index>0) }
+                catch(e:AppException) {
+                    last=e
+                    if(!providerFreshRetryable(e.failure)) throw e
+                }
+            }
+            if (round == 0) device = legacyIdentity.refreshAfterEmpty(device)
         }
         throw last ?: providerFailure("VIDEO_MODEL_EMPTY","multi_video_model")
     }
 
     private suspend fun legacyRequest(request:RuleRequest,device:ProviderDevice,endpoint:String,signed:Boolean,plain:Boolean,fresh:Boolean):List<RuleOption> {
         val stamp=now();val query=legacyQuery(device)+("_rticket" to stamp.toString())
-        val raw=modelBody(request,if(plain) 3 else 1, includeScene = false);val body=if(plain) raw else NetworkCrypto.gzip(raw)
+        val raw=modelBody(request,if(plain) 3 else 1);val body=if(plain) raw else NetworkCrypto.gzip(raw)
         val signature=if(signed) signer.signLegacy(query.mapValues { listOf(it.value) },body,stamp,device.passport.deviceId) else PassportSigner.SignedRequest(WireEncoding.query(query.mapValues { listOf(it.value) }),emptyMap())
         val headers=signature.headers+mapOf("User-Agent" to PLAYBACK_UA,"Accept" to "application/json; charset=utf-8,application/x-protobuf","Content-Type" to if(plain) "application/json; charset=UTF-8" else "application/json; charset=utf-8")+
             (if(plain) mapOf("Passport-Sdk-Version" to "50561","X-Tt-Request-Tag" to "t=0;n=0","X-Vc-Bdturing-Sdk-Version" to "3.7.2.cn") else mapOf("Content-Encoding" to "gzip"))+(if(fresh) mapOf("Connection" to "close") else emptyMap())
@@ -356,22 +369,19 @@ internal class NativePlaybackProviders(
 
     suspend fun registeredSingle(request:RuleRequest):List<RuleOption> {
         val device=singleIdentity.get()
-        try {
-                val body=providerJson(buildJsonObject { put("video_id",request.vid);put("content_type",1);put("biz_param",buildJsonObject { put("need_all_video_definition",true);put("video_platform",3) }) })
-                val signed=signer.signSingleRegistered(registeredQuery(device).mapValues { listOf(it.value) },body,now())
-                val response=execute("POST",PROVIDER_TAB_HOST+PROVIDER_SINGLE_PATH+"?"+signed.query,signed.headers+mapOf("User-Agent" to REGISTERED_UA,"Content-Type" to "application/json; charset=utf-8","Accept" to "application/json","X-XS-From-Web" to "0","Sdk-Version" to "2"),body,"video_model",timeoutMs=4_000)
-                val root=parse(response.body,"video_model","VIDEO_MODEL_JSON");val data=root["data"] as? JsonObject
-                val model=data?.get("video_model")
-                val changed=when {
-                    model is JsonPrimitive && model.isString -> runCatching { JsonPrimitive(Base64.getDecoder().decode(model.content).toString(Charsets.UTF_8)) }.getOrDefault(model)
-                    model==null && data!=null && (data.containsKey("video_list")||data.containsKey("fallback_api")) -> data
-                    else -> model
-                }
-                val normalized=if(changed!=null && data!=null) JsonObject(root+("data" to JsonObject(data+("video_model" to changed)))) else root
-                return options(normalized,request,"video_model").also { if(it.isEmpty()) throw providerFailure("VIDEO_MODEL_NO_QUALITY","video_model") }
-        } catch(e:AppException) { throw e }
+        val body=providerJson(buildJsonObject { put("video_id",request.vid);put("content_type",1);put("biz_param",buildJsonObject { put("need_all_video_definition",true);put("video_platform",3) }) })
+        val signed=signer.signSingleRegistered(registeredQuery(device).mapValues { listOf(it.value) },body,now())
+        val response=execute("POST",PROVIDER_TAB_HOST+PROVIDER_SINGLE_PATH+"?"+signed.query,signed.headers+mapOf("User-Agent" to REGISTERED_UA,"Content-Type" to "application/json; charset=utf-8","Accept" to "application/json","X-XS-From-Web" to "0","Sdk-Version" to "2"),body,"video_model",timeoutMs=4_000)
+        val root=parse(response.body,"video_model","VIDEO_MODEL_JSON");val data=root["data"] as? JsonObject
+        val model=data?.get("video_model")
+        val changed=when {
+            model is JsonPrimitive && model.isString -> runCatching { JsonPrimitive(Base64.getDecoder().decode(model.content).toString(Charsets.UTF_8)) }.getOrDefault(model)
+            model==null && data!=null && (data.containsKey("video_list")||data.containsKey("fallback_api")) -> data
+            else -> model
+        }
+        val normalized=if(changed!=null && data!=null) JsonObject(root+("data" to JsonObject(data+("video_model" to changed)))) else root
+        return options(normalized,request,"video_model").also { if(it.isEmpty()) throw providerFailure("VIDEO_MODEL_NO_QUALITY","video_model") }
     }
-
     suspend fun legacySingle(request:RuleRequest):List<RuleOption> {
         var last:AppException?=null
         val device=singleIdentity.get()
@@ -506,9 +516,9 @@ private fun tabEnvelope(root:JsonObject,vid:String,exact:Boolean):JsonObject {
     if(exact && decodeModel(value)==null) throw providerFailure("VIDEO_MODEL_MISSING","video_tab")
     return buildJsonObject { put("data",buildJsonObject { put(vid,buildJsonObject { put("video_model",value) }) }) }
 }
-private fun modelBody(request:RuleRequest,level:Int,relate:Boolean=false,includeScene:Boolean=true,sceneOverride:String?=null):ByteArray=buildJsonObject {
+private fun modelBody(request:RuleRequest,level:Int,relate:Boolean=false,scene:String?=null):ByteArray=buildJsonObject {
     put("biz_param",buildJsonObject { put("detail_page_version",0);put("device_level",level);put("disable_digg_stat",false);if(relate)put("disable_video_relate_book",false);put("need_all_video_definition",true);put("need_mp4_align",false);put("use_os_player",false);put("use_server_dns",false);put("video_platform",1024) })
-    put("mixed_video_id_map",buildJsonObject { put(request.contentType,buildJsonArray { add(request.vid) }) });if(includeScene)put("dr_scene",sceneOverride ?: request.scene)
+    put("mixed_video_id_map",buildJsonObject { put(request.contentType,buildJsonArray { add(request.vid) }) });scene?.let { put("dr_scene", it) }
 }.toString().toByteArray()
 private fun tabQuery(vid:String)=linkedMapOf("video_id" to vid,"video_id_type" to "0","device_level" to "1","need_all_video_definition" to "1","need_mp4_align" to "0","use_os_player" to "0","video_platform" to "1024","source" to "0","from_video_id" to "")
 private fun legacyQuery(device:ProviderDevice)=linkedMapOf("ac" to "wifi","aid" to "8662","app_name" to "novelread","channel" to "update_64","cdid" to device.passport.cdid,"device_brand" to "Redmi","device_id" to device.passport.deviceId,"device_platform" to "android","device_type" to "25053RT47C","dpi" to "520","dragon_device_type" to "phone","host_abi" to "arm64-v8a","iid" to device.passport.installId,"is_android_pad_screen" to "0","language" to "zh","manifest_version_code" to "71332","need_personal_recommend" to "1","os" to "android","os_api" to "36","os_version" to "16","resolution" to "1280*2772","player_so_load" to "1","pv_player" to "71332","ssmix" to "a","update_version_code" to "71332","version_code" to "71332","version_name" to "7.1.3.32","compliance_status" to "0")

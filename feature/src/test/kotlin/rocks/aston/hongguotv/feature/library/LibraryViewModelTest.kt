@@ -68,6 +68,23 @@ class LibraryViewModelTest {
             assertEquals(PlayIntentKind.RESUME, navigator.played?.kind)
         } finally { store.clear(); Dispatchers.resetMain() }
     }
+    @Test fun historyPlayCarriesEpisodeVideoAndPositionIntoResumeIntent() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val store = ViewModelStore()
+        try {
+            val library = TestLibrary()
+            val navigator = TestNavigator()
+            val vm = LibraryViewModel(TestAccounts(), library, navigator)
+            store.put("library", vm); runCurrent()
+            library.requests.single().continuation.resume(Page(emptyList())); runCurrent()
+            val entry = LibraryEntry(Drama("7500000000000000003", "History"), episode = 4,
+                videoId = "7700000000000000004", positionMs = 34_000)
+            vm.open(entry)
+            assertEquals(4, navigator.played?.episodeIndex)
+            assertEquals("7700000000000000004", navigator.played?.videoId)
+            assertEquals(34_000L, navigator.played?.startPositionMs)
+        } finally { store.clear(); Dispatchers.resetMain() }
+    }
     @Test fun manageConfirmationFocusesSingleRemoveAndRemovalKeepsManageMode() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val store = ViewModelStore()

@@ -218,8 +218,16 @@ class LibraryViewModel(
         focused(entry.drama.seriesId)
         if (state.value.managing) { mutable.update { it.copy(focusRequest = "library-remove:${entry.drama.seriesId}") }; return }
         if (entry.drama.upcoming) navigator.open(Destination.Detail(entry.drama.seriesId, entry.drama.contentType), origin(entry))
-        else navigator.play(PlayIntent(entry.drama.seriesId, entry.drama.contentType, kind = PlayIntentKind.RESUME, drama = entry.drama,
-            origin = origin(entry)))
+        else navigator.play(PlayIntent(
+            entry.drama.seriesId,
+            entry.drama.contentType,
+            kind = PlayIntentKind.RESUME,
+            episodeIndex = entry.episode.takeIf { it > 0 },
+            videoId = entry.videoId.takeIf { it.isNotBlank() },
+            startPositionMs = entry.positionMs.takeIf { it > 0 },
+            drama = entry.drama,
+            origin = origin(entry),
+        ))
     }
     fun detail(entry: LibraryEntry) { focused(entry.drama.seriesId); navigator.open(Destination.Detail(entry.drama.seriesId, entry.drama.contentType), origin(entry)) }
     private fun origin(entry: LibraryEntry) = NavigationOrigin("library:${state.value.query.kind}", FocusKey("library:${state.value.query.kind}", entry.drama.seriesId))

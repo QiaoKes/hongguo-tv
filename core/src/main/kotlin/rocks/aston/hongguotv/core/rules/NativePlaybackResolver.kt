@@ -30,7 +30,7 @@ class NativePlaybackResolver internal constructor(
         val quality=request.requestedQuality.orEmpty().trim().uppercase().let { if(it=="AUTO") "" else it }
         if(quality.isNotEmpty() && !Regex("[0-9]{3,4}P").matches(quality)) throw providerFailure("INVALID_QUALITY","source_select",FailureKind.INVALID_INPUT)
         val key=request.seriesId?.takeIf { Regex("[0-9]{1,32}").matches(it) }?.let { listOf(it,request.codecMode.wireValue,contentType,quality,request.allowQualityFallback.toString()).joinToString("\u0000") }.orEmpty()
-        return SourceSequence(RuleRequest(request.videoId,request.codecMode.wireValue,contentType,request.providerScene),sources,memory.plan(key),nanoTime)
+        return SourceSequence(RuleRequest(request.videoId,request.codecMode.wireValue,contentType),sources,memory.plan(key),nanoTime)
     }
     override fun close() = release()
 }
