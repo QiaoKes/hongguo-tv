@@ -77,20 +77,21 @@ class NativeEngagementRepositoryTest {
         }
     }
 
-    @Test fun mobileBusinessFailureDoesNotFallBackToLegacyRead() = runBlocking {
+    @Test fun legacyBusinessFailureDoesNotFallBackToMobileRead() = runBlocking {
         MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody("""{"code":9}"""))
             val api = HongguoApi(SignedApiClient(apiBase = server.url("/").toString().trimEnd('/')))
             val repo = NativeEngagementRepository(api, credentials, { context }) {
-                throw AppException(AppFailure(FailureKind.BUSINESS, "blocked", code = "RISK_CONTROL"))
+                error("mobile fallback must not run for a business response")
             }
             try {
                 repo.engagement(context, "1", "12")
                 fail("Expected provider business failure")
             } catch (error: AppException) {
                 assertEquals(FailureKind.BUSINESS, error.failure.kind)
-                assertEquals("RISK_CONTROL", error.failure.code)
+                assertEquals("9", error.failure.code)
             }
-            assertEquals(0, server.requestCount)
+            assertEquals(1, server.requestCount)
         }
     }
 

@@ -19,6 +19,9 @@ class NativeEngagementRepository internal constructor(
     private val remote=CatalogRequests(api,credentials,currentContext)
     override suspend fun engagement(context:RequestContext,seriesId:String,videoId:String):Engagement {
         requireId(seriesId,"短剧 ID");requireId(videoId,"视频 ID")
+        return readEngagement(context,seriesId,videoId)
+    }
+    private suspend fun readEngagement(context:RequestContext,seriesId:String,videoId:String):Engagement {
         val video=engagementVideo(context,seriesId)
         val out=if(video.s("content_type")=="1003") {
             if(!matchesSeries(video,seriesId)) invalid("合集统计身份不一致")
@@ -29,30 +32,31 @@ class NativeEngagementRepository internal constructor(
             val episode=parseEngagement(upload,videoId,videoId)
             episode.copy(seriesId=seriesId,favorites=count(video["followed_cnt"]),metadata=EngagementMetadata("1003",video.s("video_category_type").ifEmpty { null },dramaTags(video)),rankBadge=rankBadge(video))
         } else parseEngagement(video,seriesId,videoId)
+        if (out.likes == null && out.favorites == null && out.comments == null) {
+            throw AppException(AppFailure(FailureKind.INVALID_DATA, "统计响应为空", code = "ENGAGEMENT_COUNTS_EMPTY"))
+        }
         if(out.comments!=null) return out
         return try { val discussion=discussions(context,DiscussionQuery(if(video.s("content_type")=="1003") videoId else seriesId,videoId,DiscussionKind.COMMENT));out.copy(comments=discussion.total) }
         catch(e:CancellationException) { throw e } catch(_:Exception) { remote.fence(context);out }
     }
     private suspend fun engagementVideo(context: RequestContext, id: String): JsonObject {
-        val payload = try {
-            remote.mobilePreload(context, id, mobileDirectory)
+        return try {
+            remote.post(context, "/novel/player/multi_video_detail/preload/v1", preloadBody(id))
+                .data().o(id).o("video_data")
         } catch (error: AppException) {
-            // Engagement counts are optional metadata. The mobile provider is
-            // preferred, but an empty or malformed directory must not make the
-            // action rail disappear when the signed catalog preload still works.
-            // Keep business, authentication and signature failures visible.
             if (!error.canFallbackEngagementDirectory()) throw error
             remote.fence(context)
-            null
-        } ?: remote.post(context, "/novel/player/multi_video_detail/preload/v1", preloadBody(id))
-        return payload.data().o(id).o("video_data")
+            val mobile = remote.mobilePreload(context, id, mobileDirectory)
+                ?: throw error
+            mobile.data().o(id).o("video_data")
+        }
     }
 
     private fun AppException.canFallbackEngagementDirectory(): Boolean {
         val failure = failure
         if (failure.kind != FailureKind.INVALID_DATA) return false
         val code = failure.code.orEmpty()
-        return code == "DIRECTORY_EMPTY" || code == "DIRECTORY_JSON" ||
+        return code.isEmpty() || code == "DIRECTORY_EMPTY" || code == "DIRECTORY_JSON" || code == "ENGAGEMENT_COUNTS_EMPTY" ||
             (code == "EMPTY_RESPONSE" && failure.httpStatus == 200 && failure.responseBytes == 0L)
     }
 
