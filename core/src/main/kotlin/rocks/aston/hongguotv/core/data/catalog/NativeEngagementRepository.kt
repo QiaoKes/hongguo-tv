@@ -32,9 +32,8 @@ class NativeEngagementRepository internal constructor(
             val episode=parseEngagement(upload,videoId,videoId)
             episode.copy(seriesId=seriesId,favorites=count(video["followed_cnt"]),metadata=EngagementMetadata("1003",video.s("video_category_type").ifEmpty { null },dramaTags(video)),rankBadge=rankBadge(video))
         } else parseEngagement(video,seriesId,videoId)
-        if (out.likes == null && out.favorites == null && out.comments == null) {
+        if (out.likes == null && out.favorites == null && out.comments == null)
             throw AppException(AppFailure(FailureKind.INVALID_DATA, "统计响应为空", code = "ENGAGEMENT_COUNTS_EMPTY"))
-        }
         if(out.comments!=null) return out
         return try { val discussion=discussions(context,DiscussionQuery(if(video.s("content_type")=="1003") videoId else seriesId,videoId,DiscussionKind.COMMENT));out.copy(comments=discussion.total) }
         catch(e:CancellationException) { throw e } catch(_:Exception) { remote.fence(context);out }
