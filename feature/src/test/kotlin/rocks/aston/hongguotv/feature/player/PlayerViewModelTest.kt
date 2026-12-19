@@ -202,6 +202,35 @@ class PlayerViewModelTest {
         } finally { store.clear(); runCurrent(); Dispatchers.resetMain() }
     }
 
+    @Test fun endedEventAdvancesEvenWhenTerminalSnapshotHasNotReachedTheStateCollector() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val engine = Engine()
+        val media = Media()
+        val series = object : SeriesRepository {
+            override suspend fun detail(context: RequestContext, seriesId: String, contentType: String) = detail(seriesId)
+            override suspend fun seasons(context: RequestContext, seriesId: String) = emptyList<SeriesSeason>()
+            override suspend fun nextSeason(context: RequestContext, seriesId: String): SeriesSeason? = null
+            override suspend fun continuation(context: RequestContext, seriesId: String) =
+                SeasonContinuation(1, null, SeasonContinuationSource.PRIMARY_SELECTOR, true, true)
+        }
+        val vm = PlayerViewModel(engine, media, series, unused(), Library(guest), unused(), Settings(), Accounts(), Input(), unused(), { testScheduler.currentTime }, { 1_000_000 + testScheduler.currentTime })
+        val store = ViewModelStore().apply { put("player", vm) }
+        try {
+            vm.open(PlayIntent("10")); runCurrent(); engine.ready(); runCurrent()
+            val source = engine.state.value.source!!
+            assertEquals(PlaybackPhase.PLAYING, vm.state.value.playback.phase)
+
+            // The real controller publishes ENDED and emits its event back to
+            // back. Exercise that ordering by emitting the event while the
+            // fake controller snapshot still reports PLAYING.
+            engine.events.tryEmit(PlaybackEvent.Ended(source)); runCurrent()
+
+            assertEquals(2, engine.plays)
+            assertEquals(2, vm.state.value.episode?.index)
+            assertEquals("102", vm.state.value.episode?.videoId)
+        } finally { store.clear(); runCurrent(); Dispatchers.resetMain() }
+    }
+
     @Test fun cardCinemaRequiresFocusAndOnlyEntersOnceOnFirstFrame() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val engine = Engine()

@@ -683,7 +683,12 @@ class PlayerViewModel(
     }
     private fun ownsCompletion(completion: PendingCompletion): Boolean =
         pendingCompletion === completion && owns(completion.generation,completion.context) &&
-            state.value.playback.source == completion.source && state.value.playback.phase == PlaybackPhase.ENDED
+            // PlaybackEvent.Ended is emitted immediately after the controller
+            // publishes its terminal snapshot. The state collector and event
+            // collector run independently, so the event can arrive while the
+            // snapshot still reports PLAYING. The event source and generation
+            // already fence stale completions.
+            state.value.playback.source == completion.source
 
     /** EOF while hidden is deferred, including a read already in flight when the app leaves. */
     private fun cancelPendingContinuation(clear: Boolean) {
